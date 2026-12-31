@@ -179,7 +179,7 @@ function mergeGroup(members: readonly Assessed[], intent: RankIntent, ctx: AskCo
   return {
     item,
     article: articleMatchOf(best.result.title, best.evidence.years, ctx),
-    year: yearFitOf(best.evidence, intent.year),
+    year: yearFitOf(best.evidence, intent),
   }
 }
 

@@ -1161,6 +1161,24 @@ describe('names a rule meant for another case used to hide', () => {
     expect(out.serve[0].title).toBe('Ruptura.S01.1080p.WEB-DL')
   })
 
+  it.each(['-', '–', '—'])('tells a season from one episode of it: %s', dash => {
+    const out = run({ about: '', intent: { title: 'Friends', kind: 'tv', season: 2 }, first: '', releases: [
+      { name: `Friends S02 ${dash} 05 [1080p].mkv`, verdict: 'other', seeds: 40, ...TV },
+      { name: 'Friends S02 Completa 1080p', verdict: 'serve', seeds: 5, ...TV },
+      { name: `Friends S01${dash}S10 Complete 1080p`, verdict: 'uncertain', ...TV },
+    ] })
+    expect([out.serve, out.uncertain, out.other].map(list => list.length)).toEqual([1, 1, 1])
+    expect(out.serve[0].title).toBe('Friends S02 Completa 1080p')
+  })
+
+  it('does not favour later seasons when the whole series was asked', () => {
+    const out = run({ about: '', intent: { title: 'Friends', year: 1994, kind: 'tv' }, first: '', releases: [
+      { name: 'Friends.S02.COMPLETE.720p.WEB-DL', verdict: 'serve', seeds: 1, ...TV },
+      { name: 'Friends.S01.COMPLETE.1080p.BluRay', verdict: 'serve', seeds: 100, ...TV },
+    ] })
+    expect(out.serve[0].title).toBe('Friends.S01.COMPLETE.1080p.BluRay')
+  })
+
   it('never doubts the asked year because of an article', () => {
     const intent: Partial<RankIntent> = { title: 'The Flash', aliases: ['Flash'], year: 1990, kind: 'tv', season: 1, episode: 1 }
     const out = run({ about: '', intent, first: '', releases: [

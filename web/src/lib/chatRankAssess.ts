@@ -304,9 +304,11 @@ export function audioAssessment(flags: AudioFlags | undefined, audio: ChatAudio)
 export type YearFit = 'fine' | 'missing' | 'remake'
 
 // Another year on a first season is likely a remake; later seasons carry their own year.
-export function yearFitOf({ years, seasons }: Evidence, asked: number): YearFit {
-  if (asked <= 0 || years.includes(asked) || seasons.some(n => n > 1)) return 'fine'
-  return years.length > 0 ? 'remake' : 'missing'
+// A missing year only matters between first seasons, or it would favour the others.
+export function yearFitOf({ years, seasons }: Evidence, intent: RankIntent): YearFit {
+  if (intent.year <= 0 || years.includes(intent.year) || seasons.some(n => n > 1)) return 'fine'
+  if (years.length > 0) return 'remake'
+  return effectiveSeason(intent) === 1 ? 'missing' : 'fine'
 }
 
 export function groupCategoryAssessment(members: readonly Assessed[], intent: RankIntent): Assessment {
