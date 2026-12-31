@@ -347,6 +347,9 @@ describe('names against every season and episode', () => {
     ['Friends (1994) - S02E03 - E04.mkv', [2], [3, 4], 'yes'],
     ['Friends (1994) S02 E03.mkv', [2], [3], 'yes'],
     ['Friends (1994) - S02E03 e E04.mkv', [2], [3, 4], 'yes'],
+    ['Friends (1994) - Temporada 2 - 24 Episódios - 4 DVDs', [2], all, 'maybe'],
+    ['Friends (1994) - Temporada 2 - 24 Episódios 2 Áudios', [2], all, 'maybe'],
+    ['Friends (1994) - Season 2 - 24 Episodes 2 Idiomas', [2], all, 'maybe'],
     ['Friends (1994) - S02E03 + E04.mkv', [2], [3, 4], 'yes'],
     ['Friends (1994) S02 E 03.mkv', [2], [3], 'yes'],
     ['Friends.1994.S02E03-10-bit.mkv', [2], [3], 'yes'],
@@ -489,5 +492,18 @@ describe('seasons and episodes written together', () => {
       }
     }
     expect(wrong.slice(0, 40)).toEqual([])
+  })
+})
+
+// Names come from strangers' torrents: none may freeze the page.
+describe('hostile names', () => {
+  const units = [' ', '1 ', '1ª ', '1 , ', '1ª , ', '1 e ', 'e1 ', 'S01E01 ', 'E01 , ', 'e01  ', '[a] ', '[] - ', '(a)._-',
+    'www.a.com ', 'Episódio 1 , ', 'Temporada 1 , ', 'Temporada 1 e ', 'S1-', '1 - ', '6 eps ', '1.0.']
+  it.each(units)('answers quickly to many "%s"', (unit) => {
+    const started = performance.now()
+    for (const [head, tail] of [['', '!'], ['Friends S01', 'x'], ['S01E01', ' Temporad']]) {
+      libraryFit(head + unit.repeat(40) + tail, { title: 'Friends', aliases: [], year: 1994, season: 1, episode: 1 })
+    }
+    expect(performance.now() - started).toBeLessThan(500)
   })
 })

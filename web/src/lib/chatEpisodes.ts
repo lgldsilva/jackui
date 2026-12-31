@@ -8,37 +8,40 @@ export const INT_UNIT_RE = /(?:^|[^a-z0-9])\d+[._\s-]*(?:kbps|mbps|kbit|mbit|khz
 export const DEC_UNIT_RE = /(?:^|[^a-z0-9])\d{1,3}[.,]\d{1,3}[._\s-]*(?:fps|gib|mib|kib|tib|gb|mb|kb|tb)(?=$|[^a-z0-9])/gi
 const RESOLUTION_RE = /(?:^|[^a-z0-9])(?:\d{3,4}[pi]|4k|8k|hdr10\+?)(?=$|[^a-z0-9])/gi
 const CODEC_RE = /(?:^|[^a-z0-9])(?:[hx][._\s-]?26[45]|mpeg[._\s-]?[24]|(?:e[._\s-]?)?ac[._\s-]?3|dts[._\s-]?(?:x|hd(?:[._\s-]?ma)?)|av1|vp9|hevc|avc|xvid|divx)(?=$|[^a-z0-9])/gi
-const AUDIO_CODEC_CH_RE = /(?:^|[^a-z0-9])(?:aac|ac3|eac3|ddp?|dd\+|dts|truehd|atmos|flac|opus|lpcm|pcm)[._\s-]*[1-9](?:[._\s-][0-9])?(?:[._\s-][0-9])?(?:ch)?(?=$|[^a-z0-9])/gi
+const AUDIO_CODEC_CH_RE = /(?:^|[^a-z0-9])(?:aac|ac3|eac3|ddp?|dd\+|dts|truehd|atmos|flac|opus|lpcm|pcm)[._\s-]*[1-9](?:[._\s-]\d)?(?:[._\s-]\d)?(?:ch)?(?=$|[^a-z0-9])/gi
 // Runs before the integer units, which would eat the "0ch" and leave a title number.
 const CH_LAYOUT_RE = /(?:^|[^a-z0-9])(?:[579][._\s]1[._\s][246]|[1-9][._\s]\d)[._\s-]*ch(?=$|[^a-z0-9])/gi
-const AUDIO_CH_RE = /(?:^|[^a-z0-9])[1-9]\.[0-9](?:\.[0-9])?(?:ch)?(?=$|[^a-z0-9])/gi
+const AUDIO_CH_RE = /(?:^|[^a-z0-9])[1-9]\.\d(?:\.\d)?(?:ch)?(?=$|[^a-z0-9])/gi
 // The usual layouts written alone ("5.1", "2.0"), told apart from "Temporada.2.5.1".
 const BARE_LAYOUT_RE = /(?:^|[^a-z0-9])[1-9]\.[01](?:\.[246])?(?=$|[^a-z0-9])/gi
 // "6 episódios", "2 OVAs": how many, not which. A number after the word, as in
 // "Temporada 2 Episódios 3 e 4", means the one before it is no count.
-const COUNT_RE = /(?:^|[^a-z0-9])\d{1,3}[._\s]*(?:epis[oó]dios|episodes|eps|especiais|specials|ovas|filmes|movies|discos|discs|dvds)(?=$|[^a-z0-9])(?![._\s-]*\d)/gi
+const COUNT_RE = /(?:^|[^a-z0-9])\d{1,3}[._\s]*(?:epis[oó]dios|episodes|eps|especiais|specials|ovas|filmes|movies|discos|discs|dvds|[aá]udios|idiomas|legendas)(?=$|[^a-z0-9])(?![._\s-]*\d)/gi
 const SE_TOKEN_RE = /(?:^|[^a-z0-9])(?:[st]\d{1,3}(?:[._\s-]*e\d{1,3})+(?:-\s*e?\d{1,3})?|s\d{1,3}|\d{1,2}x\d{1,3})(?=$|[^a-z0-9])/gi
 
-const SE_CHAIN_RE = /(?:^|[^a-z0-9])[st](\d{1,3})[\s-]*(e\d{1,3}(?:(?:\s*[,&+]?\s*|\s+(?:e|and)\s+)e\d{1,3})*)(?:(?:-e?|\s+-\s*e)(\d{1,3})(?=$|[^a-z0-9]))?(?=$|[^a-z0-9])/gi
+// The expressions below read what plainNumbers() returns: single spaces, and a
+// comma alone between the items of a list. Keep them free of optional spaces
+// side by side: names come from strangers, and those freeze the page.
+const SE_CHAIN_RE = /(?:^|[^a-z0-9])[st](\d{1,3})[ -]*(e\d{1,3}(?:[ ,]?e\d{1,3})*)(?:(?:-e?| - ?e)(\d{1,3})(?![a-z0-9]))?(?![a-z0-9])/gi
 const CROSS_RE = /(?:^|[^a-z0-9])(\d{1,2})x(\d{1,3})(?=$|[^a-z0-9])/gi
 // Episodes without SxxEyy, alone or as a range: "Episódio 5", "EP05", else "Naruto - 05".
-const NAMED_EPISODE_RE = /\b(?:e|(?:eps?|episodios?|episodes?)\s?)(\d{1,3})((?:(?:\s*[,&+]\s*|\s+(?:e|and)\s+)(?:e|(?:eps?|episodios?|episodes?)\s?)?\d{1,3})+)?(?:\s*(?:-|a|to)\s*(\d{1,3}))?(?=$|[^a-z0-9])/i
-const DASHED_EPISODE_RE = /\s-\s*(\d{1,3})(?:\s*-\s*(\d{1,3}))?(?=$|[^a-z0-9])/i
-const SEASON_RE = /\bs(\d{1,3})\b|\b(?:season|temporada)(?:\s*|-)(\d{1,3})\b/gi
+const NAMED_EPISODE_RE = /\b(?:e|(?:eps?|episod(?:io|e)s?) ?)(\d{1,3})((?:,(?:e|(?:eps?|episod(?:io|e)s?) ?)?\d{1,3})*)(?: ?(?:-|a|to) ?(\d{1,3}))?(?![a-z0-9])/i
+const DASHED_EPISODE_RE = / - ?(\d{1,3})(?: ?- ?(\d{1,3}))?(?![a-z0-9])/i
+const SEASON_RE = /\bs(\d{1,3})\b|\b(?:season|temporada)[ -]?(\d{1,3})\b/gi
 // "2nd season", "2ª temporada", "2ª temp"; "2 temporada" unless a number follows.
-const ORDINAL_SEASON_RE = /\b(\d{1,2})(?:\s*(?:[aªº°]|st|nd|rd|th)(?:\s+|-)(?:season|temporada|temp)\b|(?:\s+|-)(?:season|temporada)\b(?!\s*\d))/gi
+const ORDINAL_SEASON_RE = /\b(\d{1,2})(?: ?(?:[aªº°]|st|nd|rd|th)[ -](?:season|temporada|temp)\b|[ -](?:season|temporada)\b(?! ?\d))/gi
 // "S01-S10", "season 1-5", "temporadas 1 a 5"
-const SEASON_RANGE_RE = /\b(?:s|seasons?\s*|temporadas?\s*)(\d{1,2})(?:-|\s+(?:to|a)\s+|\s+-\s+(?=s))(?:s|seasons?\s*|temporadas?\s*)?(\d{1,2})\b/gi
+const SEASON_RANGE_RE = /\b(?:s|(?:season|temporada)s? ?)(\d{1,2})(?:-| (?:to|a) | - (?=s))(?:s|(?:season|temporada)s? ?)?(\d{1,2})\b/gi
 // "1ª, 2ª e 5ª temporadas"
-const ORDINAL_LIST_RE = /\b\d{1,2}\s*[aªº°]?(?:(?:\s*[,&+]\s*|\s+(?:e|and)\s+)\d{1,2}\s*[aªº°]?)+\s+(?:seasons?|temporadas?)\b/gi
+const ORDINAL_LIST_RE = /\b\d{1,2}(?: ?[aªº°])?(?:,\d{1,2}(?: ?[aªº°])?)+ (?:season|temporada)s?\b/gi
 // "temporadas 1 e 3", "S01 e 03"
-const SEASON_LIST_RE = /\b(?:s|(?:seasons?|temporadas?)\s+)\d{1,2}(?:(?:\s*[,&+]\s*|\s+(?:e|and)\s+)s?\d{1,2})+\b/gi
+const SEASON_LIST_RE = /\b(?:s|(?:season|temporada)s? )\d{1,2}(?:,s?\d{1,2})+\b/gi
 // "S02 E 03", "Temporada 2 E 03": an episode, unlike the "e" of a list.
 const SPACED_EPISODE_RE = /\b([Ss]\d{1,3}|(?:Season|Temporada|SEASON|TEMPORADA) [1-9]\d?) E (?=0\d|\d{3})|\b([Ss]\d{1,3}) E (?=\d)/g
 // "1ª a 5ª temporada"
-const ORDINAL_RANGE_RE = /\b(\d{1,2})\s*[aªº°]?(?:-|\s+(?:to|a)\s+)(\d{1,2})\s*[aªº°]?\s+(?:seasons?|temporadas?)\b/gi
+const ORDINAL_RANGE_RE = /\b(\d{1,2})(?: ?[aªº°])?(?:-| (?:to|a) )(\d{1,2})(?: ?[aªº°])? (?:season|temporada)s?\b/gi
 // "10 temporadas"
-const SEASON_COUNT_RE = /\b(\d{1,2})\s+(?:seasons|temporadas)\b(?!\s*\d)/gi
+const SEASON_COUNT_RE = /\b(\d{1,2}) (?:seasons|temporadas)\b(?! ?\d)/gi
 const MAX_EPISODE_RANGE = 100
 
 export function normalizeSeparators(value: string, keepHyphen = false): string {
@@ -62,16 +65,22 @@ function stripMeasures(name: string): string {
     DIMENSION_RE, CH_LAYOUT_RE, BARE_LAYOUT_RE, DEC_UNIT_RE, INT_UNIT_RE, RESOLUTION_RE,
     CODEC_RE, AUDIO_CODEC_CH_RE,
   ].reduce((rest, re) => rest.replace(re, ' '), name)
-    .replace(COUNT_RE, ' ')
+    // Twice: in "24 Episódios - 4 DVDs" the second count hides the first.
+    .replace(COUNT_RE, ' ').replace(COUNT_RE, ' ')
 }
 
-function spaced(name: string): string {
-  return normalizeSeparators(stripMeasures(name), true).replace(SPACED_EPISODE_RE, (_, a, b) => `${a ?? b} E`)
+const oneSpace = (text: string) => text.replace(/\s+/g, ' ')
+
+function plainNumbers(name: string): string {
+  return oneSpace(normalizeSeparators(stripMeasures(name), true))
+    .replace(SPACED_EPISODE_RE, (_, a, b) => `${a ?? b} E`)
+    .replace(/ ?[,&+] ?/g, ',')
+    .replace(/ (?:e|and) (?=[se]?\d|ep)/gi, ',')
 }
 
 function extractSeasonEpisodes(name: string): Array<{ season: number; episode: number }> {
   // Preserve hyphens so S02E03-04 keeps its range boundary while underscores/dots become spaces.
-  const prepared = spaced(name)
+  const prepared = plainNumbers(name)
   const found: Array<{ season: number; episode: number }> = []
   SE_CHAIN_RE.lastIndex = 0
   let match: RegExpExecArray | null
@@ -115,7 +124,7 @@ function takeSeasons(name: string): Seasons {
     items.forEach((m, i) => add(Number(m[2]), Boolean(m[1] || m[3]) || i === (beside + items.length) % items.length))
     return ' '
   }
-  const rest = spaced(name)
+  const rest = plainNumbers(name)
     .replace(ORDINAL_LIST_RE, m => addList(m, -1))
     .replace(SEASON_LIST_RE, m => addList(m, 0))
     .replace(SEASON_RANGE_RE, (m, a, b) => addRange(Number(a), Number(b), !/^s\d+-\d+$/i.test(m)))
@@ -137,7 +146,7 @@ function extractSeasons(name: string): Seasons {
 
 // `sure` are the numbers called episodes; the rest up to `last` is only likely.
 function loneEpisodes(name: string): { first: number; last: number; sure: number[] } | null {
-  const plain = stripAccents(takeSeasons(name).rest)
+  const plain = oneSpace(stripAccents(takeSeasons(name).rest))
   const named = NAMED_EPISODE_RE.exec(plain)
   if (named) {
     const sure = [Number(named[1]), ...numbersIn(named[2] ?? '')]
