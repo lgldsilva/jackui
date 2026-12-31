@@ -95,6 +95,8 @@ type Request struct {
 	Position     float64
 	Subtitle     []byte // SRT, or nil
 	Sidecar      *int   // the file of the torrent Subtitle is, if it is one
+	// SubtitleCleared: the subtitle had cues, all dropped by the offset.
+	SubtitleCleared bool
 }
 
 // files are those the account must still be allowed to play.
@@ -120,6 +122,9 @@ func (m *Manager) Start(ctx context.Context, req Request) (View, error) {
 	s.view = View{
 		ID: s.id, DeviceID: req.Device.ID, Device: req.Device.Name, InfoHash: req.Hash, FileIndex: req.File,
 		State: StateStarting, Position: req.Position,
+	}
+	if req.SubtitleCleared {
+		s.view.Notice = NoticeSubtitleOffset
 	}
 	s.ctx, s.cancel = context.WithCancelCause(m.base)
 	if err := m.reserve(s); err != nil {

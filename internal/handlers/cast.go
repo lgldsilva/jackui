@@ -89,8 +89,9 @@ type castStartBody struct {
 	FileIndex int     `json:"fileIndex"`
 	Position  float64 `json:"position"`
 	// At most one: a subtitle file of the torrent, or an OpenSubtitles file.
-	SidecarIndex   *int   `json:"sidecarIndex"`
-	SubtitleFileID string `json:"subtitleFileId"`
+	SidecarIndex     *int   `json:"sidecarIndex"`
+	SubtitleFileID   string `json:"subtitleFileId"`
+	SubtitleOffsetMs int    `json:"subtitleOffsetMs"`
 }
 
 // maxCastPosition refuses positions no film reaches.
@@ -98,6 +99,13 @@ const maxCastPosition = 48 * 3600
 
 func validCastPosition(p float64) bool {
 	return !math.IsNaN(p) && p >= 0 && p <= maxCastPosition
+}
+
+// maxCastSubtitleOffsetMs bounds a subtitle shift to the same span.
+const maxCastSubtitleOffsetMs = 48 * 3600 * 1000
+
+func validCastSubtitleOffset(ms int) bool {
+	return ms >= -maxCastSubtitleOffsetMs && ms <= maxCastSubtitleOffsetMs
 }
 
 // castStartTimeout bounds reading the subtitle and the file's metadata.
@@ -108,7 +116,7 @@ const castStartTimeout = 20 * time.Second
 func CastStart(h *Cast) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var body castStartBody
-		if err := c.ShouldBindJSON(&body); err != nil || body.FileIndex < 0 || !validCastPosition(body.Position) {
+		if err := c.ShouldBindJSON(&body); err != nil || body.FileIndex < 0 || !validCastPosition(body.Position) || !validCastSubtitleOffset(body.SubtitleOffsetMs) {
 			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "invalid request")
 			return
 		}
@@ -156,34 +164,39 @@ func (h *Cast) request(ctx context.Context, c *gin.Context, body castStartBody, 
 	if err != nil {
 		return cast.Request{}, err
 	}
-	sub, err := h.subtitle(ctx, claims.UserID, hash, body)
+	sub, cleared, err := h.subtitle(ctx, claims.UserID, hash, body)
 	if err != nil {
 		slog.WarnContext(ctx, "cast: subtitle unavailable", "err", strconv.Quote(err.Error()))
 		return cast.Request{}, errCastSubtitle
 	}
 	owner := *claims
-	return cast.Request{Claims: &owner, Device: device, LookupDevice: h.Store.Get, Hash: hash, File: body.FileIndex, Position: body.Position, Subtitle: sub, Sidecar: body.SidecarIndex}, nil
+	return cast.Request{Claims: &owner, Device: device, LookupDevice: h.Store.Get, Hash: hash, File: body.FileIndex, Position: body.Position, Subtitle: sub, Sidecar: body.SidecarIndex, SubtitleCleared: cleared}, nil
 }
 
 var openSubtitlesID = regexp.MustCompile(`^\d{1,20}$`)
 
-func (h *Cast) subtitle(ctx context.Context, userID int, hash string, body castStartBody) ([]byte, error) {
+func (h *Cast) subtitle(ctx context.Context, userID int, hash string, body castStartBody) ([]byte, bool, error) {
 	switch {
 	case body.SidecarIndex != nil:
-		return h.Content.castSidecar(ctx, userID, hash, *body.SidecarIndex)
+		return h.Content.castSidecar(ctx, userID, hash, *body.SidecarIndex, body.SubtitleOffsetMs)
 	case body.SubtitleFileID == "":
-		return nil, nil
+		return nil, false, nil
 	case h.Subtitle == nil || !openSubtitlesID.MatchString(body.SubtitleFileID):
-		return nil, errCastSubtitle
+		return nil, false, errCastSubtitle
 	}
 	raw, err := h.Subtitle(body.SubtitleFileID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	if srt := cast.ToSRT(raw); srt != nil {
-		return srt, nil
+	return castSubtitleSRT(raw, body.SubtitleOffsetMs)
+}
+
+func castSubtitleSRT(raw []byte, offsetMs int) ([]byte, bool, error) {
+	srt, cleared := cast.ToSRTResult(raw, offsetMs)
+	if srt == nil && !cleared {
+		return nil, false, errCastSubtitle
 	}
-	return nil, errCastSubtitle
+	return srt, cleared, nil
 }
 
 // castSession runs fn for the session in the path, as its owner or an admin.

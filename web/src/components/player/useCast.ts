@@ -63,6 +63,7 @@ export function useCast({ info, selectedFile, videoRef, libraryEntryID, privateP
   const here = !!session && session.infoHash === infoHash && session.fileIndex === selectedFile
   const live = !!session && session.state !== 'ended'
   const { body: subtitleBody, fate: subtitleFate } = castSubtitle(subtitle)
+  const subtitleOffsetMs = subtitleFate === 'sent' ? (subtitleBody.subtitleOffsetMs ?? 0) : 0
 
   const refresh = useCallback(async () => {
     try {
@@ -172,7 +173,7 @@ export function useCast({ info, selectedFile, videoRef, libraryEntryID, privateP
   // here plays again.
   const dismiss = () => { setDismissed(session?.id ?? ''); setError('') }
 
-  return { available: eligible && devices.length > 0, devices, session: !live && session?.id === dismissed ? null : session, here, live, pending, error, subtitleFate, positionRef, refresh, start, command, stop, stopOther, dismiss }
+  return { available: eligible && devices.length > 0, devices, session: !live && session?.id === dismissed ? null : session, here, live, pending, error, subtitleFate, subtitleOffsetMs, positionRef, refresh, start, command, stop, stopOther, dismiss }
 }
 
 export type Cast = ReturnType<typeof useCast>

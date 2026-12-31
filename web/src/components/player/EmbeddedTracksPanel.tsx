@@ -17,13 +17,10 @@ type EmbeddedTracksPanelProps = {
   readonly isTranscoded: boolean
   readonly sidecarIdx: number | null
   readonly embeddedSub: number | null
-  readonly clearCustomSub: () => void
   readonly setForceH264: (fn: (prev: boolean) => boolean) => void
   readonly setBurnSubTrack: (v: number | null) => void
   readonly setSidecarIdx: (v: number | null) => void
   readonly setEmbeddedSub: (v: number | null) => void
-  readonly setSubActive: (v: string | null) => void
-  readonly setAutoSource: (v: 'hash' | 'title' | 'embedded' | null) => void
 }
 
 // Embedded tracks panel (audio + subtitles inside the file, plus sidecar .srt
@@ -39,13 +36,10 @@ export function EmbeddedTracksPanel({
   isTranscoded,
   sidecarIdx,
   embeddedSub,
-  clearCustomSub,
   setForceH264,
   setBurnSubTrack,
   setSidecarIdx,
   setEmbeddedSub,
-  setSubActive,
-  setAutoSource,
 }: EmbeddedTracksPanelProps) {
   const { t } = useTranslation()
   return (
@@ -131,10 +125,7 @@ export function EmbeddedTracksPanel({
           </p>
           <div className="flex flex-wrap gap-1">
             <button
-              onClick={() => {
-                setSidecarIdx(null)
-                clearCustomSub()
-              }}
+              onClick={() => setSidecarIdx(null)}
               className={`text-[11px] px-2 py-1 rounded border transition-colors ${
                 sidecarIdx === null
                   ? 'bg-surface-tertiary text-text-primary border-strong'
@@ -146,13 +137,7 @@ export function EmbeddedTracksPanel({
             {sidecars.map(s => (
               <button
                 key={s.index}
-                onClick={() => {
-                  setSidecarIdx(s.index)
-                  setEmbeddedSub(null)
-                  setSubActive(null)
-                  setAutoSource('embedded')
-                  clearCustomSub()
-                }}
+                onClick={() => setSidecarIdx(s.index)}
                 title={s.path}
                 className={`text-[11px] px-2 py-1 rounded border transition-colors ${
                   sidecarIdx === s.index
@@ -188,15 +173,12 @@ export function EmbeddedTracksPanel({
             value={embeddedSub ?? ''}
             onChange={(e) => {
               const v = e.target.value
-              clearCustomSub()
               setBurnSubTrack(null)
               if (v === '') {
                 setEmbeddedSub(null)
                 return
               }
               setEmbeddedSub(Number(v))
-              setSubActive(null)
-              setAutoSource('embedded')
             }}
             className="text-[11px] px-2 py-1.5 rounded border bg-surface-secondary text-text-primary border-default max-w-full"
           >

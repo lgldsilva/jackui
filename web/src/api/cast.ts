@@ -26,6 +26,8 @@ export type CastStart = {
   position: number
   sidecarIndex?: number
   subtitleFileId?: string
+  /** Positive delays the subtitle, negative advances it; whole milliseconds. */
+  subtitleOffsetMs?: number
 }
 
 /** The TVs the caller may use; empty where the feature is off. */

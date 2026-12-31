@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from 'vitest'
-import { cleanup, renderHook } from '@testing-library/react'
+import { act, cleanup, renderHook } from '@testing-library/react'
 import { backstopStuck, backstopShouldFire, hlsFatalAction, startGapNudgeTarget, useSubtitleOffset } from './playerHooks'
 
 // Regression of the Star Wars bug (a376440b): an H264/AAC/MP4 (browser-safe) that
@@ -119,7 +119,6 @@ describe('useSubtitleOffset — virtual auto subtitle coverage (review F4)', () 
       autoSub: null,
       localEmbeddedVttURL: '',
       subOffset: 0,
-      origCuesRef: { current: [] },
       ...over,
     }
   }
@@ -144,23 +143,86 @@ describe('useSubtitleOffset — virtual auto subtitle coverage (review F4)', () 
     expect(track.mode).toBe('showing')
   })
 
-  it('resets the cue snapshot when the auto subtitle source changes (offset rewrite stays relative to the new source)', () => {
-    const track = fakeTrack()
-    const origCuesRef = { current: [] as { start: number; end: number }[] }
-    const auto77 = { id: '77', language: 'pt-BR' }
-    const auto88 = { id: '88', language: 'pt-BR' }
+  it('applies a saved offset to a sidecar when its track loads asynchronously, once', () => {
+    const listeners = new Map<string, Array<() => void>>()
+    const on = (target: { add: string }, map = listeners) => (event: string, fn: () => void) => {
+      const key = target.add + ':' + event
+      map.set(key, [...(map.get(key) ?? []), fn])
+    }
+    const track = {
+      mode: '',
+      cues: [] as Array<{ startTime: number; endTime: number }>,
+      addEventListener: on({ add: 'track' }),
+      removeEventListener: vi.fn(),
+    }
+    const trackEl = { addEventListener: on({ add: 'el' }), removeEventListener: vi.fn() }
+    const video = {
+      textTracks: [track],
+      querySelectorAll: (selector: string) => selector === 'track' ? [trackEl] : [],
+    }
+    const fire = (add: string, event: string) => {
+      for (const fn of listeners.get(add + ':' + event) ?? []) fn()
+    }
+    renderHook(() => useSubtitleOffset(baseOpts(video, { sidecarIdx: 3, subOffset: -1.5 })))
+    expect(track.mode).toBe('showing')
+    track.cues.push({ startTime: 10, endTime: 12 }, { startTime: 20, endTime: 21 })
+    act(() => fire('el', 'load'))
+    expect(track.cues).toEqual([{ startTime: 8.5, endTime: 10.5 }, { startTime: 18.5, endTime: 19.5 }])
+    act(() => fire('track', 'cuechange'))
+    expect(track.cues).toEqual([{ startTime: 8.5, endTime: 10.5 }, { startTime: 18.5, endTime: 19.5 }])
+  })
+
+  it('keeps the same cues relative to their originals when a lower priority track appears', () => {
+    const track = { ...fakeTrack(), cues: [{ startTime: 10, endTime: 12 }] }
+    const opts = baseOpts({ textTracks: [track] }, { sidecarIdx: 3, subOffset: 1 })
+    const { rerender } = renderHook(useSubtitleOffset, { initialProps: opts })
+    rerender({ ...opts, embeddedSub: 2 })
+    expect(track.cues[0]).toEqual({ startTime: 11, endTime: 13 })
+    track.cues = [{ startTime: 100, endTime: 102 }]
+    rerender({ ...opts, subOffset: 2 })
+    expect(track.cues[0]).toEqual({ startTime: 102, endTime: 104 })
+  })
+
+  it('reattaches to the replacement video on retry with the same ref, file, subtitle and offset', () => {
+    const makeTrack = () => ({ ...fakeTrack(), cues: [{ startTime: 10, endTime: 12 }] })
+    const first = makeTrack()
+    const videoRef = { current: { textTracks: [first] } as unknown as HTMLVideoElement | null }
+    const opts = { ...baseOpts(null, { sidecarIdx: 3, subOffset: 1 }), videoRef, videoError: false }
+    const { rerender } = renderHook(useSubtitleOffset, { initialProps: opts })
+    expect(first.cues[0].startTime).toBe(11)
+    videoRef.current = null
+    rerender({ ...opts, videoError: true })
+    const retry = makeTrack()
+    videoRef.current = { textTracks: [retry] } as unknown as HTMLVideoElement
+    rerender(opts)
+    expect(retry.cues[0].startTime).toBe(11)
+    expect(first.removeEventListener).toHaveBeenCalled()
+  })
+
+  it('keeps original cue timings per subtitle source', () => {
+    const track = {
+      mode: '',
+      cues: [{ startTime: 10, endTime: 12 }] as Array<{ startTime: number; endTime: number }>,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }
     const { rerender } = renderHook(
       (opts: Parameters<typeof useSubtitleOffset>[0]) => useSubtitleOffset(opts),
-      { initialProps: baseOpts({ textTracks: [track] }, { autoSub: auto77, origCuesRef }) },
+      { initialProps: baseOpts({ textTracks: [track] }, { sidecarIdx: 3, subOffset: 1 }) },
     )
-    // Snapshot captured while the first auto sub is displayed.
-    origCuesRef.current = [{ start: 1, end: 2 }]
-    // An unrelated re-render (same source) keeps the snapshot…
-    rerender(baseOpts({ textTracks: [track] }, { autoSub: auto77, origCuesRef }))
-    expect(origCuesRef.current).toHaveLength(1)
-    // …a different auto source drops it, so offset rewrites stay relative to
-    // the NEW source's original timings.
-    rerender(baseOpts({ textTracks: [track] }, { autoSub: auto88, origCuesRef }))
-    expect(origCuesRef.current).toHaveLength(0)
+    expect(track.cues[0]).toEqual({ startTime: 11, endTime: 13 })
+    track.cues = [{ startTime: 100, endTime: 102 }]
+    rerender(baseOpts({ textTracks: [track] }, { sidecarIdx: 4, subOffset: 1 }))
+    expect(track.cues[0]).toEqual({ startTime: 101, endTime: 103 })
+  })
+
+  it('applies the offset to new cues when the virtual auto file changes', () => {
+    const track = { ...fakeTrack(), cues: [{ startTime: 1, endTime: 2 }] }
+    const opts = baseOpts({ textTracks: [track] }, { autoSub: { id: '77', language: 'pt' }, subOffset: 1 })
+    const { rerender } = renderHook(useSubtitleOffset, { initialProps: opts })
+    expect(track.cues[0].startTime).toBe(2)
+    track.cues = [{ startTime: 20, endTime: 21 }]
+    rerender({ ...opts, autoSub: { id: '88', language: 'pt' } })
+    expect(track.cues[0].startTime).toBe(21)
   })
 })

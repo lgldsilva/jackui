@@ -62,9 +62,9 @@ export function SubOffsetSection({ value, adjust, reset }: SubOffsetControls) {
     <div className="px-3 sm:px-4 py-3 border-b border-default">
       <SectionTitle icon={<Subtitles className="w-3 h-3" />}>{t('player.settings.subOffset')}</SectionTitle>
       <div className="flex items-center gap-2">
-        <button type="button" onClick={() => adjust(-0.1)} title={t('player.controls.delaySub')} aria-label={t('player.controls.delaySub')} className={btn}><Minus className="w-3.5 h-3.5" /></button>
+        <button type="button" onClick={() => adjust(-0.1)} title={t('player.controls.advanceSub')} aria-label={t('player.controls.advanceSub')} className={btn}><Minus className="w-3.5 h-3.5" /></button>
         <span className="text-sm font-mono tabular-nums min-w-[4rem] text-center text-text-primary">{value >= 0 ? '+' : ''}{value.toFixed(1)}s</span>
-        <button type="button" onClick={() => adjust(0.1)} title={t('player.controls.advanceSub')} aria-label={t('player.controls.advanceSub')} className={btn}><Plus className="w-3.5 h-3.5" /></button>
+        <button type="button" onClick={() => adjust(0.1)} title={t('player.controls.delaySub')} aria-label={t('player.controls.delaySub')} className={btn}><Plus className="w-3.5 h-3.5" /></button>
         {value !== 0 && (
           <button type="button" onClick={reset} title={t('player.controls.resetOffset')} aria-label={t('player.controls.resetOffset')} className={btn}><RotateCcw className="w-3.5 h-3.5" /></button>
         )}

@@ -230,7 +230,7 @@ export default function PlayerModal({
 
   // Subtitle cluster (external/embedded/sidecar/custom tracks, OpenSubtitles
   // panel, sync offset). probe stays here (shared) and is fed in via setProbe.
-  const subs = useSubtitles({ videoRef, info, selectedFile, serverReady, result, mediaToken, setProbe, autoFetchEnabled: subtitleSettings?.auto_fetch ?? false })
+  const subs = useSubtitles({ videoRef, videoError, info, selectedFile, serverReady, result, mediaToken, setProbe, autoFetchEnabled: subtitleSettings?.auto_fetch ?? false })
   const {
     subActive, embeddedSub, customSubURL, localEmbeddedVttURL, sidecarIdx,
     resetSubtitles, resetSubtitlesForFile,
@@ -268,9 +268,7 @@ export default function PlayerModal({
       setBufferedRanges([])
     }
     setVideoError(false)
-    // Subtitle-cluster reset lives in the hook; probe stays owned here.
     resetSubtitles()
-    setProbe(null)
     setLibraryEntryID(null)
     setResumePosition(null)
     lastResumeSaveRef.current = 0
@@ -309,9 +307,7 @@ export default function PlayerModal({
     setSelectedFile(idx)
     setVideoError(false)
     setLastErrorDiag(null)
-    // Per-file subtitle reset (subset); probe stays owned here.
-    resetSubtitlesForFile()
-    setProbe(null)
+    resetSubtitlesForFile(idx)
     setBurnFailed(false)
     watchedRef.current = emptyWatched()
     lastTickRef.current = 0
@@ -349,7 +345,7 @@ export default function PlayerModal({
       if (failedHere) retryPosition.current = position ?? 0
       if (position !== null || failedHere) setCurrentTime(position ?? 0)
     },
-    subtitle: { subActive: subActive ?? subs.autoSub?.id ?? null, sidecarIdx, embeddedSub, customSubURL, sidecars: subs.sidecars },
+    subtitle: subs,
   })
 
   // Resume-position plumbing (library fetch, final persist, seek/autoplay on canplay).

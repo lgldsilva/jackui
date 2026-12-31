@@ -3042,9 +3042,11 @@
     "dismiss": "Dismiss",
     "plain": "The video crosses the local network unencrypted. Audio and embedded subtitle tracks are switched with the TV's remote.",
     "subtitleSent": "The chosen subtitle goes along.",
+    "subtitleOffsetSent": "Its sync offset is applied when the transmission starts.",
     "subtitleNotSent": "This subtitle cannot go to the TV: only SRT and WebVTT can.",
     "notice": {
-      "seek_failed": "The TV did not accept the new position."
+      "seek_failed": "The TV did not accept the new position.",
+      "subtitle_offset_empty": "The sync offset removed every subtitle cue; the TV plays without subtitles."
     },
     "reasons": {
       "finished": "The video reached its end.",

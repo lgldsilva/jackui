@@ -328,7 +328,8 @@ func TestCastFromListToStop(t *testing.T) {
 func TestCastStartRefusals(t *testing.T) {
 	e := newCastEnv(t)
 	id := e.register("ana")
-	for _, bad := range []string{"", `{"deviceId":1}`, body(id, `,"fileIndex":-1`), body(id, `,"position":-2`), body(id, `,"position":1e9`)} {
+	for _, bad := range []string{"", `{"deviceId":1}`, body(id, `,"fileIndex":-1`), body(id, `,"position":-2`), body(id, `,"position":1e9`),
+		body(id, `,"subtitleOffsetMs":1.5`), body(id, `,"subtitleOffsetMs":"1500"`), body(id, `,"subtitleOffsetMs":172800001`), body(id, `,"subtitleOffsetMs":-172800001`)} {
 		e.want(400, "bad_request", "ana", "POST", "/sessions", bad)
 	}
 	e.want(403, "forbidden", "bia", "POST", "/sessions", body(id, ""))
@@ -779,4 +780,85 @@ func TestDeviceAdminCastList(t *testing.T) {
 	if w.Code != 200 || strings.Contains(w.Body.String(), "other TV") || !strings.Contains(w.Body.String(), "my TV") {
 		t.Fatal(w.Body.String())
 	}
+}
+
+func TestCastSubtitleOffset(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		extra string
+		want  string
+	}{
+		{"zero", `,"sidecarIndex":1`, "00:00:01,000 --> 00:00:02,000"},
+		{"delay", `,"sidecarIndex":1,"subtitleOffsetMs":1500`, "00:00:02,500 --> 00:00:03,500"},
+		{"advance", `,"sidecarIndex":1,"subtitleOffsetMs":-1500`, "00:00:00,000 --> 00:00:00,500"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newCastEnv(t)
+			id := e.register("ana")
+			sid := e.want(202, "", "ana", "POST", "/sessions", body(id, tc.extra))["id"].(string)
+			e.until(sid, "playing")
+			resp, err := e.tv.Fetch(t.Context(), "GET", strings.Replace(e.tv.Now().URI, "video.mkv", "sub.srt", 1), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = resp.Body.Close() }()
+			raw, _ := io.ReadAll(resp.Body)
+			if !strings.Contains(string(raw), tc.want) {
+				t.Fatalf("subtitle %q, want %q", raw, tc.want)
+			}
+		})
+	}
+}
+
+func TestCastOpenSubtitlesOffset(t *testing.T) {
+	e := newCastEnv(t)
+	id := e.register("ana")
+	e.api.Subtitle = func(string) ([]byte, error) {
+		return []byte("WEBVTT\n\n00:01.000 --> 00:02.000\noi\n"), nil
+	}
+	sid := e.want(202, "", "ana", "POST", "/sessions", body(id, `,"subtitleFileId":"12","subtitleOffsetMs":-1500`))["id"].(string)
+	e.until(sid, "playing")
+	resp, err := e.tv.Fetch(t.Context(), "GET", strings.Replace(e.tv.Now().URI, "video.mkv", "sub.srt", 1), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(raw), "00:00:00,000 --> 00:00:00,500") {
+		t.Fatalf("subtitle %q", raw)
+	}
+}
+
+func TestCastOffsetThatRemovesEveryCueStartsWithoutSubtitle(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		extra string
+		setup func(*Cast)
+	}{
+		{"sidecar", `,"sidecarIndex":1,"subtitleOffsetMs":-3000`, nil},
+		{"open subtitles", `,"subtitleFileId":"12","subtitleOffsetMs":-1500`, func(h *Cast) {
+			h.Subtitle = func(string) ([]byte, error) {
+				return []byte("WEBVTT\n\n00:00:00.200 --> 00:00:00.800\nantes\n"), nil
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newCastEnv(t)
+			if tc.setup != nil {
+				tc.setup(e.api)
+			}
+			id := e.register("ana")
+			v := e.want(202, "", "ana", "POST", "/sessions", body(id, tc.extra))
+			if v["notice"] != cast.NoticeSubtitleOffset {
+				t.Fatalf("notice %v, want %q", v["notice"], cast.NoticeSubtitleOffset)
+			}
+			e.until(v["id"].(string), "playing")
+			if strings.Contains(e.tv.Now().Metadata, "sub.srt") {
+				t.Fatalf("the TV was given a subtitle: %s", e.tv.Now().Metadata)
+			}
+		})
+	}
+	e := newCastEnv(t)
+	id := e.register("ana")
+	e.want(422, "subtitle", "ana", "POST", "/sessions", body(id, `,"sidecarIndex":3,"subtitleOffsetMs":-3000`))
 }

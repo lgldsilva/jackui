@@ -45,6 +45,10 @@ var (
 // NoticeSeek: the TV plays, but not from the position asked.
 const NoticeSeek = "seek_failed"
 
+// NoticeSubtitleOffset: the sync offset removed every cue, so the TV plays
+// without the subtitle.
+const NoticeSubtitleOffset = "subtitle_offset_empty"
+
 const (
 	finishedShare = 0.9 // the library's own "watched" threshold
 	seekSlack     = 30.0

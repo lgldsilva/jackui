@@ -1,9 +1,10 @@
-import { Dispatch, MutableRefObject, RefObject, SetStateAction, useEffect, useMemo, useRef, useState } from 'react'
+import { Dispatch, RefObject, SetStateAction, useEffect, useMemo, useRef, useState } from 'react'
 import { interpretPlayerKey, nextSpeed } from '../../lib/playerShortcuts'
 import { shouldIgnorePlayerShortcut } from '../../lib/keyboardLayering'
 import { useFocusModality } from '../../lib/focusModality'
 import { useSpaceKeyUpGuard } from './useSpaceKeyUpGuard'
 import { SPEED_OPTIONS } from './playerFormat'
+import { pickSidecar } from '../../lib/sidecarEpisode'
 import { findIntroSkip, shouldShowSkipIntro } from '../../lib/skipIntro'
 import type { MediaChapter } from '../../api/stream-types'
 import {
@@ -19,6 +20,7 @@ import {
 import { clientLog } from '../../lib/diag'
 import { fileKind } from '../../lib/playable'
 import { load, save } from '../../lib/storage'
+import { effectiveSubtitle, type SubtitleSources } from './effectiveSubtitle'
 
 // Per-file subtitle choice persisted in localStorage (mirrors the type in
 // PlayerModal). Kept local to avoid a circular import.
@@ -292,42 +294,23 @@ export function useMediaSession({ videoRef, info, selectedFile, playlistName, on
   }, [videoRef, onNext, onPrev])
 }
 
-type SubtitleOffsetOpts = {
+type SubtitleOffsetOpts = SubtitleSources & {
+  readonly videoError?: boolean
+  readonly fileKey?: string
   readonly videoRef: RefObject<HTMLVideoElement>
-  readonly subActive: string | null
-  readonly embeddedSub: number | null
-  readonly sidecarIdx: number | null
-  // Custom upload blob URL + the virtual auto subtitle (lane W2): both become a
-  // <track> whose src arrives only AFTER mount (upload → blob; auto → pipeline
-  // answer), so both must be inside the activation gate — otherwise the track
-  // loads invisible on Safari and the offset controls never touch their cues
-  // (review F4).
-  readonly customSubURL: string | null
-  readonly autoSub: AutoSubPick | null
   readonly localEmbeddedVttURL: string
   readonly subOffset: number
-  readonly origCuesRef: MutableRefObject<{ start: number; end: number }[]>
 }
 
-// useSubtitleOffset forces the text track to show and applies the user's sync
-// offset to every cue, snapshotting the original timings once per loaded sub
-// so repeated offset changes stay relative to the source.
-//
-// Activates for ANY subtitle that becomes a <track>: external (subActive), embedded
-// (embeddedSub), sidecar (sidecarIdx), the custom upload (customSubURL) and the
-// virtual auto subtitle (autoSub). It used to run for external only, so
-// embedded/sidecar never got `track.mode = 'showing'` — on Safari with native HLS
-// the <track>'s `default` attribute is NOT enough when the src arrives later
-// (blob of the on-demand extracted embedded subtitle), and the track loaded invisible.
-// `localEmbeddedVttURL` joins the deps because the local blob is async: when
-// it finally arrives, the effect re-runs and activates the track already with src.
-// Same reasoning covers customSubURL/autoSub (review F4): the auto src is built
-// only once the pipeline answers — always after mount.
-export function useSubtitleOffset({ videoRef, subActive, embeddedSub, sidecarIdx, customSubURL, localEmbeddedVttURL, autoSub, subOffset, origCuesRef }: SubtitleOffsetOpts) {
+// TextTrack.cues is live. A reload can replace the cues without changing
+// their number, and late discovery can re-render without replacing any.
+export function useSubtitleOffset(opts: SubtitleOffsetOpts) {
+  const { videoRef, localEmbeddedVttURL, subOffset } = opts
+  const sub = effectiveSubtitle(opts)
+  const originals = useRef(new WeakMap<TextTrackCue, { start: number; end: number }>())
   useEffect(() => {
     const v = videoRef.current
-    const hasTrackSub = subActive !== null || embeddedSub !== null || sidecarIdx !== null || customSubURL !== null || autoSub !== null
-    if (!v || !hasTrackSub) return
+    if (!v || opts.videoError || !sub?.kind) return
 
     const applyOffset = () => {
       const track = v.textTracks?.[0]
@@ -336,70 +319,55 @@ export function useSubtitleOffset({ videoRef, subActive, embeddedSub, sidecarIdx
       // arrived dynamically, even with `default`.
       track.mode = 'showing'
       if (!track.cues?.length) return
-      // Save originals once per loaded sub
-      if (origCuesRef.current.length !== track.cues.length) {
-        origCuesRef.current = Array.from(track.cues).map((c: any) => ({
-          start: c.startTime,
-          end: c.endTime,
-        }))
-      }
-      Array.from(track.cues).forEach((cue: any, i) => {
-        const orig = origCuesRef.current[i]
-        if (!orig) return
+      for (const cue of Array.from(track.cues)) {
+        let orig = originals.current.get(cue)
+        if (!orig) {
+          orig = { start: cue.startTime, end: cue.endTime }
+          originals.current.set(cue, orig)
+        }
         cue.startTime = Math.max(0, orig.start + subOffset)
         cue.endTime = Math.max(0, orig.end + subOffset)
-      })
+      }
     }
 
-    // Try now, and again when the track finishes loading
+    // Apply now, when a cue changes, and as soon as the <track> finishes loading
+    // (an async track may carry cues before cuechange fires).
     applyOffset()
-    const tracks = v.textTracks
     const onLoad = () => applyOffset()
+    const tracks = v.textTracks
     for (const track of tracks) {
       track.addEventListener('cuechange', onLoad)
+    }
+    const trackElements = v.querySelectorAll ? Array.from(v.querySelectorAll('track')) : []
+    for (const el of trackElements) {
+      el.addEventListener('load', onLoad)
     }
     return () => {
       for (const track of tracks) {
         track.removeEventListener('cuechange', onLoad)
       }
+      for (const el of trackElements) {
+        el.removeEventListener('load', onLoad)
+      }
     }
-  }, [subActive, embeddedSub, sidecarIdx, customSubURL, localEmbeddedVttURL, autoSub, subOffset])
-
-  // Reset original cue timings when the active subtitle changes (any source,
-  // including the custom upload and the virtual auto subtitle).
-  useEffect(() => {
-    origCuesRef.current = []
-  }, [subActive, embeddedSub, sidecarIdx, customSubURL, autoSub])
+  }, [videoRef, opts.videoError, opts.fileKey, sub?.kind, sub?.id, localEmbeddedVttURL, subOffset])
 }
 
 type TrackProbeOpts = {
   readonly info: TorrentInfo | null
   readonly selectedFile: number
   readonly serverReady: boolean
-  readonly subActive: string | null
-  readonly embeddedSub: number | null
   readonly setProbe: Dispatch<SetStateAction<StreamProbe | null>>
-  readonly setEmbeddedSub: Dispatch<SetStateAction<number | null>>
-  readonly setAutoSource: Dispatch<SetStateAction<'hash' | 'title' | 'embedded' | null>>
+  readonly onDiscover: (kind: 'embedded' | 'sidecar', index: number) => void
   readonly setSidecars: Dispatch<SetStateAction<SidecarSubtitle[]>>
-  readonly setSidecarIdx: Dispatch<SetStateAction<number | null>>
 }
 
-// useTrackProbe runs ffprobe (embedded tracks) + sidecar discovery once the
-// torrent is live, auto-picking a pt subtitle unless the user already saved a
-// choice for this file. Extracted verbatim from PlayerModal — same gating,
-// same stale-closure-safe storage read, same deps.
+// Discovery always populates the lists. The current selection decides whether
+// to accept a candidate, including one from the 31-second retry.
 export function useTrackProbe(opts: TrackProbeOpts) {
-  const { info, selectedFile, serverReady, subActive, embeddedSub,
-    setProbe, setEmbeddedSub, setAutoSource, setSidecars, setSidecarIdx } = opts
+  const { info, selectedFile, serverReady, setProbe, onDiscover, setSidecars } = opts
   useEffect(() => {
     if (!info?.infoHash || selectedFile < 0 || !serverReady) return
-    // If the user previously chose a subtitle for THIS file, skip auto-load —
-    // the restore effect applies that choice and it must win over pt auto-pick.
-    // Read storage directly (not state) to avoid stale-closure races with the
-    // async probe callback.
-    const savedChoice = load<SubChoiceLite | null>(`sub.${info.infoHash}.${selectedFile}`, null)
-    const hasSavedChoice = !!savedChoice && (savedChoice.external !== null || savedChoice.embedded !== null || savedChoice.sidecar !== null)
     // A probe for the PREVIOUS file (season pack: ep1 → ep2 before ep1's probe
     // returns) must not land on the new file — it would show ep1's tracks and
     // the persist effect would save ep1's subtitle pick under ep2's key.
@@ -412,10 +380,7 @@ export function useTrackProbe(opts: TrackProbeOpts) {
         const safe = { ...p, audio: p.audio ?? [], subtitles: p.subtitles ?? [] }
         setProbe(safe)
         const ptSub = safe.subtitles.find(t => !t.image && /^(pt|por)/i.test(t.language || ''))
-        if (ptSub && !hasSavedChoice && !subActive) {
-          setEmbeddedSub(ptSub.index)
-          setAutoSource('embedded')
-        }
+        if (ptSub) onDiscover('embedded', ptSub.index)
       })
       .catch(err => {
         if (!cancelled && !retry && err?.response?.status === 502) {
@@ -424,19 +389,14 @@ export function useTrackProbe(opts: TrackProbeOpts) {
       })
     void run(false)
 
+    const videoPath = info.files?.find(f => f.index === selectedFile)?.path ?? ''
     // Sidecar subtitle files (separate .srt in the torrent) — cheap, parallel with probe
     streamSidecars(info.infoHash, selectedFile)
       .then(list => {
         if (cancelled) return
         setSidecars(list ?? [])
-        // Auto-pick pt sidecar if no embedded already chosen and no saved choice
-        if (!hasSavedChoice && !subActive && embeddedSub === null && list && list.length > 0) {
-          const pt = list.find(s => /^(pt|por)/i.test(s.language || ''))
-          if (pt) {
-            setSidecarIdx(pt.index)
-            setAutoSource('embedded')
-          }
-        }
+        const pt = pickSidecar(list, videoPath)
+        if (pt) onDiscover('sidecar', pt.index)
       })
       .catch(() => { if (!cancelled) setSidecars([]) })
     return () => { cancelled = true; clearTimeout(timer) }
@@ -444,53 +404,43 @@ export function useTrackProbe(opts: TrackProbeOpts) {
   }, [info?.infoHash, selectedFile, serverReady])
 }
 
-type SubtitleChoicePersistOpts = {
-  readonly info: TorrentInfo | null
-  readonly selectedFile: number
-  readonly subRestored: boolean
-  readonly subActive: string | null
-  readonly embeddedSub: number | null
-  readonly sidecarIdx: number | null
-  readonly subOffset: number
-  readonly setSubActive: Dispatch<SetStateAction<string | null>>
-  readonly setEmbeddedSub: Dispatch<SetStateAction<number | null>>
-  readonly setSidecarIdx: Dispatch<SetStateAction<number | null>>
-  readonly setSubOffset: Dispatch<SetStateAction<number>>
-  readonly setAutoSource: Dispatch<SetStateAction<'hash' | 'title' | 'embedded' | null>>
-  readonly setSubRestored: Dispatch<SetStateAction<boolean>>
+export const emptySubtitle: Required<SubtitleSources> & { customSubName: string | null } = {
+  subActive: null, embeddedSub: null, sidecarIdx: null, autoSub: null, customSubURL: null, customSubName: null,
 }
 
-// useSubtitleChoicePersist restores the saved subtitle choice for the current
-// file (before the pt auto-load can fire), then persists changes back to
-// localStorage. Extracted verbatim from PlayerModal — same deps & gating.
-export function useSubtitleChoicePersist(opts: SubtitleChoicePersistOpts) {
-  const { info, selectedFile, subRestored, subActive, embeddedSub, sidecarIdx, subOffset,
-    setSubActive, setEmbeddedSub, setSidecarIdx, setSubOffset, setAutoSource, setSubRestored } = opts
+function savedSubtitleChoice(key: string) {
+  const saved = load<SubChoiceLite | null>(key, null)
+  if (!saved) return null
+  // Older versions could save several competing tracks. Restore only the
+  // one the player actually showed, together with its offset.
+  const sub = effectiveSubtitle({ subActive: saved.external, embeddedSub: saved.embedded, sidecarIdx: saved.sidecar })
+  return sub && { sub, offset: saved.offset || 0 }
+}
 
-  useEffect(() => {
-    if (!info?.infoHash || selectedFile < 0 || subRestored) return
-    const saved = load<SubChoiceLite | null>(`sub.${info.infoHash}.${selectedFile}`, null)
-    if (saved) {
-      setSubActive(saved.external)
-      setEmbeddedSub(saved.embedded)
-      setSidecarIdx(saved.sidecar)
-      setSubOffset(saved.offset || 0)
-      if (saved.external !== null || saved.embedded !== null || saved.sidecar !== null) {
-        setAutoSource(null)
-      }
-    }
-    setSubRestored(true)
-  }, [info?.infoHash, selectedFile, subRestored])
+function restoreChoice(key: string) {
+  const saved = key && savedSubtitleChoice(key)
+  const choice = { ...emptySubtitle, key, manual: !!saved, subOffset: 0 }
+  if (!saved) return choice
+  const { sub, offset } = saved
+  if (sub.kind === 'sidecar') choice.sidecarIdx = sub.id
+  if (sub.kind === 'embedded') choice.embeddedSub = sub.id
+  if (sub.kind === 'external') choice.subActive = sub.id
+  choice.subOffset = offset
+  return choice
+}
 
+export function useSubtitleChoicePersist(info: TorrentInfo | null, selectedFile: number) {
+  const key = info?.infoHash && selectedFile >= 0 ? `sub.${info.infoHash}.${selectedFile}` : ''
+  const [choice, setChoice] = useState(() => restoreChoice(key))
+  // Switch the whole choice before committing effects, even when the caller
+  // resets and changes selectedFile in the same React batch.
+  if (choice.key !== key) setChoice(restoreChoice(key))
+  const { subActive, embeddedSub, sidecarIdx, subOffset } = choice
   useEffect(() => {
-    if (!subRestored || !info?.infoHash || selectedFile < 0) return
-    save<SubChoiceLite>(`sub.${info.infoHash}.${selectedFile}`, {
-      external: subActive,
-      embedded: embeddedSub,
-      sidecar: sidecarIdx,
-      offset: subOffset,
-    })
-  }, [subActive, embeddedSub, sidecarIdx, subOffset, subRestored, info?.infoHash, selectedFile])
+    if (!key || choice.key !== key) return
+    save<SubChoiceLite>(key, { external: subActive, embedded: embeddedSub, sidecar: sidecarIdx, offset: subOffset })
+  }, [key, choice.key, subActive, embeddedSub, sidecarIdx, subOffset])
+  return [choice, setChoice] as const
 }
 
 // ─── Auto-subtitle fetch (lane W2) ───────────────────────────────────────────
@@ -535,13 +485,12 @@ export function rankAutoSubtitles<T extends AutoSubCandidate>(subs: readonly T[]
   })
 }
 
-// hasSavedSubtitleChoice mirrors useTrackProbe's gate: a per-file choice in
+// A per-file choice in
 // localStorage (external/embedded/sidecar) always wins over the auto pipeline.
 // Read directly from storage (not state) so the answer is never a stale closure.
 export function hasSavedSubtitleChoice(info: TorrentInfo | null, selectedFile: number): boolean {
   if (!info?.infoHash || selectedFile < 0) return false
-  const savedChoice = load<SubChoiceLite | null>(`sub.${info.infoHash}.${selectedFile}`, null)
-  return !!savedChoice && (savedChoice.external !== null || savedChoice.embedded !== null || savedChoice.sidecar !== null)
+  return !!savedSubtitleChoice(`sub.${info.infoHash}.${selectedFile}`)
 }
 
 // Poll cadence/caps for the auto-status pipeline: the first status call kicks

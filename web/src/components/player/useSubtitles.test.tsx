@@ -4,11 +4,13 @@
 // localStorage stays all-null (the auto pick is NEVER persisted), a quota
 // failure toasts info while other failures stay quiet, and ANY manual pick
 // replaces/disables the auto pick for the session.
-import { act, cleanup, renderHook } from '@testing-library/react'
+import { useState } from 'react'
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../../lib/i18n'
 
 const mocks = vi.hoisted(() => ({
+  castStart: vi.fn(),
   streamProbe: vi.fn(),
   streamSidecars: vi.fn(),
   subtitlesAuto: vi.fn(),
@@ -40,8 +42,14 @@ vi.mock('../Toast', () => ({
 }))
 
 import type { SearchResult, Subtitle, TorrentInfo } from '../../api/client'
-import { load } from '../../lib/storage'
+import { load, save } from '../../lib/storage'
+import { deferred } from '../../lib/deferred.testutil'
 import { useSubtitles } from './useSubtitles'
+import { useCast } from './useCast'
+import { computeMediaUrls } from './mediaUrls'
+import { EmbeddedTracksPanel } from './EmbeddedTracksPanel'
+
+vi.mock('../../api/cast', () => ({ castDevices: async () => [], castStart: mocks.castStart }))
 
 const HASH = 'a'.repeat(40)
 const SETTINGS_ON = { default_languages: 'pt-BR,pt', auto_fetch: true, burn_default: false }
@@ -127,7 +135,7 @@ beforeEach(() => {
   mocks.subtitlesAuto.mockReset()
   mocks.subtitlesSearch.mockReset()
   mocks.localSubtrackBlobURL.mockReset()
-  mocks.subtitleAutoStatus.mockReset()
+  mocks.subtitleAutoStatus.mockReset().mockResolvedValue({ status: 'none' })
   mocks.getSubtitleSettings.mockReset().mockResolvedValue(SETTINGS_ON)
   mocks.isLocalHash.mockClear()
   mocks.notify.mockReset()
@@ -307,6 +315,339 @@ describe('useSubtitles auto pipeline (lane W2)', () => {
     // Deep equality without a langs key: 'Show S01E01' parses to season 1,
     // episode 1, cleanQuery 'Show'; an explicit langs here would fail the match.
     expect(mocks.subtitlesSearch).toHaveBeenCalledWith('Show', { season: 1, episode: 1 })
+  })
+})
+
+describe('effective subtitle across the player, TV and saved choice', () => {
+  const external: Subtitle = {
+    id: '42', language: 'pt-BR', release: 'x', url: '/x', uploaderName: 'u', downloads: 1, hearingImpaired: false, trusted: true,
+  }
+  const sidecar = { index: 3, language: 'pt', format: 'srt', path: 'show.srt', size: 1 }
+  const probe = { audio: [], subtitles: [{ index: 3, language: 'pt', image: false }] }
+  const saved = (file = 0) => load(`sub.${HASH}.${file}`, null)
+
+  async function player(over: Partial<SubsOpts> = {}) {
+    const cue = { startTime: 10, endTime: 12 }
+    const track = { cues: [cue], addEventListener: vi.fn(), removeEventListener: vi.fn() }
+    const videoRef = { current: { textTracks: [track], pause: vi.fn() } as unknown as HTMLVideoElement }
+    const opts = makeOpts({ autoFetchEnabled: false, videoRef, result: searchResult(), ...over })
+    mocks.castStart.mockReset().mockResolvedValue({ state: 'starting', infoHash: HASH, fileIndex: 0 })
+    const { result } = renderHook(() => {
+      const [selectedFile, setFile] = useState(0)
+      const subs = useSubtitles({ ...opts, selectedFile })
+      const { subtitleVttURL } = computeMediaUrls({
+        ...opts, ...subs, selectedFile, transcodeAudio: null, forceH264: false, burnSubTrack: null,
+        burnDefault: false, caps: null, authEnabled: true, probe: null,
+      })
+      const cast = useCast({
+        info: opts.info, selectedFile, videoRef, subtitle: subs, libraryEntryID: null, privatePlayback: false,
+        audioMode: false, getPlayhead: () => 0, resumePosition: null, onStart: vi.fn(), onReturn: vi.fn(),
+      })
+      const switchFile = (file: number) => { setFile(file); subs.resetSubtitlesForFile(file) }
+      return { ...subs, subtitleVttURL, start: cast.start, switchFile }
+    })
+    await drain()
+    const check = async (url: string, body: object, choice: object, fileIndex = 0) => {
+      await act(() => result.current.start(1))
+      expect.soft(result.current.subtitleVttURL).toBe(url + '?token=tok')
+      expect.soft(mocks.castStart).toHaveBeenLastCalledWith({ deviceId: 1, infoHash: HASH, fileIndex, position: 0, ...body })
+      expect.soft(saved(fileIndex)).toEqual({ external: null, sidecar: null, embedded: null, offset: 0, ...choice })
+    }
+    return { result, cue, check }
+  }
+
+  async function episodes() {
+    save(`sub.${HASH}.1`, { external: null, embedded: null, sidecar: 3, offset: 1.5 })
+    mocks.streamSidecars.mockResolvedValueOnce([]).mockResolvedValue([sidecar])
+    const { result, check } = await player()
+    const next = async () => { await act(async () => result.current.switchFile(1)) }
+    const verify = () => check(`/api/stream/sidecar/${HASH}/3`, { sidecarIndex: 3, subtitleOffsetMs: 1500 }, { sidecar: 3, offset: 1.5 }, 1)
+    return { result, next, verify }
+  }
+
+  it('discards completed results and searches the new episode on reopen', async () => {
+    const { result, next, verify } = await episodes()
+    mocks.subtitlesAuto.mockResolvedValueOnce({ results: [external] }).mockResolvedValueOnce({ results: [] })
+    await act(() => result.current.openSubtitlePanel())
+    expect(result.current.subResults).toEqual([external])
+    act(() => result.current.setSubOpen(false))
+    await next()
+    await act(() => result.current.openSubtitlePanel())
+    expect.soft(mocks.subtitlesAuto).toHaveBeenLastCalledWith(HASH, 1)
+    expect.soft(result.current.subResults).toEqual([])
+    await verify()
+  })
+
+  it('clears a search error when the torrent changes at the same file index', async () => {
+    const { result, rerender, opts } = await renderSubs({ result: searchResult() })
+    mocks.subtitlesAuto.mockRejectedValueOnce(new Error('fallback'))
+    mocks.subtitlesSearch.mockRejectedValueOnce(new Error('old error'))
+    await act(() => result.current.openSubtitlePanel())
+    expect(result.current.subError).toBe('old error')
+    rerender({ v: { ...opts, info: { ...torrentInfo(), infoHash: 'b'.repeat(40) } } })
+    expect(result.current.subError).toBe('')
+  })
+
+  it.each(['hash', 'title', 'title error', 'hash error'])('ignores a late %s while the new search is loading', async path => {
+    const { result, next, verify } = await episodes()
+    const old = deferred<unknown>()
+    const current = deferred<unknown>()
+    if (path.startsWith('title')) {
+      mocks.subtitlesAuto.mockRejectedValueOnce(new Error('fallback'))
+      mocks.subtitlesSearch.mockReturnValueOnce(old.promise)
+    } else mocks.subtitlesAuto.mockReturnValueOnce(old.promise)
+    mocks.subtitlesAuto.mockReturnValueOnce(current.promise)
+    act(() => { void result.current.openSubtitlePanel() })
+    await drain()
+    expect(result.current.subLoading).toBe(true)
+    await next()
+    expect.soft(result.current.subLoading).toBe(false)
+    act(() => { void result.current.openSubtitlePanel() })
+    await act(async () => {
+      if (path.endsWith('error')) old.reject(new Error('previous episode'))
+      else old.resolve(path === 'hash' ? { results: [external] } : [external])
+    })
+    expect.soft(mocks.subtitlesSearch).toHaveBeenCalledTimes(path.startsWith('title') ? 1 : 0)
+    expect.soft(result.current).toMatchObject({ subResults: [], subLoading: true, subError: '' })
+    await act(async () => current.resolve({ results: [{ ...external, id: '99' }] }))
+    expect(result.current.subResults[0].id).toBe('99')
+    await verify()
+  })
+
+  it.each(['episode', 'manual pick', 'read error'])('discards a stale upload (%s) before creating a blob or notifying', async change => {
+    const { result, next, verify } = await episodes()
+    const read = deferred<string>()
+    const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:old')
+    const file = { name: 'old.vtt', text: () => read.promise }
+    const event = { target: { files: [file] } } as unknown as React.ChangeEvent<HTMLInputElement>
+    if (change === 'manual pick') await next()
+    const pending = result.current.handleCustomSubtitleUpload(event)
+    if (change === 'manual pick') act(() => result.current.setSidecarIdx(3))
+    else await next()
+    await act(async () => {
+      if (change === 'read error') read.reject(new Error('old file'))
+      else read.resolve('WEBVTT')
+      await pending
+    })
+    expect.soft(mocks.notify).not.toHaveBeenCalled()
+    expect.soft(create).not.toHaveBeenCalled()
+    create.mockRestore()
+    await verify()
+  })
+
+  it.each(['probe', 'sidecar'])('prefers a complete sidecar to a forced subtitle with %s first', async first => {
+    const tracks = deferred<typeof probe>()
+    const files = deferred<typeof sidecar[]>()
+    mocks.streamProbe.mockReturnValue(tracks.promise)
+    mocks.streamSidecars.mockReturnValue(files.promise)
+    const { result, check } = await player()
+    const forced = { audio: [], subtitles: [{ ...probe.subtitles[0], forced: true }] }
+    const deliverProbe = () => act(async () => tracks.resolve(forced))
+    const deliverSidecar = () => act(async () => files.resolve([sidecar]))
+    if (first === 'probe') {
+      await deliverProbe()
+      expect(result.current.embeddedSub).toBe(3)
+      await deliverSidecar()
+    } else {
+      await deliverSidecar()
+      await deliverProbe()
+    }
+    expect.soft(result.current.embeddedSub).toBeNull()
+    await check(`/api/stream/sidecar/${HASH}/3`, { sidecarIndex: 3 }, { sidecar: 3 })
+  })
+
+  it('keeps a restored embedded choice and its offset when a sidecar arrives', async () => {
+    save(`sub.${HASH}.0`, { external: null, embedded: 3, sidecar: null, offset: -1 })
+    mocks.streamSidecars.mockResolvedValue([sidecar])
+    const { check } = await player()
+    await check(`/api/stream/subtrack/${HASH}/0/3`, {}, { embedded: 3, offset: -1 })
+  })
+
+  it('skips unsupported sidecars for the current episode without picking another episode', async () => {
+    mocks.streamSidecars.mockResolvedValue([
+      { ...sidecar, index: 2, path: 'Show.S01E01.pt.ass', format: 'ass' },
+      { ...sidecar, index: 3, path: 'Show.S01E02.pt.srt', format: 'srt' },
+      { ...sidecar, index: 4, path: 'Show.S01E01.pt.vtt', format: 'vtt' },
+    ])
+    const { check } = await player()
+    await check(`/api/stream/sidecar/${HASH}/4`, { sidecarIndex: 4 }, { sidecar: 4 })
+  })
+
+  it.each([
+    ['probe', 'S01E01', 'S01E02'], ['sidecar', 'S01E01', 'S01E02'],
+    ['probe', '1x01', '1x02'], ['sidecar', '1x01', '1x02'],
+    ['probe', '01', '02'], ['sidecar', '01', '02'],
+  ])('does not auto-pick another episode sidecar when this episode has an ass file (%s first, %s)', async (first, ep, other) => {
+    const seasonInfo: TorrentInfo = {
+      ...torrentInfo(),
+      name: 'Serie',
+      files: [
+        { index: 0, path: `Serie.${ep}.mkv`, size: 1, isVideo: true, downloaded: 1, progress: 1, priority: 'normal' },
+        { index: 1, path: `Serie.${other}.mkv`, size: 1, isVideo: true, downloaded: 1, progress: 1, priority: 'normal' },
+      ],
+    }
+    const seasonSidecars = [
+      { index: 2, path: `Serie.${ep}.pt.ass`, size: 1, language: 'pt', format: 'ass' as const },
+      { index: 3, path: `Serie.${other}.pt.srt`, size: 1, language: 'pt', format: 'srt' as const },
+    ]
+    const embedded = { audio: [], subtitles: [{ index: 4, language: 'pt', image: false }] }
+    const tracks = deferred<typeof embedded>()
+    const files = deferred<typeof seasonSidecars>()
+    mocks.streamProbe.mockReturnValue(tracks.promise)
+    mocks.streamSidecars.mockReturnValue(files.promise)
+    const { result, check } = await player({ info: seasonInfo })
+    const deliverProbe = () => act(async () => tracks.resolve(embedded))
+    const deliverSidecar = () => act(async () => files.resolve(seasonSidecars))
+    if (first === 'probe') {
+      await deliverProbe()
+      await deliverSidecar()
+    } else {
+      await deliverSidecar()
+      await deliverProbe()
+    }
+    expect.soft(result.current.sidecars).toEqual(seasonSidecars)
+    expect.soft(result.current.sidecarIdx).toBeNull()
+    await check(`/api/stream/subtrack/${HASH}/0/4`, {}, { embedded: 4 })
+  })
+
+  it('keeps this episode\'s sidecar when the folder names an episode range', async () => {
+    const files = [{ index: 0, path: '/tv/Serie.S01E01-E10/Serie.S01E02.mkv', size: 1, isVideo: true, downloaded: 1, progress: 1, priority: 'normal' as const }]
+    mocks.streamSidecars.mockResolvedValue([
+      { index: 3, path: 'Serie.S01E02.pt.srt', size: 1, language: 'pt', format: 'srt' },
+      { index: 2, path: 'Serie.S01E01.pt.srt', size: 1, language: 'pt', format: 'srt' },
+    ])
+    const { check } = await player({ info: { ...torrentInfo(), files } })
+    await check(`/api/stream/sidecar/${HASH}/3`, { sidecarIndex: 3 }, { sidecar: 3 })
+  })
+
+  it.each([[0, null], [1, 2]])('reads the episode in a Subs folder of a season torrent (file %s)', async (file, picked) => {
+    const root = 'Serie.S01E01-E10/'
+    const video = (index: number, path: string) => ({ index, path, size: 1, isVideo: true, downloaded: 1, progress: 1, priority: 'normal' as const })
+    const files = [video(0, `${root}Serie.S01E01.mkv`), video(1, `${root}Serie.S01E02.mkv`)]
+    mocks.streamSidecars.mockResolvedValue([{ index: 2, path: `${root}Subs/S01E02.pt.srt`, size: 1, language: 'pt', format: 'srt' }])
+    const { result } = await player({ info: { ...torrentInfo(), files } })
+    await act(async () => result.current.switchFile(file))
+    expect(result.current.sidecars).toHaveLength(1)
+    expect(result.current.sidecarIdx).toBe(picked)
+  })
+
+  it('still auto-picks a sidecar with no episode tag', async () => {
+    const untagged = { index: 3, path: 'Serie.pt.srt', size: 1, language: 'pt', format: 'srt' as const }
+    mocks.streamSidecars.mockResolvedValue([untagged])
+    const { check } = await player()
+    await check(`/api/stream/sidecar/${HASH}/3`, { sidecarIndex: 3 }, { sidecar: 3 })
+  })
+
+  it('closes the subtitle panel when switching episodes', async () => {
+    const { result, next, verify } = await episodes()
+    mocks.subtitlesAuto.mockResolvedValueOnce({ results: [external] })
+    await act(() => result.current.openSubtitlePanel())
+    expect(result.current.subOpen).toBe(true)
+    await next()
+    expect(result.current.subOpen).toBe(false)
+    expect(result.current.subResults).toEqual([])
+    await verify()
+  })
+
+  it('preserves an external offset when reselected and restores it after batched file switches', async () => {
+    const { result, check } = await player()
+    act(() => result.current.pickSubtitle(external))
+    act(() => result.current.adjustSubOffset(1.5))
+    act(() => result.current.pickSubtitle(external))
+    const verify = () => check('/api/subtitles/download/42', { subtitleFileId: '42', subtitleOffsetMs: 1500 }, { external: '42', offset: 1.5 })
+    await verify()
+    act(() => result.current.switchFile(1))
+    expect(result.current.subOffset).toBe(0)
+    expect(saved(1)).toEqual({ external: null, embedded: null, sidecar: null, offset: 0 })
+    act(() => result.current.switchFile(0))
+    expect(result.current.subOffset).toBe(1.5)
+    await verify()
+  })
+
+  it('leaves an external choice intact when clearing an inactive source', async () => {
+    const { result, check } = await player()
+    act(() => result.current.pickSubtitle(external))
+    act(() => result.current.adjustSubOffset(1))
+    act(() => {
+      result.current.setSidecarIdx(null)
+      result.current.clearCustomSub()
+    })
+    await check('/api/subtitles/download/42', { subtitleFileId: '42', subtitleOffsetMs: 1000 }, { external: '42', offset: 1 })
+  })
+
+  it('restores only the effective saved track and never transfers its offset to another track or file', async () => {
+    save(`sub.${HASH}.0`, { external: '42', embedded: 1, sidecar: 3, offset: 1.5 })
+    save(`sub.${HASH}.1`, { external: '42', embedded: null, sidecar: null, offset: -2 })
+    mocks.streamSidecars.mockResolvedValue([sidecar])
+    const { result, check } = await player()
+    await check(`/api/stream/sidecar/${HASH}/3`, { sidecarIndex: 3, subtitleOffsetMs: 1500 }, { sidecar: 3, offset: 1.5 })
+    act(() => result.current.setSidecarIdx(4))
+    expect(result.current.subOffset).toBe(0)
+    act(() => result.current.switchFile(1))
+    expect(result.current.subActive).toBe('42')
+    expect(result.current.subOffset).toBe(-2)
+    expect(saved(0)).toMatchObject({ sidecar: 4, offset: 0 })
+  })
+
+  it('keeps the offset when clicking the active sidecar button again', async () => {
+    mocks.streamSidecars.mockResolvedValue([sidecar])
+    const { result, check } = await player()
+    act(() => result.current.adjustSubOffset(-0.5))
+    render(<EmbeddedTracksPanel {...result.current} probe={{ audio: [], subtitles: [] }}
+      activeAudioIndex={null} selectAudio={vi.fn()} seamlessAudioOn={false} forceH264={false}
+      burnSubTrack={null} isTranscoded={false} setForceH264={vi.fn()} setBurnSubTrack={vi.fn()} />)
+    fireEvent.click(screen.getByTitle(sidecar.path))
+    await check(`/api/stream/sidecar/${HASH}/3`, { sidecarIndex: 3, subtitleOffsetMs: -500 }, { sidecar: 3, offset: -0.5 })
+  })
+
+  it('keeps the sidecar format and sync when reopening the current file', async () => {
+    mocks.streamSidecars.mockResolvedValue([sidecar])
+    const { result, check } = await player()
+    act(() => result.current.adjustSubOffset(1))
+    act(() => result.current.switchFile(0))
+    await check(`/api/stream/sidecar/${HASH}/3`, { sidecarIndex: 3, subtitleOffsetMs: 1000 }, { sidecar: 3, offset: 1 })
+  })
+
+  it('switches exclusively between sidecar, OpenSubtitles and embedded, even at equal indices', async () => {
+    mocks.streamSidecars.mockResolvedValue([sidecar])
+    const { result, check } = await player()
+    act(() => result.current.adjustSubOffset(1.5))
+    const pick = async () => {
+      act(() => result.current.pickSubtitle(external))
+      await check('/api/subtitles/download/42', { subtitleFileId: '42' }, { external: '42' })
+    }
+    await pick()
+    act(() => result.current.adjustSubOffset(-1))
+    act(() => result.current.setSidecarIdx(3))
+    await check(`/api/stream/sidecar/${HASH}/3`, { sidecarIndex: 3 }, { sidecar: 3 })
+    act(() => result.current.adjustSubOffset(1))
+    act(() => result.current.setEmbeddedSub(3))
+    await check(`/api/stream/subtrack/${HASH}/0/3`, {}, { embedded: 3 })
+    await pick()
+  })
+
+  it('does not apply the offset again when the probe reports another track late', async () => {
+    let resolve!: (value: typeof probe) => void
+    mocks.streamProbe.mockReturnValue(new Promise(r => { resolve = r }))
+    mocks.streamSidecars.mockResolvedValue([sidecar])
+    const { result, cue, check } = await player()
+    act(() => result.current.adjustSubOffset(1))
+    expect(cue.startTime).toBe(11)
+    await act(async () => resolve(probe))
+    expect.soft(cue).toEqual({ startTime: 11, endTime: 13 })
+    await check(`/api/stream/sidecar/${HASH}/3`, { sidecarIndex: 3, subtitleOffsetMs: 1000 }, { sidecar: 3, offset: 1 })
+  })
+
+  it.each([true, false])('a late sidecar respects an explicit decision (removed=%s)', async removed => {
+    let resolve!: (value: typeof sidecar[]) => void
+    mocks.streamSidecars.mockReturnValue(new Promise(r => { resolve = r }))
+    const { result } = await player()
+    act(() => result.current.pickSubtitle(external))
+    if (removed) act(() => result.current.setSubActive(null))
+    await act(async () => resolve([sidecar]))
+    expect(result.current.sidecars).toEqual([sidecar])
+    expect(result.current.sidecarIdx).toBeNull()
+    expect(result.current.subtitleVttURL).toBe(removed ? '' : '/api/subtitles/download/42?token=tok')
   })
 })
 
