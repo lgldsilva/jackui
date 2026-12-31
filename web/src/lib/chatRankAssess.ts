@@ -1,7 +1,7 @@
 import type { ChatAudio, ChatIntent, ChatMediaKind } from '../api/chat'
 import type { AudioFlags, SearchResult } from '../api/client'
 import { effectiveSeason } from './chat'
-import { extractSeasonEpisodes, extractSeasons, loneEpisodes, mayBeLastEpisode, saysMoreThanSeason, type Seasons } from './chatEpisodes'
+import { extractSeasonEpisodes, extractSeasons, loneEpisodes, mayBeLastEpisode, readCountsAsNumbers, saysMoreThanSeason, type Seasons } from './chatEpisodes'
 import {
   classifyExtra, extractTitlePart, extractYears, normalizeText, normalizeTokens, onlyTitleWords, stripAccents,
 } from './chatMatch'
@@ -269,8 +269,9 @@ function titleAssessment(matched: boolean, name: string, phrases: readonly strin
 
 function contentAssessment(name: string, season: number, episode: number, marks: Marks): Assessment {
   if (season <= 0 && episode <= 0) return SERVE
-  if (episode > 0) return episodeContent(season, episode, marks)
-  return seasonContent(name, season, marks)
+  const read = (as: Marks) => (episode > 0 ? episodeContent(season, episode, as) : seasonContent(name, season, as))
+  const first = read(marks)
+  return first.verdict === 'other' ? read(marksOf(readCountsAsNumbers(name), [])) : first
 }
 
 function hasEpisodeRange(season: number, marks: Marks): boolean {

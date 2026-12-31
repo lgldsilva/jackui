@@ -584,7 +584,7 @@ describe('a pack is never one episode', () => {
   it.each(['S02 - 10 Episódios - 2025 1080p', 'S02 – 100% – 1080p', 'S02 – 18+', 'S02 – 6 canais', 'Season 1-3 – 2 channels', 'S02 – 10 Episódios – 2 Áudios – 2 Legendas', 'Temporadas 1 - 3 de 3', 'Temporadas 1 e 2 – 19 de 19 Episódios'])('says how many, not which: %s', name => {
     expect(seasonEpisodeFit(`Dark ${name}`, 2, 5)).toBe('maybe')
   })
-  it.each(['S02E01-08 de 08', 'S02E01-08 – 10 Episódios', 'S02.E01-08 - 10 eps', 'S02E01-08 – 2 Áudios', 'S02 E01-08 de 08', 'S02.E01-08 de 08', 'S02 - E01-08 de 08', 'S02 Completa E01 a 08 de 08', 'S02E01-08+ Extras', 'S02E01-E08 de 08', 'S02 Completa - Episódios 01 a 08 de 08', 'S02 - Episódios 01-08 de 08', 'S02 Eps 01 – 08 de 08', 'S02 - 01 a 08 de 08', 'S02 - 01-08/08'])('a range keeps its end: %s', name => {
+  it.each(['S02E01-08 de 08', 'S02 - 1-8 de 8', 'S02 - 1-8 de 8 episódios', 'S02 - 1 - 8 de 8', 'S02 - 1-8/8', 'S02 -01-08 de 08', 'S02 - 01 - 08+ Extras', 'S02 - Episódios 01 a 08+ Extras', 'S02E01-08 – 10 Episódios', 'S02.E01-08 - 10 eps', 'S02E01-08 – 2 Áudios', 'S02 E01-08 de 08', 'S02.E01-08 de 08', 'S02 - E01-08 de 08', 'S02 Completa E01 a 08 de 08', 'S02E01-08+ Extras', 'S02E01-E08 de 08', 'S02 Completa - Episódios 01 a 08 de 08', 'S02 - Episódios 01-08 de 08', 'S02 Eps 01 – 08 de 08', 'S02 - 01 a 08 de 08', 'S02 - 01-08/08'])('a range keeps its end: %s', name => {
     expect(seasonEpisodeFit(`Dark ${name} 1080p`, 2, 5)).not.toBe('no')
     expect(seasonEpisodeFit(`Dark ${name} 1080p`, 2, 9)).toBe('no')
   })

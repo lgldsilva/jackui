@@ -1376,10 +1376,27 @@ describe('what one name proves is not lost beside another', () => {
     expect(run({ about: '', intent: { title: 'Severance', kind: 'tv', season: 2 }, first: '', releases: [tv(name, 40)] }).serve).toHaveLength(0)
   })
 
-  it.each(['Severance S02 - Cold Harbor 1080p WEB-DL', 'Severance S02 - Derradeiro Capítulo 1080p WEB-DL', 'Severance S02 - 05v2 (1080p) [ABCD1234].mkv', 'Severance S02 ITA ENG 1080p WEB-DL'])('words nobody knows after the season never beat a clear pack: %s', name => {
+  it.each(['Severance S02 - 1-8 de 8', 'Severance S02 - 1-8 de 8 episódios 1080p', 'Severance S02 - 1 a 8/8', 'Severance S02 - 01-08 de 08', 'Severance S02E01-08 de 08', 'Severance S02 - 1 - 8+ WEB-DL'])('a range is found among the loose episodes of the season: %s', name => {
+    const loose = Array.from({ length: 12 }, (_, i) => tv(`Severance.S02E${String(i + 1).padStart(2, '0')}.1080p.WEB-DL`, 90))
+    const got = run({ about: '', intent: { title: 'Severance', kind: 'tv', season: 2 }, first: '', releases: [...loose, tv(name, 5)] })
+    expect(got.uncertain.map(r => [r.title, r.rank.reason])).toEqual([[name, 'episodeRange']])
+    expect(got.other.every(r => r.rank.reason === 'loneEpisode')).toBe(true)
+  })
+
+  it.each(['Severance S02 - 1-8 de 8', 'Severance S02E01-08 de 08', 'Severance S02 - Episódios 01 a 08+ Extras'])('a range keeps its end for the sources too: %s', name => {
+    const ask = (episode: number) => run({ about: '', intent: { title: 'Severance', kind: 'tv', season: 2, episode }, first: '', releases: [tv(name, 40)] })
+    expect(ask(5).other).toHaveLength(0)
+    expect(ask(9).other).toHaveLength(1)
+  })
+
+  it.each(['Severance S02 - Cold Harbor 1080p WEB-DL', 'Severance 2ª Temp. - Cold Harbor 1080p', 'Severance 2nd Season - Cold Harbor 1080p', 'Severance 2ª Temporada - Cold Harbor 1080p', 'Severance S02 - Derradeiro Capítulo 1080p WEB-DL', 'Severance S02 - 05v2 (1080p) [ABCD1234].mkv', 'Severance S02 ITA ENG 1080p WEB-DL'])('words nobody knows after the season never beat a clear pack: %s', name => {
     const intent = { title: 'Severance', kind: 'tv' as const, season: 2 }
-    const got = run({ about: '', intent, first: '', releases: [tv(name, 400), tv('Severance.S02.1080p.WEB-DL', 5)] })
-    expect(got.serve[0].title).toBe('Severance.S02.1080p.WEB-DL')
+    for (const seeds of [0, 1, 5]) {
+      const pack = tv('Severance.S02.1080p.WEB-DL', seeds)
+      for (const releases of [[tv(name, 400), pack], [pack, tv(name, 400)]]) {
+        expect(run({ about: '', intent, first: '', releases }).serve[0].title).toBe('Severance.S02.1080p.WEB-DL')
+      }
+    }
   })
 
   it.each([

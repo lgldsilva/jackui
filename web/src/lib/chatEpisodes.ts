@@ -184,7 +184,7 @@ function plainNumbers(name: string): string {
 }
 
 const LAST_EPISODE_RE = /(?:^|[^a-z0-9])(?:(?:epis[oó]dio|episode|ep)[._\s-]+final|(?:[uú]ltimo|final|last)[._\s-]+(?:epis[oó]dio|episode|ep)|(?:season|series)[._\s-]+finale|final[._\s-]+d[ae][._\s-]+(?:temporada|s[eé]rie))(?![a-z0-9])/i
-const SEASON_MARK_RE = /(?:^|[^a-z0-9])(?:s\d{1,2}|(?:season|temporada)[._\s-]*\d{1,2}|\d{1,2}[._\s]?[aªº°]?[._\s]?temporada)(?![a-z0-9])/i
+const SEASON_MARK_RE = /(?:^|[^a-z0-9])(?:s\d{1,2}|(?:season|temporada)[._\s-]*\d{1,2}|\d{1,2}[._\s]?(?:[aªº°]|st|nd|rd|th)?[._\s-]?(?:temporada|temp|season))(?![a-z0-9])/i
 
 // "S02 - Cold Harbor": words nobody knows after the season may name an episode.
 export function saysMoreThanSeason(name: string): boolean {
@@ -302,7 +302,21 @@ function seasonFit(name: string, season: number): LibraryFit {
   return packFit(name, season)
 }
 
+// The same name with "8 de 8" and "08+" read as the number they start with, which
+// may be the end of a range: "S02 - 1-8 de 8". A name is only refused when both
+// readings refuse it.
+export function readCountsAsNumbers(name: string): string {
+  return name.replace(/[–—]/g, '-')
+    .replace(/(\d)\+/g, '$1 ')
+    .replace(FULL_COUNT_RE, (all: string, _word, count: string) => `${all.slice(0, all.search(/\d/))}${count} `)
+}
+
 export function seasonEpisodeFit(name: string, season: number, episode: number): LibraryFit {
+  const fit = readEpisodeFit(name, season, episode)
+  return fit === 'no' && episode > 0 ? readEpisodeFit(readCountsAsNumbers(name), season, episode) : fit
+}
+
+function readEpisodeFit(name: string, season: number, episode: number): LibraryFit {
   if (episode <= 0) return seasonFit(name, season)
   const pairs = extractSeasonEpisodes(name)
   if (pairs.length > 0) {
