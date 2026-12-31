@@ -1,3 +1,4 @@
+import { seasonEpisodeFit } from './chatEpisodes'
 import { describe, expect, it } from 'vitest'
 import {
   buildLibraryKeywords,
@@ -572,6 +573,22 @@ describe('a second number that looks like a year', () => {
 
 // Every way of writing seasons 1 to 3, with every dash, every separator and
 // every ending: the pack is never lost, and never offered for another season.
+describe('a pack is never one episode', () => {
+  const heads = ['S02 Completa', 'S02 COMPLETE', 'Temporada 2 Completa', '2ª Temporada Completa', 'Temporadas 1 – 3', 'Temporadas 1 a 3', 'S01-S03', 'Seasons 1-3']
+  const parts = ['26 Episódios', '26 de 26', '26/26 episódios', '[26 of 26]', '2025', '2 Áudios', '2 Legendas', '4 DVDs', 'Dual Áudio', '5.1', '10 bits', '1080p', 'PTBR']
+  const tails = parts.flatMap(a => [a, ...parts.filter(b => b !== a).map(b => `${a}|${b}`)])
+  it.each(heads.flatMap(head => [' – ', ' - ', ' '].map(by => [head, by])))('%s, joined by "%s"', (head, by) => {
+    const names = tails.flatMap(tail => ['', '.mkv'].map(end => `Dark ${head}${by}${tail.replace('|', by)}${end}`))
+    expect(names.filter(name => seasonEpisodeFit(name, 2, 5) === 'no')).toEqual([])
+  })
+  it.each(['S02 - 10 Episódios - 2025 1080p', 'S02 – 10 Episódios – 2 Áudios – 2 Legendas', 'Temporadas 1 - 3 de 3', 'Temporadas 1 e 2 – 19 de 19 Episódios'])('says how many, not which: %s', name => {
+    expect(seasonEpisodeFit(`Dark ${name}`, 2, 5)).toBe('maybe')
+  })
+  it.each(['S02 - 03', 'S02 – 03 – 1080p', 'Temporada 2 - 03 - 2025', 'S02 - 03 - Complete Unknown', 'S02 Completa Episódio 3'])('still one episode: %s', name => {
+    expect(seasonEpisodeFit(`Dark ${name}`, 2, 5)).toBe('no')
+  })
+})
+
 describe('packs of several seasons', () => {
   const FORMS = [
     'Temporadas 1 a 3', 'Temporadas 1-3', 'Temporadas 1 - 3', 'Temporadas 1 ao 3', 'Temporadas 1 até 3', 'Temporadas 01 a 03', 'Temporada 1 a 3', 'Temporada 1-3', 'Temporada 1 até 3',

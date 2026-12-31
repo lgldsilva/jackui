@@ -1355,6 +1355,14 @@ describe('what one name proves is not lost beside another', () => {
   })
 
   it.each([
+    'Severance S02 - 10 de 10 - A Rainha Negra 1080p WEB-DL', 'Severance S02 - [10 de 10] - Cold Harbor 1080p WEB-DL', 'Severance S02 - 10 de 10 (Cold Harbor)', 'Severance S02 - 10 de 10: Cold Harbor',
+    'Severance S02 - 10 de 10 - “Cold Harbor”', 'Severance S02 (10/10) [Cold Harbor]',
+  ])('may be the last episode, and is left in doubt: %s', name => {
+    const got = run({ about: '', intent: { title: 'Severance', kind: 'tv', season: 2 }, first: '', releases: [tv(name, 40)] })
+    expect(got.uncertain).toHaveLength(1)
+  })
+
+  it.each([
     'Severance S02 Completa – 10 de 10 – PTBR 1080p', 'Severance S02 Completa – 10/10 – Full HD', 'Severance S02 – 10 de 10 – Pack Completo', 'Severance S02 – 10 de 10 – ATVP WEB-DL', 'Severance S02 – 10 de 10 – Netflix', 'Severance S02 – 10 de 10 – PTBR 1080p',
     'Severance S02 10/10 1080p WEB-DL', 'Severance S02 – 10 de 10 – Dual Áudio 5.1', 'Severance S02 10 de 10 episódios WEB-DL', 'Severance S02 [10/10] [1080p]',
   ])('all the episodes are the season: %s', name => {
