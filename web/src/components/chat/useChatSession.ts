@@ -7,11 +7,11 @@ import {
   appendTurn,
   buildSearchQuery,
   classifyChatError,
-  filterSearchResults,
   searchLibraryRoundRobin,
   toPreviousIntent,
   type ChatStage,
 } from '../../lib/chat'
+import { rankSearchResults } from '../../lib/chatRank'
 import { load, save } from '../../lib/storage'
 import { posterKey, type ChatTurn } from './types'
 
@@ -188,10 +188,9 @@ export function useChatSession({
     replaceLoading(ctx.loadingId, { id: ctx.loadingId, role: 'assistant', kind: 'loading', stage: 'search' })
     const raw = await searchTorrents(query, ['all'], 'all', undefined, ctx.controller.signal)
     if (!ctx.stillValid()) return
-    const filtered = filterSearchResults(raw, intent)
+    // Each release is judged before grouping by infoHash, so no member's evidence is lost.
     replaceLoading(ctx.loadingId, {
-      id: ctx.loadingId, role: 'assistant', kind: 'search', intent, query,
-      items: filtered.items, totalGroups: filtered.totalGroups, filterRelaxed: filtered.filterRelaxed,
+      id: ctx.loadingId, role: 'assistant', kind: 'search', intent, query, ranked: rankSearchResults(raw, intent),
     })
   }, [replaceLoading])
 

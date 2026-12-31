@@ -1,3 +1,4 @@
+import { seasonEpisodeFit } from './chatEpisodes'
 import { describe, expect, it } from 'vitest'
 import {
   buildLibraryKeywords,
@@ -316,6 +317,50 @@ describe('episodes named without SxxEyy', () => {
     ['Friends (1994) - 2ª Temporada - Episódio 03.mkv', 1, 3, 'no'],
     ['Friends (1994) - 2ª Temporada Completa', 0, 2, 'maybe'],
     ['Friends (1994) - 2ª Temporada Completa', 2, 3, 'maybe'],
+    ...['-', '–', '—'].flatMap(dash => [
+      [`Friends S02 Completa ${dash} 10 de 10 episódios 1080p`, 2, 3, 'maybe'],
+      [`Friends S02 Completa ${dash} 10/10 1080p`, 2, 3, 'maybe'],
+      [`Friends S02 Completa ${dash} 10 Arquivos 1080p`, 2, 3, 'maybe'],
+      [`Friends S01${dash}S10 Complete 1080p`, 2, 3, 'maybe'],
+      [`Friends S02 ${dash} 05 [1080p].mkv`, 2, 3, 'no'],
+      [`Friends S02 ${dash} 05/12 [1080p].mkv`, 2, 3, 'no'],
+      [`Friends S02 ${dash} 05 de 12 [1080p].mkv`, 2, 3, 'no'],
+      [`Friends S02 ${dash} Episódio 10 de 10 [1080p].mkv`, 2, 3, 'no'],
+      [`Friends S02 ${dash} Episódio 10 de 10 [1080p].mkv`, 2, 10, 'yes'],
+      [`Friends S02 ${dash} Ep. 10/10 [1080p].mkv`, 2, 10, 'yes'],
+      [`Friends S02 Completa ${dash} 01 a 10 [1080p]`, 2, 3, 'maybe'],
+      [`Friends S02 Completa ${dash} 01 a 10 [1080p]`, 2, 11, 'no'],
+      [`Friends S02 Completa ${dash} E01 a E10 [1080p]`, 2, 3, 'maybe'],
+      [`Friends S02 Completa ${dash} Eps 1 ao 10 [1080p]`, 2, 3, 'maybe'],
+      ...[3, 10].map(n => [`Friends S02 ${dash} 1 a 10 episódios [1080p]`, 2, n, 'maybe'] as [string, number, number, string]),
+      [`Friends S02 ${dash} 1 a 10 episódios [1080p]`, 2, 11, 'no'],
+      [`Friends S02 ${dash} 01-10 episódios [1080p]`, 2, 3, 'maybe'],
+      [`Friends S02 ${dash} 01-10 episódios [1080p]`, 2, 11, 'no'],
+      [`Friends S02 ${dash} 6 a 10 episódios [1080p]`, 2, 3, 'no'],
+      [`Friends S02 ${dash} 01 ${dash} 10 episódios [1080p]`, 2, 3, 'maybe'],
+      [`Friends S02 ${dash} 01 ${dash} 10 episódios [1080p]`, 2, 11, 'no'],
+      [`Friends S02 ${dash} 1 ${dash} 10 episódios [1080p]`, 2, 3, 'maybe'],
+      [`Friends S02 ${dash} 1 ${dash} 10 episódios [1080p]`, 2, 11, 'no'],
+      [`Friends S02 ${dash} 11 ${dash} 20 episódios [1080p]`, 2, 15, 'maybe'],
+      [`Friends S02 ${dash} 11 ${dash} 20 episódios [1080p]`, 2, 3, 'no'],
+      [`Friends Temporadas 1 e 2 ${dash} 24 Episódios [1080p]`, 2, 3, 'maybe'],
+      [`Friends 2ª Temporada ${dash} 24 Episódios [1080p]`, 2, 3, 'maybe'],
+      ...[
+        'Temporadas 1 a 10', 'Temporadas 1-10', 'Temporadas 1 - 10', 'Temporadas 1 – 10', 'Seasons 1 - 10', 'Temporadas 01 a 10', 'Temporadas 1 ao 10', 'Temporadas 1 até 10', 'Temporada 1 a 10', 'Temporada 1-10',
+        'Seasons 1-10', 'Seasons 1 to 10', 'Season 1-10', 'S01-10', 'S01-S10', 'S01 a S10', 'S01 a 10', '1ª a 10ª Temporada', '10 Temporadas',
+      ].flatMap(seasons => ['236 Episódios', '236 eps', '(236 Episódios)', 'Completa'].map(count => [`Friends ${seasons} ${dash} ${count} [1080p]`, 2, 3, 'maybe'] as [string, number, number, string])),
+      ...['Temporadas 1 a 3', 'Temporadas 1-3', 'Temporadas 1, 2 e 3', 'S01-03', 'S01-S03'].map(seasons => [`Friends ${seasons} ${dash} 72 Episódios [1080p]`, 7, 3, 'no'] as [string, number, number, string]),
+      ...['S02', 'Temporada 2', 'Temporada 02', '2ª Temporada'].flatMap(season => [
+        [`Friends ${season} ${dash} 1 ${dash} 10 episódios [1080p]`, 2, 3, 'maybe'] as [string, number, number, string], [`Friends ${season} ${dash} 1 a 10 episódios [1080p]`, 2, 11, 'no'] as [string, number, number, string],
+      ]),
+      [`Friends Temporada 2 ${dash} 24 Episódios [1080p]`, 2, 3, 'maybe'],
+      [`Friends Temporada 02 ${dash} 24 Episódios [1080p]`, 2, 3, 'maybe'],
+      [`Friends Temporadas 01 e 02 ${dash} 24 Episódios [1080p]`, 2, 3, 'maybe'],
+      [`Friends Temporadas 01 e 02 ${dash} 24 Episódios [1080p]`, 3, 3, 'no'],
+      [`Friends S02 ${dash} E01 ao E10 [1080p]`, 2, 3, 'yes'],
+      [`Friends S02 ${dash} E01 ao E10 [1080p]`, 2, 11, 'no'],
+      [`Friends S02 ${dash} 2 CDs [1080p]`, 2, 3, 'maybe'],
+    ] satisfies [string, number, number, string][]),
     ['Friends (1994) - Temporada 2 - 03.mkv', 2, 3, 'maybe'],
     ['Friends (1994) - Season 2 [1080p]', 0, 2, 'maybe'],
     ['Friends (1994) - 01-12 [1080p]', 0, 3, 'maybe'],
@@ -523,5 +568,79 @@ describe('a second number that looks like a year', () => {
     ['Friends', 0, 'Friends (1994-2004) S01-S10', 'yes'],
   ])('%s (%i) in %s: %s', (title, year, name, fit) => {
     expect(libraryFit(name, { title, aliases: [], year, season: 0, episode: 0 })).toBe(fit)
+  })
+})
+
+// Every way of writing seasons 1 to 3, with every dash, every separator and
+// every ending: the pack is never lost, and never offered for another season.
+describe('a pack is never one episode', () => {
+  const heads = ['S01-03', 'Season 1-3', 'S02 Completa', 'S01 – S03', 'S02 COMPLETE', 'Temporada 2 Completa', '2ª Temporada Completa', 'Temporadas 1 – 3', 'Temporadas 1 a 3', 'S01-S03', 'Seasons 1-3']
+  const parts = ['26 Episódios', '26 de 26', '26/26 episódios', '[26 of 26]', '2025', '2 Áudios', '2 Legendas', '4 DVDs', 'Dual Áudio', '5.1', '10 bits', '1080p', 'PTBR', '100%', '18+', '6 canais']
+  const tails = parts.flatMap(a => [a, ...parts.filter(b => b !== a).map(b => `${a}|${b}`)])
+  it.each(heads.flatMap(head => [' – ', ' - ', ' '].map(by => [head, by])))('%s, joined by "%s"', (head, by) => {
+    const names = tails.flatMap(tail => ['', '.mkv'].map(end => `Dark ${head}${by}${tail.replaceAll('|', by)}${end}`))
+    expect(names.filter(name => seasonEpisodeFit(name, 2, 5) !== 'maybe')).toEqual([])
+  })
+  it.each(['S02 - 10 Episódios - 2025 1080p', 'S02 – 100% – 1080p', 'S02 – 18+', 'S02 – 6 canais', 'Season 1-3 – 2 channels', 'S02 – 10 Episódios – 2 Áudios – 2 Legendas', 'Temporadas 1 - 3 de 3', 'Temporadas 1 e 2 – 19 de 19 Episódios'])('says how many, not which: %s', name => {
+    expect(seasonEpisodeFit(`Dark ${name}`, 2, 5)).toBe('maybe')
+  })
+  it.each(['S02E01-08 de 08', 'S02 - 1-8 de 8', 'S02 - 1-8 de 8 episódios', 'S02 - 1 - 8 de 8', 'S02 - 1-8/8', 'S02 -01-08 de 08', 'S02 - 01 - 08+ Extras', 'S02 - Episódios 01 a 08+ Extras', 'S02E01-08 – 10 Episódios', 'S02.E01-08 - 10 eps', 'S02E01-08 – 2 Áudios', 'S02 E01-08 de 08', 'S02.E01-08 de 08', 'S02 - E01-08 de 08', 'S02 Completa E01 a 08 de 08', 'S02E01-08+ Extras', 'S02E01-E08 de 08', 'S02 Completa - Episódios 01 a 08 de 08', 'S02 - Episódios 01-08 de 08', 'S02 Eps 01 – 08 de 08', 'S02 - 01 a 08 de 08', 'S02 - 01-08/08'])('a range keeps its end: %s', name => {
+    expect(seasonEpisodeFit(`Dark ${name} 1080p`, 2, 5)).not.toBe('no')
+    expect(seasonEpisodeFit(`Dark ${name} 1080p`, 2, 9)).toBe('no')
+  })
+  it.each(['Temporadas 1 – 3 – 01 a 26', 'Temporadas 1 – 3 – 01-26', 'Temporadas 1 - 3 - 01 a 26', 'Temporadas 1 – 3 – 2 canais', 'Temporadas 1 a 3 – 01 a 26', 'Seasons 1-3 - 01-26', 'Temporadas 1, 2 e 3 – 01 a 26', 'S01-S03 – 01 a 26', 'Temporada 2-10 de 10', 'S02-10 de 10'])('the seasons are read apart from what follows: %s', name => {
+    expect(seasonEpisodeFit(`Dark ${name} 1080p`, 2, 5)).toBe('maybe')
+  })
+  it.each(['S02 - 03', 'S02 – 03 – 1080p', 'Temporada 2 - 03 - 2025', 'S02 - 03 - Complete Unknown', 'S02 Completa Episódio 3'])('still one episode: %s', name => {
+    expect(seasonEpisodeFit(`Dark ${name}`, 2, 5)).toBe('no')
+  })
+})
+
+describe('packs of several seasons', () => {
+  const FORMS = [
+    'Temporadas 1 a 3', 'Temporadas 1-3', 'Temporadas 1 - 3', 'Temporadas 1 ao 3', 'Temporadas 1 até 3', 'Temporadas 01 a 03', 'Temporada 1 a 3', 'Temporada 1-3', 'Temporada 1 até 3',
+    'Seasons 1-3', 'Seasons 1 - 3', 'Seasons 1 to 3', 'Season 1-3', 'Season 1 to 3', 'S01-S03', 'S01 - S03', 'S01-03', 'S01 a S03', 'S01 até S03', 'S01 ao 03', 'S01 to S03',
+    '1ª a 3ª Temporada', '1ª a 3ª Temporadas', '1ª à 3ª Temporadas', '1ª - 3ª Temporadas', '1ª-3ª Temporada', '1ª até 3ª Temporada', '1st to 3rd Season', '3 Temporadas', '3 Seasons',
+    'Temporadas 1, 2 e 3', 'Temporadas 1, 2, 3', 'Temporada 1, 2 e 3', 'Season 1, 2 & 3', 'Season 1 & 2 & 3', 'Seasons 1 & 2 & 3', 'Season 1 + 2 + 3', 'Seasons 1, 2 and 3', 'Temporada 1 e 2 e 3',
+    '1ª, 2ª e 3ª Temporadas', '1ª, 2ª & 3ª Temporadas', 'S01, S02 e S03', 'S01+S02+S03', 'S01 & S02 & S03', 'S01 e 02 e 03', 'Temporadas 1 a 2 e 3',
+  ]
+  const ENDINGS = ['', ' Completas', ' - 72 Episódios', ' - 72 eps', ' (72 Episódios)', ' 72 Episodes', ' - Dual Áudio 5.1', ' - 3 DVDs', ' - 5.1 Dual Áudio', ' - 10 bits', ' - 2.0', ' - H 264']
+
+  const DASHES = ['-', '–', '—']
+  const names = (form: string) => ['', '- '].flatMap(lead => ENDINGS.map(ending => `Friends ${lead}${form}${ending} 1080p`))
+    .flatMap(name => DASHES.map(dash => name.replaceAll('-', dash)))
+    .flatMap(name => [' ', '.', '_'].map(space => name.replaceAll(' ', space)))
+  const fits = (name: string, seasons: number[]) => seasons.flatMap(season => [0, 3, 20].map(episode => (
+    libraryFit(name, { title: 'Friends', year: 0, season, episode })
+  )))
+
+  it.each(FORMS)('%s', form => {
+    expect(names(form).filter(name => fits(name, [1, 2, 3]).includes('no')), 'lost').toEqual([])
+    expect(names(form).filter(name => fits(name, [4, 7]).some(fit => fit !== 'no')), 'offered').toEqual([])
+  })
+
+  it.each([
+    'S02 - 10 de 10 - Cold Harbor 1080p WEB-DL.mkv', 'S02 - 10 of 10 - Cold Harbor 1080p WEB-DL.mkv', 'S02 - 10/10 - Cold Harbor.mkv', 'S02 - 10 de 10 [1080p].mkv', 'S02 - 10 de 10.mp4',
+  ])('the last episode is only itself: %s', form => {
+    for (const dash of DASHES) {
+      const name = `Friends ${form}`.replaceAll(' - ', ` ${dash} `)
+      expect(fits(name, [2]).slice(1), name).toEqual(['no', 'no'])
+      expect(libraryFit(name, { title: 'Friends', year: 0, season: 2, episode: 10 })).not.toBe('no')
+    }
+  })
+
+  it.each([
+    'S02 - 10 de 10 episódios.mkv', 'S02 - 10 de 10 episódios - Dublado', 'S02 - 10 de 10', 'S02 - 10/10 [1080p]', 'S02 - 10 de 10 - Completa', 'S02 - 10 de 10 - 1080p WEB-DL', 'S02 - 10 de 10 - Dual Áudio', 'S02 (10 of 10) WEB-DL',
+    'S02 Completa - 10 de 10 - PTBR', 'S02 Completa - 10/10 - Full HD', 'S02 - 10 de 10 - Pack Completo', 'S02 - 10 de 10 - ATVP WEB-DL', 'S02 - 10 de 10 - Netflix', 'S02 Completa - 10 de 10.mkv',
+    // It could be the tenth: nothing says so, and it is not lost.
+    'S02 - 10 de 10 - Cold Harbor 1080p WEB-DL', 'S02 - 10 de 10 - A Rainha Negra', 'S02 - 10 de 10 - Legacy',
+  ])('all of them is the season: %s', form => {
+    for (const dash of DASHES) expect(libraryFit(`Friends ${form}`.replaceAll(' - ', ` ${dash} `), { title: 'Friends', year: 0, season: 2, episode: 3 })).toBe('maybe')
+  })
+
+  it.each(['S04 - 1ª Parte', 'S04 - Parte 1', 'S04 1ª Parte', '4ª Temporada - 2ª Parte', 'S04 - 1st Part', 'S04 - 1º Volume'])('a part is no episode: %s', form => {
+    for (const dash of DASHES) for (const episode of [0, 3, 9]) {
+      expect(libraryFit(`Stranger Things ${form} 1080p`.replaceAll('-', dash), { title: 'Stranger Things', year: 0, season: 4, episode })).not.toBe('no')
+    }
   })
 })

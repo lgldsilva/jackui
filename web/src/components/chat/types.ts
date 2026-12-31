@@ -1,8 +1,8 @@
 import type { ChatIntent, ChatPrevious, ChatSuggestion } from '../../api/chat'
-import type { SearchResult } from '../../api/client'
 import type { TmdbMatch } from '../../api/tmdb'
 import type { ManagerFile } from '../downloads/manager/filesApi'
 import type { ChatErrorInfo, ChatStage } from '../../lib/chat'
+import type { RankedSearch } from '../../lib/chatRank'
 
 // The server reads the year from the query: Dune (1984) is not Dune (2021).
 export const posterKey = (s: ChatSuggestion) => (s.year > 0 ? `${s.title} ${s.year}` : s.title)
@@ -34,9 +34,7 @@ export type ChatTurn =
       readonly kind: 'search'
       readonly intent: ChatIntent
       readonly query: string
-      readonly items: SearchResult[]
-      readonly totalGroups: number
-      readonly filterRelaxed: boolean
+      readonly ranked: RankedSearch
     }
   | {
       readonly id: number

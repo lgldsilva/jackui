@@ -1,13 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ChatIntent } from '../api/chat'
-import type { SearchResult } from '../api/client'
 import type { ManagerFile, ManagerFilesResponse } from '../components/downloads/manager/filesApi'
 import {
   MAX_CHAT_TURNS,
   appendTurn,
   buildSearchQuery,
   classifyChatError,
-  filterSearchResults,
   formatSeasonEpisode,
   searchLibraryRoundRobin,
   toPreviousIntent,
@@ -33,23 +31,6 @@ function makeFile(id: string, name: string, kind: ManagerFile['kind'] = 'local')
   return { id, kind, infoHash: 'abc', name, size: 1024, status: 'completed' }
 }
 
-function makeResult(overrides: Partial<SearchResult>): SearchResult {
-  return {
-    title: 'Sample',
-    tracker: 'T1',
-    categoryId: 2000,
-    category: 'Movies',
-    size: 1000,
-    seeders: 10,
-    leechers: 1,
-    age: '1d',
-    magnetUri: 'magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-    link: '',
-    infoHash: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-    publishDate: '2026-01-01',
-    ...overrides,
-  }
-}
 
 describe('searchLibraryRoundRobin', () => {
   it('fetches first page of each keyword, then nextCursor pages round-robin up to maxPages', async () => {
@@ -133,43 +114,6 @@ describe('buildSearchQuery / formatSeasonEpisode', () => {
   })
 })
 
-describe('filterSearchResults', () => {
-  const h1 = '1111111111111111111111111111111111111111'
-  const h2 = '2222222222222222222222222222222222222222'
-  const h3 = '3333333333333333333333333333333333333333'
-
-  it('groups by infoHash and filters by resolution and audio', () => {
-    const results = [
-      makeResult({ infoHash: h1, tracker: 'T1', seeders: 5, quality: { resolution: '1080p' }, audioFlags: { dual: false, dub: true, ptbr: true, multi: false, legendado: false, latino: false } }),
-      makeResult({ infoHash: h1, tracker: 'T2', seeders: 20, quality: { resolution: '1080p' }, audioFlags: { dual: false, dub: true, ptbr: true, multi: false, legendado: false, latino: false } }),
-      makeResult({ infoHash: h2, tracker: 'T1', seeders: 50, quality: { resolution: '4K' }, audioFlags: { dual: true, dub: false, ptbr: true, multi: false, legendado: false, latino: false } }),
-      makeResult({ infoHash: h3, tracker: 'T1', seeders: 15, quality: { resolution: '720p' } }),
-    ]
-    const dub1080 = filterSearchResults(results, { resolution: '1080p', audio: 'dubbed' })
-    expect(dub1080.filterRelaxed).toBe(false)
-    expect(dub1080.totalGroups).toBe(1)
-    expect(dub1080.items[0].infoHash).toBe(h1)
-    expect(dub1080.items[0].seeders).toBe(20)
-
-    const dual4k = filterSearchResults(results, { resolution: '2160p', audio: 'dual' })
-    expect(dual4k.items.map(i => i.infoHash)).toEqual([h2])
-  })
-
-  it('relaxes filters with a flag when nothing passes', () => {
-    const results = [makeResult({ infoHash: h1, quality: { resolution: '720p' } })]
-    const out = filterSearchResults(results, { resolution: '2160p', audio: 'dual' })
-    expect(out.filterRelaxed).toBe(true)
-    expect(out.items).toHaveLength(1)
-  })
-
-  it('caps grouped results to 10 without filters', () => {
-    const many = Array.from({ length: 14 }, (_, i) => makeResult({ infoHash: String(i).padStart(40, '0') }))
-    const out = filterSearchResults(many, { resolution: '', audio: '' })
-    expect(out.items).toHaveLength(10)
-    expect(out.totalGroups).toBe(14)
-    expect(out.filterRelaxed).toBe(false)
-  })
-})
 
 describe('toPreviousIntent / appendTurn / classifyChatError', () => {
   it('strips aliases and suggestions from previous intent', () => {

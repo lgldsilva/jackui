@@ -96,9 +96,7 @@ export default function ChatTurnView({
       <ChatSearchCard
         intent={turn.intent}
         query={turn.query}
-        items={turn.items}
-        totalGroups={turn.totalGroups}
-        filterRelaxed={turn.filterRelaxed}
+        ranked={turn.ranked}
         canDownload={canDownloads}
         onDownload={onDownload}
       />
