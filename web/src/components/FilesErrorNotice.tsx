@@ -9,13 +9,13 @@ export function FilesErrorNotice({ error, onRetry }: {
   const { t } = useTranslation()
   if (!onRetry) {
     return (
-      <p className="text-xs text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded px-2 py-1.5">
+      <p role="alert" className="text-xs text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded px-2 py-1.5">
         {error}
       </p>
     )
   }
   return (
-    <div className="text-xs text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded px-2 py-1.5 flex items-center justify-between gap-2">
+    <div role="alert" className="text-xs text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded px-2 py-1.5 flex items-center justify-between gap-2">
       <span>{error}</span>
       <button type="button" onClick={onRetry} className="underline flex-shrink-0 min-h-[32px]">
         {t('common.retry')}

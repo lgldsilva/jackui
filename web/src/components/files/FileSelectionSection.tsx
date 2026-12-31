@@ -142,7 +142,7 @@ function FlatFileList({ files, selected, onToggle }: FlatFileListProps) {
               className="w-full flex items-center justify-center gap-1.5 rounded-lg bg-surface-2 py-2 text-xs text-text-secondary hover:text-text-primary"
             >
               <ChevronDown className="w-3.5 h-3.5" />
-              {t('downloads.fileTree.showMore', { shown: reveal.remaining, total: files.length })}
+              {t('downloads.fileTree.showMore', { count: reveal.remaining, total: files.length })}
             </button>
           </div>
         </li>

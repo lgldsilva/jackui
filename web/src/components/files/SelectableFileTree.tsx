@@ -26,7 +26,11 @@ const NAV_KEYS = new Set(['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft', 'En
 
 // Checkbox with the third "indeterminate" state — not a JSX attribute, so it's
 // set imperatively on the DOM node via a ref/effect.
-function TriCheckbox({ state, onToggle }: { readonly state: TriState; readonly onToggle: () => void }) {
+function TriCheckbox({ state, label, onToggle }: {
+  readonly state: TriState
+  readonly label: string
+  readonly onToggle: () => void
+}) {
   const ref = useRef<HTMLInputElement>(null)
   useEffect(() => {
     if (ref.current) ref.current.indeterminate = state === 'some'
@@ -36,8 +40,12 @@ function TriCheckbox({ state, onToggle }: { readonly state: TriState; readonly o
       ref={ref}
       type="checkbox"
       checked={state === 'all'}
+      tabIndex={-1}
+      aria-label={label}
       onChange={onToggle}
       onClick={e => e.stopPropagation()}
+      // Stop Space from bubbling to the treeitem, which also toggles selection.
+      onKeyDown={e => { if (e.key === ' ') e.stopPropagation() }}
       className="accent-cyan-500 flex-shrink-0"
     />
   )
@@ -94,14 +102,6 @@ export function SelectableFileTree({ files, selected, onChange, filter = '' }: S
     containerRef.current?.querySelector<HTMLElement>(`[data-row-idx="${i}"]`)?.focus()
   }, [])
 
-  const onKeyDown = useCallback((e: React.KeyboardEvent, i: number) => {
-    const action = keyNavAction(rows, i, e.key)
-    if (action.type === 'none') return
-    if (NAV_KEYS.has(e.key)) e.preventDefault()
-    if (action.type === 'focus') focusRowAt(action.index)
-    else toggle(action.path)
-  }, [rows, focusRowAt, toggle])
-
   const onToggleDir = useCallback((node: DirNode<StreamFile>) => {
     onChange(toggleDirSelection(node, selected))
   }, [onChange, selected])
@@ -109,6 +109,24 @@ export function SelectableFileTree({ files, selected, onChange, filter = '' }: S
   const onToggleFile = useCallback((index: number) => {
     onChange(toggleFileSelection(index, selected))
   }, [onChange, selected])
+
+  const onKeyDown = useCallback((e: React.KeyboardEvent, i: number) => {
+    const row = rows[i]
+    if (!row) return
+    // Enter/Space toggle selection for both files and folders; folders expand
+    // and collapse with ArrowRight/ArrowLeft via keyNavAction.
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      if (row.kind === 'dir') onToggleDir(row.node)
+      else onToggleFile(row.node.file.index)
+      return
+    }
+    const action = keyNavAction(rows, i, e.key)
+    if (action.type === 'none') return
+    if (NAV_KEYS.has(e.key)) e.preventDefault()
+    if (action.type === 'focus') focusRowAt(action.index)
+    else toggle(action.path)
+  }, [rows, focusRowAt, toggle, onToggleDir, onToggleFile])
 
   if (rows.length === 0) {
     return <p className="text-xs text-text-muted text-center py-3">{t('downloads.fileTree.noFilesMatch')}</p>
@@ -164,7 +182,7 @@ export function SelectableFileTree({ files, selected, onChange, filter = '' }: S
             className="w-full flex items-center justify-center gap-1.5 rounded-lg bg-surface-2 py-2 text-xs text-text-secondary hover:text-text-primary"
           >
             <ChevronDown className="w-3.5 h-3.5" />
-            {t('downloads.fileTree.showMore', { shown: reveal.remaining, total: totalFiles })}
+            {t('downloads.fileTree.showMore', { count: reveal.remaining, total: totalFiles })}
           </button>
         </div>
       )}
@@ -187,6 +205,7 @@ type DirRowProps = {
 }
 
 function DirSelectRow({ node, expanded, indent, tri, fileCount, rowIdx, tabbable, onExpand, onToggleSel, onKeyDown, onFocus }: DirRowProps) {
+  const { t } = useTranslation()
   const ariaChecked = tri === 'some' ? 'mixed' : tri === 'all'
   return (
     <div
@@ -201,8 +220,16 @@ function DirSelectRow({ node, expanded, indent, tri, fileCount, rowIdx, tabbable
       onFocus={onFocus}
       className="flex items-center gap-2 px-2 py-1.5 rounded-lg text-sm text-text-secondary hover:bg-surface-secondary/40 cursor-pointer outline-none focus:ring-1 focus:ring-cyan-500/50"
     >
-      <TriCheckbox state={tri} onToggle={onToggleSel} />
-      <button type="button" onClick={onExpand} title={node.path} className="flex items-center gap-1.5 flex-1 min-w-0 text-left">
+      <TriCheckbox state={tri} label={t('downloads.fileTree.selectFolder', { name: node.name })} onToggle={onToggleSel} />
+      <button
+        type="button"
+        tabIndex={-1}
+        onClick={onExpand}
+        // Keep the button's native expand/collapse if focused via mouse/AT.
+        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation() }}
+        title={node.path}
+        className="flex items-center gap-1.5 flex-1 min-w-0 text-left"
+      >
         <ChevronRight className={`w-3.5 h-3.5 flex-shrink-0 transition-transform ${expanded ? 'rotate-90' : ''}`} />
         {expanded
           ? <FolderOpen className="w-3.5 h-3.5 flex-shrink-0 text-amber-500/80" />
@@ -226,10 +253,12 @@ type FileRowProps = {
 }
 
 function FileSelectRow({ node, indent, checked, rowIdx, tabbable, onToggleSel, onKeyDown, onFocus }: FileRowProps) {
+  const { t } = useTranslation()
   const f = node.file
   return (
     <div
       role="treeitem"
+      aria-checked={checked}
       aria-selected={checked}
       data-row-idx={rowIdx}
       tabIndex={tabbable ? 0 : -1}
@@ -239,7 +268,14 @@ function FileSelectRow({ node, indent, checked, rowIdx, tabbable, onToggleSel, o
       onFocus={onFocus}
       className="flex items-center gap-2.5 px-2 py-1.5 rounded-lg hover:bg-surface-secondary/40 cursor-pointer outline-none focus:ring-1 focus:ring-cyan-500/50"
     >
-      <input type="checkbox" checked={checked} readOnly tabIndex={-1} className="accent-cyan-500 flex-shrink-0" />
+      <input
+        type="checkbox"
+        checked={checked}
+        readOnly
+        tabIndex={-1}
+        aria-label={t('downloads.fileTree.selectFile', { name: node.name })}
+        className="accent-cyan-500 flex-shrink-0"
+      />
       {fileIcon(f)}
       <span className="flex-1 min-w-0 text-sm text-text-primary truncate" title={f.path}>{node.name}</span>
       <span className="text-xs text-text-muted flex-shrink-0">{formatBytes(f.size)}</span>
