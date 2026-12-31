@@ -53,7 +53,7 @@ const SE_TOKEN_RE = /(?:^|[^a-z0-9])(?:[st]\d{1,3}(?:[._\s-]*e\d{1,3})+(?:-\s*e?
 // comma alone between the items of a list. Keep them free of optional spaces
 // side by side: names come from strangers, and those freeze the page.
 const SE_CHAIN_RE = /(?:^|[^a-z0-9])[st](\d{1,3})[ -]*(e\d{1,3}(?:[ ,]?e\d{1,3})*)(?:(?:-e?|- e| - ?e| (?:ao?|to|at[eé]) e)(\d{1,3})(?![a-z0-9]))?(?![a-z0-9])/gi
-const CROSS_RE = /(?:^|[^a-z0-9])(\d{1,2})x(\d{1,3})(?=$|[^a-z0-9])/gi
+const CROSS_RE = /(?:^|[^a-z0-9])(\d{1,2})x(\d{1,3})(?:-(\d{1,3}))?(?=$|[^a-z0-9])/gi
 // Episodes without SxxEyy, alone or as a range: "Episódio 5", "EP05", else "Naruto - 05".
 const NAMED_EPISODE_RE = /\b(?:e|(?:eps?|episod(?:io|e)s?) ?)(\d{1,3})((?:,(?:e|(?:eps?|episod(?:io|e)s?) ?)?\d{1,3})*)(?: ?(?:-|ao?|to|ate) ?(?:e|(?:eps?|episod(?:io|e)s?) ?)?(\d{1,3}))?(?![a-z0-9])/i
 const DASHED_EPISODE_RE = new RegExp(String.raw` - ?(\d{1,3})(?:(?: ?- ?| (?:ao?|to|ate) )(\d{1,3}))?(?![a-z0-9ªº°]| ?(?:${COUNTED})(?![a-z0-9]))`, 'i')
@@ -221,7 +221,11 @@ export function extractSeasonEpisodes(name: string): Array<{ season: number; epi
   }
   CROSS_RE.lastIndex = 0
   while ((match = CROSS_RE.exec(prepared)) !== null) {
-    found.push({ season: Number(match[1]), episode: Number(match[2]) })
+    const season = Number(match[1])
+    const episode = Number(match[2])
+    found.push({ season, episode })
+    // "2x03-04" is a double; any other number there says nothing about episodes.
+    if (Number(match[3]) === episode + 1) found.push({ season, episode: episode + 1 })
   }
   return found
 }

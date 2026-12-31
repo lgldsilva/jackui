@@ -24,7 +24,7 @@ it('selects the requested season and only subtitles for videos in it', () => {
   expect(pick(pack, { ...episode, episode: 0 }).indices).toEqual(new Set([8, 9, 10, 12, 13, 14, 22]))
 })
 
-it.each(['S02E02-03', 'S02E02E03', 'S02E03-E04', '2x03-04'])('selects the double %s but no half subtitle', mark => {
+it.each(['S02E02-03', 'S02E02E03', 'S02E03-E04', '2x03-04', '2x03-04.1080p.WEB-DL', '2x02-03 720p'])('selects the double %s but no half subtitle', mark => {
   expect(pick([`${mark}.mkv`, 'S02E03.srt', `Subs/${mark}.pt.srt`]).indices).toEqual(new Set([8, 10]))
 })
 
@@ -197,8 +197,13 @@ it.each([
 it.each([
   ['Severance - S02E04 - 5.1 WEB-DL 1080p.mkv', 5], ['Severance.2x04-5.1.WEB-DL.mkv', 5],
   ['Severance - S02E09 - 10 bits WEB-DL.mkv', 10], ['Severance - S02E01 - 2 Audios.mkv', 2],
+  ['Severance.2x09-10-bit.WEB-DL.mkv', 10], ['Severance.2x09-10bit.mkv', 10], ['Severance.2x01-2 Áudios.WEB-DL.mkv', 2],
 ])('does not read %s as the next episode', (name, wanted) => {
   expect(pick([name], { ...episode, episode: wanted }).indices.size).toBe(0)
+})
+
+it('keeps a double subtitle away from a single episode', () => {
+  expect(pick(['Severance.2x03.mkv', 'Subs/Severance.2x03-04.1080p.pt.srt']).indices).toEqual(new Set([8]))
 })
 
 it('does not read a number in the episode name as a second episode', () => {

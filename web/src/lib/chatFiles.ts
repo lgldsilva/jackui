@@ -84,17 +84,11 @@ function movies(entries: Entry[], intent: FileIntent, titles: string[]): Match {
   return { indices }
 }
 
-// "2x03-04": the second half of a double is only the next number, glued to the first.
-const SPLIT_DOUBLE_RE = /\dx\d{1,3}-(\d{1,3})(?![a-z0-9]|\.\d)/i
-
 function readEpisode(name: string, season: number): Episode | null {
   const pairs = extractSeasonEpisodes(name)
   if (pairs.length) {
     if (pairs.some(p => p.season !== pairs[0].season)) return null
-    const numbers = pairs.map(p => p.episode)
-    const [, next] = SPLIT_DOUBLE_RE.exec(name) ?? []
-    if (numbers.length === 1 && Number(next) === numbers[0] + 1) numbers.push(Number(next))
-    return { season: pairs[0].season, numbers }
+    return { season: pairs[0].season, numbers: pairs.map(p => p.episode) }
   }
   const lone = loneEpisodes(name)
   if (!season || !lone?.sure.length) return null
