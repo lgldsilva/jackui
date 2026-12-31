@@ -59,7 +59,7 @@ const TITLE_EP_RE = /\b(?:epis[oó]dio|episode|ep\.?)\s*(\d{1,3}|[ivxlc]{1,6})\b
 const BOOK_EXT_RE = /\.(?:epub|mobi|azw3|pdf|cbr|cbz)(?=$|[^a-z0-9])/i
 const ISO_EXT_RE = /\.iso(?=$|[^a-z0-9])/i
 // Bare scene "REPACK" is valid on video releases; only game repacker groups or ISO+game hints reject.
-const GAME_GROUP_RE = /\b(?:fitgirl|dodi|elamigos|skidrow|tenoke|kaoskrew|empress)\b|\b(?:game|pc)\s+repack\b/i
+const GAME_GROUP_RE = /\b(?:fitgirl|dodi|elamigos|skidrow|tenoke|kaoskrew|empress)\b|\b(?:game|pc)\s+repack\b/gi
 const GAME_ISO_HINT_RE = /\b(?:repack|dlc|dlcs|gog|plaza|codex|rune|crack|cracked|installer|setup)\b|\bv\d+\.\d+/i
 const LEADING_ARTICLES: ReadonlySet<string> = new Set(['the', 'a', 'an', 'o', 'os', 'as', 'um', 'uma'])
 
@@ -133,7 +133,9 @@ function matchesPhraseCore(phrase: string, name: string, titleYears: readonly nu
   const titlePart = stripAccents(extractRankTitlePart(name, titleYears.map(String), keepEp)).replace(TITLE_COUNT_RE, ' ')
   const titleTokens = normalizeTokens(titlePart)
   if (baseTarget.every(tok => /^\d+$/.test(tok))) {
-    const start = titleTokens.findIndex(tok => !MARKER_RE.test(tok))
+    const first = titleTokens.findIndex(tok => !MARKER_RE.test(tok))
+    // The article left the phrase above, so it leaves the name too: "The 100".
+    const start = LEADING_ARTICLES.has(titleTokens[first]) ? first + 1 : first
     return baseTarget.every((tok, i) => titleTokens[start + i] === tok)
   }
   const fullTokens = new Set(normalizeTokens(unwrapParenSequel(name)))
@@ -146,10 +148,16 @@ function matchesPhraseCore(phrase: string, name: string, titleYears: readonly nu
   return numbers.every(n => titleSet.has(n))
 }
 
+// "The Empress" is a series: a group's name inside the asked title proves nothing.
+function namesGameGroup(title: string, phrases: readonly string[]): boolean {
+  const groups = title.match(GAME_GROUP_RE) ?? []
+  return groups.some(group => !phrases.some(p => normalizeText(p).includes(normalizeText(group))))
+}
+
 function mediaTypeAssessment(result: SearchResult, phrases: readonly string[]): Assessment {
   const { title, categoryId, mediaKind } = result
   if (BOOK_EXT_RE.test(title) || isBookCategory(categoryId)) return { verdict: 'other', reason: 'book' }
-  if (isGameCategory(categoryId) || GAME_GROUP_RE.test(title) || (ISO_EXT_RE.test(title) && GAME_ISO_HINT_RE.test(title))) {
+  if (isGameCategory(categoryId) || namesGameGroup(title, phrases) || (ISO_EXT_RE.test(title) && GAME_ISO_HINT_RE.test(title))) {
     return { verdict: 'other', reason: 'game' }
   }
   if (mediaKind === 'audio' || isAudioCategory(categoryId)) return { verdict: 'other', reason: 'audioOnly' }
@@ -293,6 +301,10 @@ export function audioAssessment(flags: AudioFlags | undefined, audio: ChatAudio)
   return { verdict: 'uncertain', reason: 'dualDub' }
 }
 
+// Another year on a first season is likely a remake; later seasons carry their own year.
+export const looksLikeRemake = ({ years, seasons }: Evidence, asked: number) =>
+  asked > 0 && years.length > 0 && !years.includes(asked) && seasons.every(n => n <= 1)
+
 export function groupCategoryAssessment(members: readonly Assessed[], intent: RankIntent): Assessment {
   const hasTv = members.some(m => isTvCategory(m.result.categoryId))
   const hasMovie = members.some(m => isMovieCategory(m.result.categoryId))
@@ -323,8 +335,10 @@ export function hasArticleRival(
   item: ArticleMatch,
   others: readonly ArticleMatch[],
 ): boolean {
-  if (item.exact.length > 0 || item.diff.length === 0 || item.years.length === 0) return false
+  // The asked title is the first phrase: a name that is only an alias yields to it.
+  const rivals = item.exact.length > 0 ? item.diff.filter(idx => idx === 0) : item.diff
+  if (rivals.length === 0 || item.years.length === 0) return false
   return others.some(other =>
-    other.exact.some(idx => item.diff.includes(idx))
+    other.exact.some(idx => rivals.includes(idx))
     && other.years.some(y => !item.years.includes(y)))
 }

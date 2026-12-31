@@ -22,7 +22,7 @@ const SE_TOKEN_RE = /(?:^|[^a-z0-9])(?:[st]\d{1,3}(?:[._\s-]*e\d{1,3})+(?:-\s*e?
 // The expressions below read what plainNumbers() returns: single spaces, and a
 // comma alone between the items of a list. Keep them free of optional spaces
 // side by side: names come from strangers, and those freeze the page.
-const SE_CHAIN_RE = /(?:^|[^a-z0-9])[st](\d{1,3})[ -]*(e\d{1,3}(?:[ ,]?e\d{1,3})*)(?:(?:-e?| - ?e)(\d{1,3})(?![a-z0-9]))?(?![a-z0-9])/gi
+const SE_CHAIN_RE = /(?:^|[^a-z0-9])[st](\d{1,3})[ -]*(e\d{1,3}(?:[ ,]?e\d{1,3})*)(?:(?:-e?| - ?e| (?:a|to|at[eé]) e)(\d{1,3})(?![a-z0-9]))?(?![a-z0-9])/gi
 const CROSS_RE = /(?:^|[^a-z0-9])(\d{1,2})x(\d{1,3})(?=$|[^a-z0-9])/gi
 // Episodes without SxxEyy, alone or as a range: "Episódio 5", "EP05", else "Naruto - 05".
 const NAMED_EPISODE_RE = /\b(?:e|(?:eps?|episod(?:io|e)s?) ?)(\d{1,3})((?:,(?:e|(?:eps?|episod(?:io|e)s?) ?)?\d{1,3})*)(?: ?(?:-|a|to) ?(\d{1,3}))?(?![a-z0-9])/i
@@ -72,7 +72,7 @@ function stripMeasures(name: string): string {
 const oneSpace = (text: string) => text.replace(/\s+/g, ' ')
 
 function plainNumbers(name: string): string {
-  return oneSpace(normalizeSeparators(stripMeasures(name), true))
+  return oneSpace(normalizeSeparators(stripMeasures(name.replace(/[–—]/g, '-')), true))
     .replace(SPACED_EPISODE_RE, (_, a, b) => `${a ?? b} E`)
     .replace(/ ?[,&+] ?/g, ',')
     .replace(/ (?:e|and) (?=[se]?\d|ep)/gi, ',')
