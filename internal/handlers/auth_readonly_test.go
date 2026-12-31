@@ -53,7 +53,7 @@ func TestRefresh_ReadOnlyReissuesAccessWithoutRotation(t *testing.T) {
 	store, pool := readOnlyAuthStore(t)
 	user := createTestUser(t, store, "edgeuser", "pass")
 	tm := auth.NewTokenManager([]byte("test-secret-key-32-bytes-long!!"), 15*time.Minute)
-	refresh, err := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, false, "", "")
+	refresh, err := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,15 +82,13 @@ func TestRefresh_ReadOnlyReissuesAccessWithoutRotation(t *testing.T) {
 	}
 }
 
-// A token consumed just before the outage, presented again within the grace
-// window: rotation reports a grace reissue (no UPDATE), then the INSERT of a new
-// pair fails read-only. That must fall back to the read-only path, not 500.
+// A token rotated just before the outage must still get grace.
 func TestRefresh_ReadOnlyGraceReissueFallsBack(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	store, pool := readOnlyAuthStore(t)
 	user := createTestUser(t, store, "graceuser", "pass")
 	tm := auth.NewTokenManager([]byte("test-secret-key-32-bytes-long!!"), 15*time.Minute)
-	refresh, err := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, false, "", "")
+	refresh, err := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +109,7 @@ func TestRefresh_ReadOnlyRejectsDisabledAccount(t *testing.T) {
 	store, pool := readOnlyAuthStore(t)
 	user := createTestUser(t, store, "disabled", "pass")
 	tm := auth.NewTokenManager([]byte("test-secret-key-32-bytes-long!!"), 15*time.Minute)
-	refresh, err := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, false, "", "")
+	refresh, err := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +135,7 @@ func TestRefresh_ReadOnlyStillRejectsInvalid(t *testing.T) {
 func TestPeekRefreshTokenDoesNotConsume(t *testing.T) {
 	store := newAuthStore(t)
 	user := createTestUser(t, store, "peeker", "pass")
-	refresh, err := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, true, "", "")
+	refresh, err := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour, Remember: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,8 +146,8 @@ func TestPeekRefreshTokenDoesNotConsume(t *testing.T) {
 		}
 	}
 	// Rotation still works afterwards (peek didn't consume it).
-	if _, _, outcome, err := store.RotateRefreshToken(context.Background(), refresh, time.Second); err != nil || outcome != auth.RefreshRotated {
-		t.Fatalf("rotate after peek = %v %v", outcome, err)
+	if r, err := store.RotateRefreshToken(t.Context(), auth.RefreshRequest{Token: refresh, Grace: time.Second}, testTM()); err != nil || r.Outcome != auth.RefreshRotated {
+		t.Fatalf("rotate after peek = %v %v", r.Outcome, err)
 	}
 	// Now consumed and past grace → reuse.
 	time.Sleep(1100 * time.Millisecond)

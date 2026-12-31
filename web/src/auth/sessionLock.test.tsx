@@ -531,6 +531,7 @@ describe('AuthProvider cross-tab & lock coordination', () => {
   it('forgets the page a sign-in was meant for when another tab signs out', async () => {
     const { AuthProvider } = await import('./AuthContext')
     const { rememberReturnPath, takeReturnPath } = await import('../lib/returnPath')
+    vi.spyOn(api, 'get').mockResolvedValueOnce({ data: { enabled: true } })
     render(<AuthProvider><span /></AuthProvider>)
     rememberReturnPath('/link?code=OLD1')
     localStorage.removeItem('jackui:auth.access')

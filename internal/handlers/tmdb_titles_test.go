@@ -114,14 +114,28 @@ func TestTmdbTitlesBodyCapAndAuth(t *testing.T) {
 	r, tm := titlesRouter(t, search, imdb)
 	tok := titlesUser(t, tm, 7, auth.RoleUser)
 	big := `{"query":"` + strings.Repeat("a", MaxTmdbTitlesBody) + `"}`
-	for _, length := range []int64{int64(len(big)), -1} {
-		req := httptest.NewRequest(http.MethodPost, routeTitles, strings.NewReader(big))
+	trailingSpaces := `{"query":"Duna"}` + strings.Repeat(" ", MaxTmdbTitlesBody)
+	for _, tc := range []struct {
+		name   string
+		body   string
+		length int64
+	}{
+		{"declared too large", big, int64(len(big))},
+		{"unknown length too large", big, -1},
+		{"unknown length trailing spaces", trailingSpaces, -1},
+	} {
+		req := httptest.NewRequest(http.MethodPost, routeTitles, strings.NewReader(tc.body))
 		req.Header.Set("Authorization", "Bearer "+tok)
-		req.ContentLength = length
+		req.ContentLength = tc.length
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
 		if w.Code != http.StatusRequestEntityTooLarge {
-			t.Fatalf("length %d: got %d %s, want 413", length, w.Code, w.Body)
+			t.Fatalf("%s: got %d %s, want 413", tc.name, w.Code, w.Body)
+		}
+	}
+	for _, bad := range []string{`{"query":"Duna"}{"query":"other"}`, `{"query":"Duna"} garbage`} {
+		if w := titlesCall(r, http.MethodPost, routeTitles, tok, bad); w.Code != http.StatusBadRequest {
+			t.Fatalf("trailing %q: got %d %s, want 400", bad, w.Code, w.Body)
 		}
 	}
 	body := `{"query":"Duna"}`
@@ -153,17 +167,69 @@ func TestTmdbTitlesErrors(t *testing.T) {
 	if w.Code != http.StatusBadGateway || strings.Contains(w.Body.String(), "Duna") || strings.Contains(w.Body.String(), "EOF") {
 		t.Fatalf("upstream failure got %d %s, want 502 without the upstream text", w.Code, w.Body)
 	}
+}
 
-	// A client that hung up is not a failure to log.
-	failure = context.Canceled
+func TestTmdbTitlesCancelsInFlightLookupAndReleasesSlot(t *testing.T) {
+	slowStarted := make(chan struct{})
+	slowCanceled := make(chan struct{})
+	holdStarted := make(chan struct{})
+	releaseHold := make(chan struct{})
+	search := func(ctx context.Context, query string, _ int, _ string) ([]tmdb.Match, error) {
+		switch query {
+		case "slow":
+			close(slowStarted)
+			<-ctx.Done()
+			close(slowCanceled)
+			return nil, ctx.Err()
+		case "hold":
+			close(holdStarted)
+			<-releaseHold
+			return []tmdb.Match{}, nil
+		default:
+			return []tmdb.Match{}, nil
+		}
+	}
+	r, tm := titlesRouter(t, search, nil)
+	tok := titlesUser(t, tm, 7, auth.RoleUser)
+
 	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	doneSlow := make(chan int, 1)
+	go func() {
+		req := httptest.NewRequest(http.MethodPost, routeTitles, strings.NewReader(`{"query":"slow"}`)).WithContext(ctx)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		doneSlow <- w.Code
+	}()
+	doneHold := make(chan int, 1)
+	go func() {
+		doneHold <- titlesCall(r, http.MethodPost, routeTitles, tok, `{"query":"hold"}`).Code
+	}()
+
+	<-slowStarted
+	<-holdStarted
+	if w := titlesCall(r, http.MethodPost, routeTitles, tok, `{"query":"fast"}`); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("while both slots are busy got %d, want 429", w.Code)
+	}
+
 	cancel()
-	req := httptest.NewRequest(http.MethodPost, routeTitles, strings.NewReader(body)).WithContext(ctx)
-	req.Header.Set("Authorization", "Bearer "+tok)
-	w = httptest.NewRecorder()
-	r.ServeHTTP(w, req)
-	if w.Code != httpshared.StatusClientClosedRequest {
-		t.Fatalf("a gone client got %d, want 499", w.Code)
+	select {
+	case <-slowCanceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("canceling the HTTP request did not cancel the in-flight lookup")
+	}
+	if code := <-doneSlow; code != httpshared.StatusClientClosedRequest {
+		t.Fatalf("canceled lookup got %d, want 499", code)
+	}
+
+	// The freed slot must be usable immediately while the other lookup is still running.
+	if w := titlesCall(r, http.MethodPost, routeTitles, tok, `{"query":"fast"}`); w.Code != http.StatusOK {
+		t.Fatalf("after cancel got %d %s, want 200", w.Code, w.Body)
+	}
+	close(releaseHold)
+	if code := <-doneHold; code != http.StatusOK {
+		t.Fatalf("hold lookup got %d, want 200", code)
 	}
 }
 

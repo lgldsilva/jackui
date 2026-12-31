@@ -73,15 +73,42 @@ describe('OAuthCallbackPage', () => {
     expect(await screen.findByText('home-page')).toBeInTheDocument()
   })
 
-  it('keeps the MFA prompt after a wrong TOTP', async () => {
+  it.each([
+    { status: 429, message: 'too many attempts — retry in 15m0s' },
+    { status: 401, message: 'invalid or expired exchange code' },
+    { status: 429, fallback: true, message: 'Too many attempts. Wait before signing in again.' },
+    { status: 401, fallback: true, message: 'Login session expired — please try again.' },
+  ])('ends MFA and offers login after HTTP $status ($message)', async ({ status, message, fallback }) => {
+    loginWithOAuth
+      .mockRejectedValueOnce({ response: { status: 401, data: { mfaRequired: true } } })
+      .mockRejectedValueOnce({ response: { status, data: fallback ? {} : { error: message } } })
+    renderAt('/auth/google/callback?code=ex-1')
+    await userEvent.type(await screen.findByRole('textbox'), '123456')
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Go to login' }))
+    expect(await screen.findByText('login-page')).toBeInTheDocument()
+  })
+
+  it.each([
+    { status: 401, data: { error: 'bad totp', mfaRequired: true } },
+    { status: 503, data: { error: 'authentication temporarily unavailable' } },
+  ])('allows another MFA attempt after $status ($data.error)', async response => {
     loginWithOAuth
       .mockRejectedValueOnce({ response: { data: { mfaRequired: true } } })
-      .mockRejectedValueOnce({ response: { data: { error: 'bad totp' } } })
+      .mockRejectedValueOnce({ response })
+      .mockResolvedValueOnce(undefined)
     renderAt('/auth/google/callback?code=ex-1')
     await userEvent.type(await screen.findByPlaceholderText('000000 or xxxx-xxxx'), '000000')
     await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
-    expect(await screen.findByText('bad totp')).toBeInTheDocument()
+    expect(await screen.findByText(response.data.error)).toBeInTheDocument()
     expect(screen.getByText('MFA or recovery code')).toBeInTheDocument()
+    await userEvent.clear(screen.getByRole('textbox'))
+    await userEvent.type(screen.getByRole('textbox'), '654321')
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(await screen.findByText('home-page')).toBeInTheDocument()
+    expect(loginWithOAuth).toHaveBeenLastCalledWith('ex-1', '654321')
   })
 
   it('falls back to invalid_code when the MFA retry has no message', async () => {

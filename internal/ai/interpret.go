@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -47,7 +48,7 @@ Rules:
   - "unknown": anything unrelated, ambiguous, or unsupported.
 - "title": clean title (max 200 chars); keep numbers that belong to the title. Empty for "suggest" or "unknown".
 - "aliases": up to 3 alternative names (original title, Portuguese title, spelled-out/numeric variant), max 100 chars each.
-- "year": 0 if absent, otherwise 4-digit release year.
+- "year": 4-digit year only when the user mentions one; otherwise 0. Never add the release year yourself.
 - "kind": "movie", "tv", or "unknown".
 - "season" / "episode": 0 if absent, otherwise 1..999.
 - "resolution": "", "720p", "1080p", or "2160p" (map "4K"/"UHD" to "2160p").
@@ -122,10 +123,32 @@ func (c *Client) Interpret(ctx context.Context, message string, previous *ChatPr
 		}
 		res, done := c.tryInterpretSlot(ctx, s, user, nowYear, &stats)
 		if done {
+			res.Year = statedYear(message, previous, res.Year)
 			return res, nil
 		}
 	}
 	return nil, interpretOutcomeErr(ctx, stats)
+}
+
+// "do ano passado", "mesmo ano", "5 anos atrás", "anos 80", "década de oitenta",
+// "last year", "90s"; not the "Anos" of a title.
+var relativeYear = regexp.MustCompile(`(?i)\b(?:ano|year|d[eé]cadas?|decades?|[0-9]0'?s)\b|\banos\s+(?:atr[aá]s|[0-9]0\b|(?:vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa)\b)|\byears\s+ago\b`)
+
+// statedYear keeps a year only when the user gave it, now or in the previous
+// turn. Models add the release year on their own, and it then narrows the
+// search: a series would be looked up with the year it premiered.
+func statedYear(message string, previous *ChatPrevious, year int) int {
+	if year == 0 || previous != nil && previous.Year == year {
+		return year
+	}
+	message = strings.ReplaceAll(message, "_", " ") // \b takes it for a letter
+	full := strconv.Itoa(year)
+	short := `(?i)(?:\b(?:de|do|from|of|anos)\s+['’]?|['’])` + full[2:] + `\b`
+	written := regexp.MustCompile(`\b` + full + `\b|` + short)
+	if written.MatchString(message) || relativeYear.MatchString(message) {
+		return year
+	}
+	return 0
 }
 
 func marshalInterpretInput(message string, previous *ChatPrevious) (string, error) {

@@ -2,12 +2,10 @@ package tmdb
 
 import (
 	"context"
-	"net/url"
 	"strconv"
 )
 
-// maxSeriesPages bounds a search, 20 shows a page: enough to reach the lesser
-// known of many namesakes.
+// maxSeriesPages also bounds movie and mixed catalog lookups.
 const maxSeriesPages = 3
 
 // SearchSeries lists the TV shows TMDB finds for a name, best first. A show
@@ -17,30 +15,32 @@ func (c *Client) SearchSeries(ctx context.Context, name string) ([]Match, error)
 	if c == nil || c.apiKey == "" {
 		return nil, ErrDisabled
 	}
-	found := []Match{}
-	for page, last := 1, 1; page <= min(last, maxSeriesPages); page++ {
-		var out struct {
-			multiSearchResp
-			TotalPages int `json:"total_pages"`
-		}
-		q := url.Values{"query": {name}, "include_adult": {"false"}, "page": {strconv.Itoa(page)}}
-		if err := c.getJSON(ctx, "/search/tv", q, &out); err != nil {
-			if page > 1 {
-				break // what was found is worth more than the rest
-			}
-			return nil, err
-		}
-		last = out.TotalPages
-		found = append(found, seriesOf(out.multiSearchResp)...)
-	}
-	return dedupeMatches(found), nil
+	found, _, err := searchPages(name, "tv", func(page int) (*multiSearchResp, error) {
+		q := searchQuery(name, 0)
+		q.Set("page", strconv.Itoa(page))
+		var out multiSearchResp
+		err := c.getJSON(ctx, "/search/tv", q, &out)
+		return &out, err
+	})
+	return found, err
 }
 
-func seriesOf(out multiSearchResp) []Match {
-	found := make([]Match, 0, len(out.Results))
-	for _, r := range out.Results {
-		r.MediaType = "tv" // this endpoint omits it
-		found = append(found, catalogMatch(r))
+// searchPages keeps useful results after a later failure. Only a search that
+// reached its stopping condition can be cached. TV always scans the bounded
+// set because even a later namesake may match the requested year.
+func searchPages(title, kind string, fetch func(int) (*multiSearchResp, error)) (found []Match, complete bool, err error) {
+	for page := 1; page <= maxSeriesPages; page++ {
+		out, err := fetch(page)
+		if err != nil {
+			if page == 1 {
+				return nil, false, err
+			}
+			return found, false, nil
+		}
+		found = dedupeMatches(append(found, candidatesOf(out, kind)...))
+		if page >= out.TotalPages || (kind != "tv" && enoughExactTitles(found, title)) {
+			break
+		}
 	}
-	return found
+	return found, true, nil
 }

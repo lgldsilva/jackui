@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -94,6 +95,10 @@ func TestTmdbTitlesRoutesAskTheCatalogAsTyped(t *testing.T) {
 				id, year = map[string]int{"1984": 15121, "2021": 438631}[y], y
 			}
 			_, _ = fmt.Fprintf(w, `{"results":[{"id":%d,"title":%q,"release_date":"%s-01-01","media_type":"movie"}]}`, id, q.Get("query"), year)
+		case "/3/search/movie":
+			_, _ = fmt.Fprintf(w, `{"results":[{"id":15121,"title":%q,"release_date":"1984-12-14"}]}`, q.Get("query"))
+		case "/3/search/tv":
+			_, _ = fmt.Fprintf(w, `{"results":[{"id":2316,"name":%q,"first_air_date":"2005-03-24"}]}`, q.Get("query"))
 		case "/3/movie/15121/external_ids":
 			_, _ = io.WriteString(w, `{"imdb_id":"tt0083658"}`)
 		case "/3/tv/1399/external_ids":
@@ -103,40 +108,19 @@ func TestTmdbTitlesRoutesAskTheCatalogAsTyped(t *testing.T) {
 		}
 	})
 	r, tok := titlesRouter(t, c)
-	for _, tc := range []struct {
-		body   string
-		wantID int
-	}{
-		{`{"query":"Duna","year":1984}`, 15121},
-		{`{"query":"Duna","year":2021}`, 438631},
-		{`{"query":"1917"}`, 1},
-		{`{"query":"Blade Runner 2049"}`, 1},
-	} {
-		w := titlesServe(r, http.MethodPost, routeTitles, tok, tc.body)
-		var got []tmdb.Match
-		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil || len(got) != 1 || got[0].TmdbID != tc.wantID {
-			t.Fatalf("%s: got %d %s", tc.body, w.Code, w.Body)
-		}
-	}
+	checkCatalogTitles(t, r, tok)
 	if want := []string{
 		"/3/search/multi?api_key=testkey&include_adult=false&language=pt-BR&query=Duna&year=1984",
 		"/3/search/multi?api_key=testkey&include_adult=false&language=pt-BR&query=Duna&year=2021",
+		"/3/search/movie?api_key=testkey&include_adult=false&language=pt-BR&query=Duna&year=1984",
+		"/3/search/tv?api_key=testkey&include_adult=false&language=pt-BR&page=1&query=The+Office",
 		"/3/search/multi?api_key=testkey&include_adult=false&language=pt-BR&query=1917",
 		"/3/search/multi?api_key=testkey&include_adult=false&language=pt-BR&query=Blade+Runner+2049",
 	}; !slices.Equal(asked, want) {
 		t.Fatalf("asked %q, want %q", asked, want)
 	}
 
-	if w := titlesServe(r, http.MethodGet, "/api/tmdb/titles/movie/15121/imdb", tok, ""); w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"imdbId":"tt0083658"}` {
-		t.Fatalf("imdb got %d %s", w.Code, w.Body)
-	}
-	if w := titlesServe(r, http.MethodGet, "/api/tmdb/titles/tv/1399/imdb", tok, ""); w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"imdbId":""}` {
-		t.Fatalf("a show without an id got %d %s", w.Code, w.Body)
-	}
-	// An unknown title is an upstream error, never an empty id.
-	if w := titlesServe(r, http.MethodGet, "/api/tmdb/titles/movie/999/imdb", tok, ""); w.Code != http.StatusBadGateway {
-		t.Fatalf("an unknown title got %d %s, want 502", w.Code, w.Body)
-	}
+	checkCatalogImdbIDs(t, r, tok)
 
 	// Bad input never reaches TMDB; a missing token never reaches the handler.
 	asked = nil
@@ -158,6 +142,41 @@ func TestTmdbTitlesRoutesAskTheCatalogAsTyped(t *testing.T) {
 	}
 }
 
+func checkCatalogTitles(t *testing.T, r http.Handler, tok string) {
+	t.Helper()
+	for _, tc := range []struct {
+		body   string
+		wantID int
+	}{
+		{`{"query":"Duna","year":1984}`, 15121},
+		{`{"query":"Duna","year":2021}`, 438631},
+		{`{"query":"Duna","year":1984,"kind":"movie"}`, 15121},
+		{`{"query":"The Office","kind":"tv"}`, 2316},
+		{`{"query":"1917"}`, 1},
+		{`{"query":"Blade Runner 2049"}`, 1},
+	} {
+		w := titlesServe(r, http.MethodPost, routeTitles, tok, tc.body)
+		var got []tmdb.Match
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil || len(got) != 1 || got[0].TmdbID != tc.wantID {
+			t.Fatalf("%s: got %d %s", tc.body, w.Code, w.Body)
+		}
+	}
+}
+
+func checkCatalogImdbIDs(t *testing.T, r http.Handler, tok string) {
+	t.Helper()
+	if w := titlesServe(r, http.MethodGet, "/api/tmdb/titles/movie/15121/imdb", tok, ""); w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"imdbId":"tt0083658"}` {
+		t.Fatalf("imdb got %d %s", w.Code, w.Body)
+	}
+	if w := titlesServe(r, http.MethodGet, "/api/tmdb/titles/tv/1399/imdb", tok, ""); w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"imdbId":""}` {
+		t.Fatalf("a show without an id got %d %s", w.Code, w.Body)
+	}
+	// An unknown title is an upstream error, never an empty id.
+	if w := titlesServe(r, http.MethodGet, "/api/tmdb/titles/movie/999/imdb", tok, ""); w.Code != http.StatusBadGateway {
+		t.Fatalf("an unknown title got %d %s, want 502", w.Code, w.Body)
+	}
+}
+
 func TestTmdbTitlesRoutesWithoutAKeyAnswer503(t *testing.T) {
 	c, err := tmdb.New("", "", nil)
 	if err != nil {
@@ -172,45 +191,78 @@ func TestTmdbTitlesRoutesWithoutAKeyAnswer503(t *testing.T) {
 	}
 }
 
+const (
+	okTitle      = "Kptm Aprovado 9c1b"
+	failTitle    = "Zqxv Sentinela 7f3a"
+	logRequestID = "01239c1b456789abcdef7f3a01234567"
+)
+
+func titleLeak(s string) string {
+	forbidden := []string{
+		okTitle, url.QueryEscape(okTitle), url.PathEscape(okTitle), "Kptm", "Aprovado",
+		failTitle, url.QueryEscape(failTitle), url.PathEscape(failTitle), "Zqxv", "Sentinela",
+	}
+	low := strings.ToLower(s)
+	for _, tok := range forbidden {
+		if strings.Contains(low, strings.ToLower(tok)) {
+			return tok
+		}
+	}
+	return ""
+}
+
 // The access log records URLs, so the title travels in a body and the IMDb
 // route's path carries only ids; an upstream failure must not echo it either.
-// Both log formats.
+// Both log formats, checking raw and URL-encoded forms for both 200 and 502 POSTs.
 func TestTmdbTitlesKeepTheTitleOutOfTheLogs(t *testing.T) {
-	const title = "Zqxv Sentinela 7f3a"
 	for _, format := range []string{"", "json"} {
 		var codes []int
-		var lines []string
-		lines = captureLogger(t, format, func() {
+		lines := captureLogger(t, format, func() {
 			c := fakeTMDB(t, func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Query().Get("query") == title {
+				if r.URL.Query().Get("query") == failTitle {
 					panic(http.ErrAbortHandler) // the network drops: the error would quote the URL
 				}
 				_, _ = io.WriteString(w, `{"results":[]}`)
 			})
 			r, tok := titlesRouter(t, c)
-			w := titlesServe(r, http.MethodPost, routeTitles, tok, `{"query":"`+title+`","year":1984}`)
-			codes = append(codes, w.Code)
-			if strings.Contains(w.Body.String(), title) {
-				t.Errorf("%q: the failure response echoed the title: %s", format, w.Body)
+			// A legitimate request id can contain either title's hex suffix.
+			withID := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				req.Header.Set("X-Request-ID", logRequestID)
+				r.ServeHTTP(w, req)
+			})
+			for _, q := range []string{okTitle, failTitle} {
+				w := titlesServe(withID, http.MethodPost, routeTitles, tok, `{"query":"`+q+`","year":1984}`)
+				codes = append(codes, w.Code)
+				if hit := titleLeak(w.Body.String()); hit != "" {
+					t.Errorf("%q: response echoed %q: %s", format, hit, w.Body)
+				}
 			}
-			w = titlesServe(r, http.MethodGet, "/api/tmdb/titles/movie/15121/imdb", tok, "")
+			w := titlesServe(r, http.MethodGet, "/api/tmdb/titles/movie/15121/imdb", tok, "")
 			codes = append(codes, w.Code)
 		})
-		if !slices.Contains(codes, http.StatusBadGateway) || !slices.Contains(codes, http.StatusOK) {
-			t.Fatalf("%q: codes %v, want a 502 and a 200 under test", format, codes)
+		if want := []int{http.StatusOK, http.StatusBadGateway, http.StatusOK}; !slices.Equal(codes, want) {
+			t.Fatalf("%q: codes %v, want %v", format, codes, want)
 		}
-		access := 0
-		for _, l := range lines {
-			if strings.Contains(l, routeTitles) {
-				access++
-			}
-			if strings.Contains(l, title) {
-				t.Fatalf("%q log leaked the title: %s", format, l)
-			}
+		checkTitleLogs(t, format, lines)
+	}
+}
+
+func checkTitleLogs(t *testing.T, format string, lines []string) {
+	t.Helper()
+	if format == "json" && !strings.Contains(strings.Join(lines, "\n"), logRequestID) {
+		t.Fatal("expected the test request id in the JSON access log")
+	}
+	access := 0
+	for _, l := range lines {
+		if strings.Contains(l, routeTitles) {
+			access++
 		}
-		if access < 2 {
-			t.Fatalf("%q: the access log of both routes is not under test: %q", format, lines)
+		if hit := titleLeak(l); hit != "" {
+			t.Fatalf("%q log leaked %q: %s", format, hit, l)
 		}
+	}
+	if access < 3 {
+		t.Fatalf("%q: expected access logs for all three calls, got %d: %q", format, access, lines)
 	}
 }
 

@@ -1,11 +1,15 @@
 package tmdb
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/lgldsilva/jackui/internal/httpretry"
 )
@@ -16,28 +20,95 @@ const maxTitles = 5
 // SetTransport replaces the HTTP transport; tests point the client at a fake TMDB.
 func (c *Client) SetTransport(rt http.RoundTripper) { c.http.Transport = rt }
 
-// Titles lists the catalog candidates for a title as typed, best first and at
-// most maxTitles. Nothing is cut from it (Match's release-name cleaning would
-// turn "1917" into nothing and "Blade Runner 2049" into "Blade Runner"). kind
-// keeps only "movie" or "tv" results; year, above zero, narrows the search.
+// Titles lists the catalog candidates for a title as typed, exact matches first
+// and at most maxTitles. Nothing is cut from it (Match's release-name cleaning
+// would turn "1917" into nothing and "Blade Runner 2049" into "Blade Runner").
+// kind routes "tv" through /search/tv, "movie" through /search/movie, and
+// "" through /search/multi; year, above zero, narrows the search and only orders series.
 func (c *Client) Titles(ctx context.Context, title string, year int, kind string) ([]Match, error) {
 	if c == nil || c.apiKey == "" {
 		return nil, ErrDisabled
 	}
-	out, err := c.doSearchMulti(ctx, title, year)
+	key := titlesCacheKey(title, year, kind)
+	if cached, ok := c.titlesCache.get(key); ok {
+		return cached, nil
+	}
+	found, complete, err := c.searchTitles(ctx, title, year, kind)
 	if err != nil {
 		return nil, err
 	}
-	found := candidatesOf(out, kind)
-	return found[:min(len(found), maxTitles)], nil
+	rankTitles(found, title, year)
+	found = found[:min(len(found), maxTitles)]
+	if complete {
+		err = c.titlesCache.set(ctx, key, found)
+	} else {
+		err = ctx.Err()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return found, nil
 }
 
-// candidatesOf keeps the movie/tv entries of a multi results page (only kind,
-// when set) in TMDB's order.
+func (c *Client) searchTitles(ctx context.Context, title string, year int, kind string) ([]Match, bool, error) {
+	path := "/search/multi"
+	switch kind {
+	case "tv":
+		path, year = "/search/tv", 0
+	case "movie":
+		path = "/search/movie"
+	}
+	return searchPages(title, kind, func(page int) (*multiSearchResp, error) {
+		q := searchQuery(title, year)
+		if page > 1 || kind == "tv" {
+			q.Set("page", strconv.Itoa(page))
+		}
+		return c.doSearch(ctx, path, q)
+	})
+}
+
+func enoughExactTitles(found []Match, title string) bool {
+	want := strings.TrimSpace(title)
+	count := 0
+	for _, m := range found {
+		if exactTitle(m, want) {
+			count++
+		}
+	}
+	return count >= maxTitles
+}
+
+// rankTitles puts the exact titles first and, among equals, the asked year,
+// keeping TMDB's order otherwise. A year never drops a series: people also give
+// the year of a season.
+func rankTitles(found []Match, query string, year int) {
+	want := strings.TrimSpace(query)
+	score := func(m Match) int {
+		points := 0
+		if exactTitle(m, want) {
+			points = 2
+		}
+		if year > 0 && m.Year == year {
+			points++
+		}
+		return points
+	}
+	slices.SortStableFunc(found, func(a, b Match) int { return cmp.Compare(score(b), score(a)) })
+}
+
+func exactTitle(m Match, want string) bool {
+	return strings.EqualFold(strings.TrimSpace(m.Title), want) ||
+		(m.OriginalTitle != "" && strings.EqualFold(strings.TrimSpace(m.OriginalTitle), want))
+}
+
+// Single-kind endpoints omit media_type. Mixed pages can also contain people.
 func candidatesOf(out *multiSearchResp, kind string) []Match {
 	found := make([]Match, 0, len(out.Results))
 	for _, r := range out.Results {
-		if (r.MediaType != "movie" && r.MediaType != "tv") || (kind != "" && r.MediaType != kind) {
+		if kind != "" {
+			r.MediaType = kind
+		}
+		if r.MediaType != "movie" && r.MediaType != "tv" {
 			continue
 		}
 		found = append(found, catalogMatch(r))

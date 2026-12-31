@@ -134,21 +134,13 @@ func PasskeyLoginFinish(store *auth.Store, tm *auth.TokenManager, wa *auth.WAMan
 		// Persist the advanced sign counter (clone-detection state).
 		persistCredential(c.Request.Context(), store, cred)
 
-		access, exp, err := tm.SignAccess(user)
+		remember := c.Query("remember") == "1"
+		pair, err := store.IssueTokens(c.Request.Context(), tm, user, sessionOptions(c, remember))
 		if err != nil {
 			httpshared.RespondErrorMessage(c, http.StatusInternalServerError, errTokenSigningFailed)
 			return
 		}
-		ttl := refreshTTLNormal
-		if c.Query("remember") == "1" {
-			ttl = refreshTTLRemember
-		}
-		refresh, err := store.CreateRefreshToken(c.Request.Context(), user.ID, ttl, ttl == refreshTTLRemember, c.Request.UserAgent(), c.ClientIP())
-		if err != nil {
-			httpshared.RespondError(c, http.StatusInternalServerError, err)
-			return
-		}
-		writeTokens(c, tokenResp{Access: access, Refresh: refresh, ExpiresAt: exp, User: user}, ttl == refreshTTLRemember)
+		writeTokens(c, pair, remember)
 	}
 }
 

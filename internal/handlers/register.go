@@ -239,22 +239,18 @@ func Reset(store *auth.Store) gin.HandlerFunc {
 			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "token and new password (≥6) are required")
 			return
 		}
-		// consume + set + revoke must land together even if the client drops
-		// mid-way: a password set without the revocation would leave a
-		// compromised account's sessions alive.
+		if len(req.Password) > 72 {
+			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "password exceeds 72 bytes")
+			return
+		}
 		ctx, cancel := httpshared.DetachedCtx(c.Request.Context())
 		defer cancel()
-		ti, err := store.ConsumeToken(ctx, req.Token, auth.TokenResetPassword)
-		if err != nil {
-			httpshared.RespondError(c, http.StatusBadRequest, err)
-			return
-		}
-		if err := store.SetPassword(ctx, ti.UserID, req.Password); err != nil {
-			httpshared.RespondError(c, http.StatusInternalServerError, err)
-			return
-		}
-		if err := revokeAllAccess(ctx, store, ti.UserID); err != nil {
-			httpshared.RespondError(c, http.StatusInternalServerError, err)
+		if err := store.ResetPassword(ctx, req.Token, req.Password); err != nil {
+			if errors.Is(err, auth.ErrResetInvalid) {
+				httpshared.RespondError(c, http.StatusBadRequest, auth.ErrResetInvalid)
+			} else {
+				httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "password reset failed")
+			}
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"message": "password reset"})
