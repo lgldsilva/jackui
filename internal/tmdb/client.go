@@ -252,7 +252,8 @@ type tmdbResult struct {
 }
 
 type multiSearchResp struct {
-	Results []tmdbResult `json:"results"`
+	Results    []tmdbResult `json:"results"`
+	TotalPages int          `json:"total_pages"`
 }
 
 // fetchImdbID is ImdbID for Match, which treats any failure as "no id".
@@ -409,18 +410,20 @@ func (c *Client) searchMulti(ctx context.Context, title string, year int) (*Matc
 }
 
 func (c *Client) doSearchMulti(ctx context.Context, title string, year int) (*multiSearchResp, error) {
-	return c.doSearch(ctx, "/search/multi", title, year)
+	return c.doSearch(ctx, "/search/multi", searchQuery(title, year))
 }
 
-func (c *Client) doSearch(ctx context.Context, path, title string, year int) (*multiSearchResp, error) {
-	q := url.Values{}
-	q.Set("api_key", c.apiKey)
-	q.Set("query", title)
-	q.Set("language", "pt-BR")
-	q.Set("include_adult", "false")
+func searchQuery(title string, year int) url.Values {
+	q := url.Values{"query": {title}, "include_adult": {"false"}}
 	if year > 0 {
 		q.Set("year", strconv.Itoa(year))
 	}
+	return q
+}
+
+func (c *Client) doSearch(ctx context.Context, path string, q url.Values) (*multiSearchResp, error) {
+	q.Set("api_key", c.apiKey)
+	q.Set("language", "pt-BR")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiBase+path+"?"+q.Encode(), nil)
 	if err != nil {
 		return nil, httpretry.RedactURL(err)

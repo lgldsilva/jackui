@@ -1,6 +1,7 @@
 package tmdb
 
 import (
+	"context"
 	"slices"
 	"strconv"
 	"strings"
@@ -57,10 +58,14 @@ func (c *titlesCache) get(key string) ([]Match, bool) {
 	return slices.Clone(e.items), true
 }
 
-func (c *titlesCache) set(key string, items []Match) {
+func (c *titlesCache) set(ctx context.Context, key string, items []Match) error {
 	now := c.timeNow()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// The caller may have gone away while waiting for the cache lock.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if c.entries == nil {
 		c.entries = make(map[string]titlesCacheEntry, titlesCacheMax)
 	}
@@ -73,6 +78,7 @@ func (c *titlesCache) set(key string, items []Match) {
 		at:    now,
 		seq:   c.seq,
 	}
+	return nil
 }
 
 func (c *titlesCache) evictOneLocked(now time.Time) {
