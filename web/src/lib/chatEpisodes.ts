@@ -7,6 +7,8 @@ export const DIMENSION_RE = /(?:^|[^a-z0-9])\d{3,4}[x×]\d{3,4}p?(?=$|[^a-z0-9])
 export const INT_UNIT_RE = /(?:^|[^a-z0-9])\d+[._\s-]*(?:kbps|mbps|kbit|mbit|khz|hz|bits?|fps|gib|mib|kib|tib|gb|mb|kb|tb|ch)(?=$|[^a-z0-9])/gi
 export const DEC_UNIT_RE = /(?:^|[^a-z0-9])\d{1,3}[.,]\d{1,3}[._\s-]*(?:fps|gib|mib|kib|tib|gb|mb|kb|tb)(?=$|[^a-z0-9])/gi
 const RESOLUTION_RE = /(?:^|[^a-z0-9])(?:\d{3,4}[pi]|4k|8k|hdr10\+?)(?=$|[^a-z0-9])/gi
+// "100%", "18+"
+const SIGNED_NUMBER_RE = /(?:^|[^a-z0-9])\d{1,3}(?:%|\+(?=$|[^a-z0-9]))/gi
 const DISC_FORMAT_RE = /(?:^|[^a-z0-9])dvd-?[59](?=$|[^a-z0-9])/gi
 const CODEC_RE = /(?:^|[^a-z0-9])(?:[hx][._\s-]?26[45]|mpeg[._\s-]?[24]|(?:e[._\s-]?)?ac[._\s-]?3|dts[._\s-]?(?:x|hd(?:[._\s-]?ma)?)|av1|vp9|hevc|avc|xvid|divx)(?=$|[^a-z0-9])/gi
 const AUDIO_CODEC_CH_RE = /(?:^|[^a-z0-9])(?:aac|ac3|eac3|ddp?|dd\+|dts|truehd|atmos|flac|opus|lpcm|pcm)[._\s-]*[1-9](?:[._\s-]\d)?(?:[._\s-]\d)?(?:ch)?(?=$|[^a-z0-9])/gi
@@ -17,7 +19,7 @@ const AUDIO_CH_RE = /(?:^|[^a-z0-9])[1-9]\.\d(?:\.\d)?(?:ch)?(?=$|[^a-z0-9])/gi
 const BARE_LAYOUT_RE = /(?:^|[^a-z0-9])[1-9]\.[01](?:\.[246])?(?=$|[^a-z0-9])/gi
 // "6 episódios", "2 OVAs": how many, not which. A number after the word, as in
 // "Temporada 2 Episódios 3 e 4", means the one before it is no count.
-const COUNTED = 'epis[oó]dios|episodes|eps|especiais|specials|ovas|filmes|movies|discos|discs|cds|dvds|arquivos|files|[aá]udios|idiomas|legendas'
+const COUNTED = 'epis[oó]dios|episodes|eps|especiais|specials|ovas|filmes|movies|discos|discs|cds|dvds|arquivos|files|[aá]udios|idiomas|legendas|canais|channels'
 const COUNT_RE = new RegExp(String.raw`(?:^|[^a-z0-9])\d{1,3}[._\s]*(?:${COUNTED})(?=$|[^a-z0-9])(?![._\s-]*\d)`, 'gi')
 // "10 de 10 episódios", "10/10": all of them. "05/12" is still the fifth, and
 // "Episódio 10 de 10" the tenth.
@@ -95,10 +97,16 @@ function spaceOpening(name: string): string {
 
 // Before the seasons are read: the count of "Temporadas 1 - 3 - 26 de 26" would
 // pass for one more, but the one of "Temporadas 1 - 3 de 3" ends the list.
+// The one of "Episódios 01 a 08 de 08" ends a range.
+const OPEN_RANGE_RE = /(?:(?:^|[^a-z0-9])(?:(?:eps?|epis[oó]dios?|episodes?)[._\s]*\d{1,3}|0\d{1,2})|\de\d{1,3})[._\s]{0,2}(?:-|ao?|to|at[eé])[._\s]{0,2}$/i
+const SEASON_OPEN_RE = /(?:season|temporada)s?[._\s]*\d{1,2}[^a-z0-9]*$/i
+
 function stripFullCounts(name: string): string {
   const isPack = COMPLETE_RE.test(name) || SEVERAL_SEASONS_RE.test(name) || !VIDEO_FILE_RE.test(name)
-  return name.replace(FULL_COUNT_RE, (all: string, word: string | undefined, _n: string, counted: string | undefined, at: number, text: string) => {
-    const endsList = /(?:seasons|temporadas)[._\s]{1,3}\d{1,2}(?:[._\s]{0,3}-|[._\s](?:ao?|to|at[eé]))?[._\s]{0,3}$/i.test(text.slice(Math.max(0, at - 40), at + 1))
+  return name.replace(FULL_COUNT_RE, (all: string, word: string | undefined, last: string, counted: string | undefined, at: number, text: string) => {
+    const before = text.slice(Math.max(0, at - 40), at + 1)
+    if (!word && OPEN_RANGE_RE.test(before) && !SEASON_OPEN_RE.test(before)) return `${all[0]}${last} `
+    const endsList = /(?:seasons|temporadas)[._\s]{1,3}\d{1,2}(?:[._\s]{0,3}-|[._\s](?:ao?|to|at[eé]))?[._\s]{0,3}$/i.test(before)
     return word || endsList || !(counted || isPack) ? all : ' '
   })
 }
@@ -108,7 +116,7 @@ function stripFullCounts(name: string): string {
 function stripMeasures(name: string): string {
   const plain = [
     DIMENSION_RE, CH_LAYOUT_RE, BARE_LAYOUT_RE, DEC_UNIT_RE, INT_UNIT_RE, RESOLUTION_RE,
-    CODEC_RE, AUDIO_CODEC_CH_RE, DISC_FORMAT_RE,
+    CODEC_RE, AUDIO_CODEC_CH_RE, DISC_FORMAT_RE, SIGNED_NUMBER_RE,
   ].reduce((rest, re) => rest.replace(re, ' '), spaceOpening(name))
   return spellSeasons(stripFullCounts(plain))
     // "Temporada 2 - 24 Episódios" is a season and how many it has.
@@ -136,12 +144,23 @@ function listSeasons(text: string, many: boolean): string | null {
     : [`${n}${items[i][2] ? 'ª' : ''}`])).join(',')
 }
 
+// The longest list a text opens with, and what is left: in "1 - 3 - 01 a 26" the
+// numbers after the first two are not seasons.
+function listFrom(text: string, many: boolean): [string | null, string] {
+  const ends = [...text.matchAll(new RegExp(SEASON_NUMBER, 'gi'))].map(m => m.index + m[0].length)
+  for (const end of ends.slice(1).reverse()) {
+    const list = listSeasons(text.slice(0, end), many)
+    if (list) return [list, text.slice(end)]
+  }
+  return [null, text]
+}
+
 // Seasons first and in a single form, before any number is read as an episode.
 function spellSeasons(name: string): string {
   return name
     .replace(SEASONS_AFTER_WORD_RE, (all: string, before: string, word: string, text: string) => {
-      const list = listSeasons(text, /s$/i.test(word))
-      return list ? `${before}${word} ${list.replaceAll('ª', '')} ` : all
+      const [list, rest] = listFrom(text, /s$/i.test(word))
+      return list ? `${before}${word} ${list.replaceAll('ª', '')} ${rest}` : all
     })
     .replace(SEASONS_BEFORE_WORD_RE, (all: string, before: string, text: string, word: string) => {
       const list = listSeasons(text, false)
@@ -160,12 +179,20 @@ function plainNumbers(name: string): string {
     .replace(/ (?:e|and) (?=[se]?\d|ep)/gi, ',')
 }
 
+const LAST_EPISODE_RE = /(?:^|[^a-z0-9])(?:(?:epis[oó]dio|episode)[._\s-]+final|(?:[uú]ltimo|final|last)[._\s-]+(?:epis[oó]dio|episode)|(?:season|series)[._\s-]+finale)(?![a-z0-9])/i
+const SEASON_MARK_RE = /(?:^|[^a-z0-9])(?:s\d{1,2}|(?:season|temporada)[._\s-]*\d{1,2}|\d{1,2}[._\s]?[aªº°]?[._\s]?temporada)(?![a-z0-9])/i
+
 // "10 de 10 - Cold Harbor" is the last episode and "10 de 10 - Netflix" all of
 // them: whether what a name says leaves that in doubt.
 export function mayBeLastEpisode(name: string): boolean {
   if (COMPLETE_RE.test(name)) return false
+  if (LAST_EPISODE_RE.test(name)) return true
   const plain = name.replace(/[–—]/g, '-')
-  return [...plain.matchAll(FULL_COUNT_RE)].some(m => !m[1] && !m[3] && EPISODE_NAME_RE.test(plain.slice(m.index + m[0].length)))
+  const mark = SEASON_MARK_RE.exec(plain)
+  const isNamed = mark !== null && EPISODE_NAME_RE.test(plain.slice(mark.index + mark[0].length))
+  return [...plain.matchAll(FULL_COUNT_RE)].some(m => (
+    !m[1] && !m[3] && (isNamed || EPISODE_NAME_RE.test(plain.slice(m.index + m[0].length)))
+  ))
 }
 
 export function extractSeasonEpisodes(name: string): Array<{ season: number; episode: number }> {
@@ -243,7 +270,7 @@ export function loneEpisodes(name: string): { first: number; last: number; sure:
     return { first: sure[0], last: Number(named[3] ?? sure[0]), sure }
   }
   const dashed = DASHED_EPISODE_RE.exec(plain)
-  if (!dashed) return null
+  if (!dashed || Number(dashed[2] ?? dashed[1]) < Number(dashed[1])) return null
   // In a pack a number is no proof of being an episode, unless written as one:
   // "04", or "1 a 10".
   const isPack = SEVERAL_SEASONS_RE.test(name) || COMPLETE_RE.test(plain.slice(0, dashed.index))

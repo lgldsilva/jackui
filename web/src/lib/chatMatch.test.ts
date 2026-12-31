@@ -574,15 +574,22 @@ describe('a second number that looks like a year', () => {
 // Every way of writing seasons 1 to 3, with every dash, every separator and
 // every ending: the pack is never lost, and never offered for another season.
 describe('a pack is never one episode', () => {
-  const heads = ['S02 Completa', 'S02 COMPLETE', 'Temporada 2 Completa', '2ª Temporada Completa', 'Temporadas 1 – 3', 'Temporadas 1 a 3', 'S01-S03', 'Seasons 1-3']
-  const parts = ['26 Episódios', '26 de 26', '26/26 episódios', '[26 of 26]', '2025', '2 Áudios', '2 Legendas', '4 DVDs', 'Dual Áudio', '5.1', '10 bits', '1080p', 'PTBR']
+  const heads = ['S02 Completa', 'S01 – S03', 'S02 COMPLETE', 'Temporada 2 Completa', '2ª Temporada Completa', 'Temporadas 1 – 3', 'Temporadas 1 a 3', 'S01-S03', 'Seasons 1-3']
+  const parts = ['26 Episódios', '26 de 26', '26/26 episódios', '[26 of 26]', '2025', '2 Áudios', '2 Legendas', '4 DVDs', 'Dual Áudio', '5.1', '10 bits', '1080p', 'PTBR', '100%', '18+', '6 canais']
   const tails = parts.flatMap(a => [a, ...parts.filter(b => b !== a).map(b => `${a}|${b}`)])
   it.each(heads.flatMap(head => [' – ', ' - ', ' '].map(by => [head, by])))('%s, joined by "%s"', (head, by) => {
     const names = tails.flatMap(tail => ['', '.mkv'].map(end => `Dark ${head}${by}${tail.replace('|', by)}${end}`))
-    expect(names.filter(name => seasonEpisodeFit(name, 2, 5) === 'no')).toEqual([])
+    expect(names.filter(name => seasonEpisodeFit(name, 2, 5) !== 'maybe')).toEqual([])
   })
-  it.each(['S02 - 10 Episódios - 2025 1080p', 'S02 – 10 Episódios – 2 Áudios – 2 Legendas', 'Temporadas 1 - 3 de 3', 'Temporadas 1 e 2 – 19 de 19 Episódios'])('says how many, not which: %s', name => {
+  it.each(['S02 - 10 Episódios - 2025 1080p', 'S02 – 100% – 1080p', 'S02 – 18+', 'S02 – 6 canais', 'Season 1-3 – 2 channels', 'S02 – 10 Episódios – 2 Áudios – 2 Legendas', 'Temporadas 1 - 3 de 3', 'Temporadas 1 e 2 – 19 de 19 Episódios'])('says how many, not which: %s', name => {
     expect(seasonEpisodeFit(`Dark ${name}`, 2, 5)).toBe('maybe')
+  })
+  it.each(['S02E01-08 de 08', 'S02E01-E08 de 08', 'S02 Completa - Episódios 01 a 08 de 08', 'S02 - Episódios 01-08 de 08', 'S02 Eps 01 – 08 de 08', 'S02 - 01 a 08 de 08', 'S02 - 01-08/08'])('a range keeps its end: %s', name => {
+    expect(seasonEpisodeFit(`Dark ${name} 1080p`, 2, 5)).not.toBe('no')
+    expect(seasonEpisodeFit(`Dark ${name} 1080p`, 2, 9)).toBe('no')
+  })
+  it.each(['Temporadas 1 – 3 – 01 a 26', 'Temporadas 1 – 3 – 01-26', 'Temporadas 1 - 3 - 01 a 26', 'Temporadas 1 – 3 – 2 canais', 'Temporadas 1 a 3 – 01 a 26', 'Seasons 1-3 - 01-26', 'Temporadas 1, 2 e 3 – 01 a 26', 'S01-S03 – 01 a 26', 'Temporada 2-10 de 10', 'S02-10 de 10'])('the seasons are read apart from what follows: %s', name => {
+    expect(seasonEpisodeFit(`Dark ${name} 1080p`, 2, 5)).toBe('maybe')
   })
   it.each(['S02 - 03', 'S02 – 03 – 1080p', 'Temporada 2 - 03 - 2025', 'S02 - 03 - Complete Unknown', 'S02 Completa Episódio 3'])('still one episode: %s', name => {
     expect(seasonEpisodeFit(`Dark ${name}`, 2, 5)).toBe('no')
