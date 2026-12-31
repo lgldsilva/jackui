@@ -1361,7 +1361,7 @@ describe('what one name proves is not lost beside another', () => {
 
   it.each([
     'Stranger.Things.S04.1080p.WEB-DL.PT-BR.5.1', 'Stranger Things S04 PT 5.1 1080p', 'Stranger Things S04 DVD9', 'Stranger Things S04 2 CDs', 'Stranger Things 4ª Temporada - 9 Episódios',
-    'Stranger Things Temporada 4 - 9 Episódios', 'Stranger.Things.S04.DVDRip.x264', 'Stranger.Things.S04.DVD5', 'Stranger.Things.S04.COMPLETE.NTSC.DVD-5', 'Stranger.Things.S04.COMPLETE.NTSC.DVD-9', 'Stranger.Things.S04.NTSC.DVD', 'Stranger.Things.S04.DVD.480p',
+    'Stranger Things Temporada 4 - 9 Episódios', 'Stranger.Things.S04.DVDRip.x264', 'Stranger.Things.S04.DVD5', 'Stranger.Things.S04.COMPLETE.NTSC.DVD-5', 'Stranger.Things.S04.NTSC.DVD-5', 'Stranger.Things.S04.NTSC.DVD-9', 'Stranger.Things.S04.COMPLETE.NTSC.DVD-9', 'Stranger.Things.S04.NTSC.DVD', 'Stranger.Things.S04.DVD.480p',
     'Stranger Things S04 Completa PT 10 bits 1080p', 'Stranger Things S04 1080p WEB-DL PT 10-bit', 'Stranger Things S04 PT 2 Áudios 1080p', 'Stranger Things S04 PT 24 Episódios 1080p',
     'Stranger Things S04 PT 2 legendas', 'Stranger Things S04 PT 16 GB', 'Stranger.Things.S04.PT.2.0', 'Stranger Things S04 PT 6ch', 'Stranger Things S04 PT 60 fps',
   ])('is not taken for a part: %s', name => {
