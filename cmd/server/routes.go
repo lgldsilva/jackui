@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/lgldsilva/jackui/internal/ai"
 	"github.com/lgldsilva/jackui/internal/auth"
 	"github.com/lgldsilva/jackui/internal/downloadpurge"
 	"github.com/lgldsilva/jackui/internal/edgeproxy"
@@ -189,10 +190,11 @@ func setupRouter(deps *appDeps) *gin.Engine {
 	// watcher poll). Static-token auth (JACKUI_CONTROL_TOKEN) — the caller is a
 	// shell script inside the gluetun netns, not a browser, so it can't carry a JWT.
 	router.POST("/api/stream/peer-port/refresh", peerPortRefreshHandler(os.Getenv("JACKUI_GLUETUN_CONTROL_URL"), deps.streamSrv, deps.restart))
+	chatClient := ai.NewChat(deps.cfg.ChatAI, deps.aiClient)
 	router.GET("/api/auth/config", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
 			"enabled":     deps.cfg.Auth.Enabled,
-			"chatEnabled": chat.Available(deps.cfg.ChatEnabled, deps.cfg.Auth.Enabled, deps.aiClient),
+			"chatEnabled": chat.Available(deps.cfg.ChatEnabled, deps.cfg.Auth.Enabled, chatClient),
 		})
 	})
 
@@ -268,7 +270,7 @@ func setupRouter(deps *appDeps) *gin.Engine {
 	api.Use(middleware.Incognito())
 	api.Use(middleware.RevealHidden())
 	{
-		chatHandler := chat.NewHandler(deps.aiClient, func() bool {
+		chatHandler := chat.NewHandler(ai.NewChat(deps.cfg.ChatAI, deps.aiClient), func() bool {
 			return deps.cfg.ChatEnabled && deps.cfg.Auth.Enabled
 		})
 		api.POST("/chat/interpret", middleware.BodyLimit(chat.MaxBodyBytes, nil), chatHandler.Interpret())
