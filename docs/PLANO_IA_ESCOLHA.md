@@ -5,58 +5,82 @@ não resolvem; na dúvida, dizer a dúvida.** Nada é baixado, trocado ou apagad
 
 ## O que já existe
 - Qualidade, dublagem e seeds por resultado (`internal/parser`, `chatRank.ts` na v2).
-- Seleção de arquivos: vídeos e tudo acima de 10 MB (`torrentSelect.ts`), sem olhar qual foi pedido.
-- Legenda: `moviehash` do OpenSubtitles (casa com o arquivo exato), busca por título, legendas de dentro do
-  torrent (`pickSidecar`) e do vídeo. Ninguém lê o conteúdo: idioma e episódio vêm do nome do arquivo.
+- Seleção de arquivos: vídeos e tudo acima de 10 MB (`torrentSelect.ts`), sem olhar qual foi pedido. Sem a lista
+  de arquivos, o servidor pega o maior vídeo; o cliente externo recebe o torrent inteiro.
+- Legenda: busca por `moviehash`, título, IMDb e episódio no OpenSubtitles, legendas do torrent (`pickSidecar`) e do
+  vídeo, ajuste manual de tempo. Ninguém lê o conteúdo: idioma e episódio vêm dos metadados e do nome.
+- A busca por `moviehash` ordena por downloads e **não diz se a legenda escolhida casou** com o hash.
 
-## Parte A: "Indicado" (torrent e arquivos)
-1. **Torrent.** Entre os que estão em "Serve" na v2, o primeiro da ordem ganha o selo "Indicado", com os
-   motivos ("1080p, dublado, 38 seeds, 4 GB"). Sem selo quando: nada em "Serve", nenhum seed atual, ou o pedido
-   não foi atendido por inteiro. O selo só entra depois da prova da v2 (36 de 40, zero título ou episódio errado).
-2. **Arquivos.** No `DownloadModal` aberto pelo chat, marcar só o pedido: o episódio, a temporada ou o filme,
-   mais as legendas dele; amostras, extras e trailers desmarcados. Se não houver um arquivo claro, fica como
-   hoje, com aviso. A pessoa vê e muda a seleção antes de confirmar.
-3. **IA só no "Incerto".** Quando nada está em "Serve", um botão "Pedir opinião da IA" envia até 10 nomes de
-   lançamento. Resposta fechada: índice, `serve|nao_serve|nao_sei` e um motivo de lista fixa. Ela pode tirar da dúvida,
-   mas nunca promove o que está em "Outros", nunca dá o selo e o resultado aparece como "opinião da IA".
+**Depende de:** chat v2, partes 1 a 3 (seções "Serve/Incerto/Outros" e intenção) e do provedor exclusivo do chat (PR #560:
+`JACKUI_CHAT_AI_*`, sem voltar à cadeia geral; faltando configuração, desliga).
+
+## Parte A: torrent e arquivos
+### A1. Arquivos do pedido (primeira entrega)
+O cartão do chat entrega ao `DownloadModal` o resultado **e a intenção** (tipo, temporada, episódio). Só nesse caso:
+- pedido de episódio: marca o episódio (inclusive o duplo que o contém) e as legendas inequivocamente dele; desmarca os
+  outros, extras e amostras. Pedido de temporada: os episódios dela. Filme: o filme, sem extras;
+- mostra quantos arquivos e o tamanho; a pessoa muda antes de confirmar;
+- **sem a lista de arquivos, não confirma** um pedido de episódio ou temporada: "Tentar de novo" ou "Baixar o torrent
+  inteiro", escolha explícita. Nunca o índice automático do servidor;
+- nenhum ou mais de um candidato: nada marcado, com o motivo;
+- cliente externo: avisa que ele recebe o torrent inteiro, antes de confirmar.
+Trocar de resultado refaz a seleção. As outras entradas do modal continuam como hoje. Usa os extratores de `chatEpisodes.ts`.
+
+### A2. Selo "Indicado"
+O primeiro da ordem em "Serve", com os motivos ("1080p, dublado, 38 seeds"). Sem selo se não há "Serve", seed atual, ou
+se o pedido não foi atendido por inteiro. Só entra depois da prova da v2 (36 de 40, zero título ou episódio errado).
+
+### A3. Opinião da IA no "Incerto" (opcional)
+Quando nada está em "Serve", um botão envia até 10 nomes de lançamento. Resposta fechada: índice, `serve|nao_serve|nao_sei` e motivo de
+lista fixa. Nunca promove "Outros" nem dá o selo; aparece como "opinião da IA".
 
 ## Parte B: conferir a legenda
-Função no servidor que lê o texto da legenda e devolve um veredito com o motivo:
-`confere`, `fora_de_tempo` (com o ajuste), `outro_video`, `outro_idioma`, `nao_deu`.
+Três avaliações **independentes**, cada uma podendo ser "não deu para saber". Não existe um "confere" geral.
 
-Provas em ordem; para na primeira conclusiva:
-1. `moviehash` igual → `confere`.
-2. **Idioma pelo texto**, não pelo nome: palavras frequentes de pt, en e es numa amostra; pt-BR e pt-PT só com sinal claro.
-3. **Tempo contra outra legenda do próprio vídeo**, de qualquer idioma: compara os horários das falas, sem
-   tradução. Alinhou direto → `confere`; alinhou com deslocamento ou velocidade constantes (23,976/25) →
-   `fora_de_tempo` com o ajuste; não alinhou → `outro_video`. É a prova mais forte e não usa IA.
-4. **Duração:** última fala depois do fim do vídeo → `outro_video`. Terminar muito cedo é só suspeita.
-5. **IA, por último, e só para suspeita:** 20 falas espalhadas mais título, ano, episódio e sinopse do TMDB.
-   Resposta fechada `combina|nao_combina|nao_sei`. "Combina" não vira `confere`: aparece como "parece ser deste título".
+| Avaliação | Respostas | Evidência |
+|---|---|---|
+| Idioma | é / não é / não sei | palavras frequentes de pt, en e es no texto; pt-BR ou pt-PT só com sinal claro |
+| Vídeo | sinal de outro / não sei | episódio diferente no nome ou nos metadados. Duração incompatível é só **suspeita** |
+| Tempo | parece alinhada / deslocada em N s / não sei | faixa de texto **embutida no próprio vídeo** |
 
-Uso: ao abrir a lista de legendas e ao escolher a automática. O veredito aparece ao lado de cada uma. A automática passa a
-preferir `confere` e a recusar `outro_video` e `outro_idioma`. O ajuste de tempo é oferecido por botão e usa o controle
-"Adiantar/Atrasar"; diferença de velocidade só é avisada na primeira versão. Cache pelo hash do texto mais o do arquivo.
+- **Tempo:** a referência é só a faixa embutida, não forçada. Outra legenda externa não serve: as duas podem ser da mesma edição
+  errada. Exige um mínimo de falas e correspondências espalhadas por começo, meio e fim (abertura igual não basta);
+  a comparação tolera falas agrupadas ou divididas e estima um deslocamento constante. Não alinhou, cena a mais ou
+  velocidade diferente: "não sei". **Falha de alinhamento nunca vira "outro vídeo".**
+- `moviehash` só vale como evidência quando a resposta disser que **aquela** legenda casou (campo a preservar), e nunca dispensa idioma
+  nem tempo. Duração zero é desconhecida; créditos passando do fim por segundos não contam.
+- **Quando:** só a legenda **já obtida** (automática ou escolhida). Nas outras da lista, metadados e um botão "Conferir esta
+  legenda", que diz gastar um download quando não está em cache. A automática segue com no máximo um download por ciclo.
+  Legenda de torrent só com o arquivo já completo no disco.
+- **Efeito:** só avisa e sugere. A automática deixa de escolher uma apenas com "idioma: não é" ou episódio diferente; não baixa outra por
+  isso. O ajuste é um botão que aplica o **oposto** do desvio (atrasada 2,5 s → −2,5 s).
+- **Corrida:** o resultado pertence à reprodução, ao arquivo e à legenda analisados; reaproveita as proteções de `useSubtitles.ts`. Depois de
+  escolha ou ajuste manual, resultado atrasado não muda nada.
+- **IA (opcional, só se medir ganho):** 20 falas, título, ano, episódio e sinopse → `combina|nao_combina|nao_sei`, mostrado como opinião.
 
 ## Privacidade
-Nomes de lançamento e falas passam a ir à IA em A3 e B5, o que a v1 prometia não fazer. Por isso: só com
-o provedor próprio do chat (`JACKUI_CHAT_AI_*`), só quando a pessoa pede ou liga a opção, com aviso novo e
-aceite versionado; desligado no modo anônimo e para itens ocultos. Nunca vão: caminho, magnet, hash, usuário ou lista
-do acervo. Nome de arquivo e fala são texto hostil: vão como dado e a resposta fechada é validada.
+Nomes de lançamento e falas passariam à IA em A3 e na opinião sobre a legenda, o que a v1 promete não fazer. Por isso: só com o provedor
+exclusivo do chat, sem outro destino em nenhuma falha; só quando a pessoa pede; aviso novo e aceite versionado; desligado no
+modo anônimo e para itens ocultos. Nunca vão: caminho, magnet, hash, usuário ou lista do acervo. Nome e fala são texto
+hostil: vão como dado e a resposta fechada é validada. Teste com provedores falsos: nada chega ao destino errado, inclusive
+após troca de conta, de modo ou ocultação.
 
 ## Custos e limites
-A3 e B5 entram no limite do chat (10 por minuto, 200 por dia). B lê no máximo 2 MB de legenda; extrair a
-legenda de dentro do vídeo é caro em torrent incompleto: só com o arquivo já no disco.
+As opiniões da IA entram no limite do chat (10 por minuto, 200 por dia). A conferência lê no máximo 2 MB por legenda, com cache pelo
+hash do texto mais o do arquivo.
 
 ## Ordem
-1. B1 a B4 (sem IA; o maior ganho). 2. A2. 3. A1, após a prova da v2. 4. A3 e B5.
+1. A1, episódio no download interno. 2. A2, após a prova da v2. 3. Idioma e episódio da legenda obtida. 4. Tempo.
+5. Opiniões da IA, se os números das anteriores mostrarem o que ainda falta.
 
 ## Provas
-- **Legenda:** pares sintéticos: mesmo tempo, +2,5 s, 25/23,976, outro episódio da mesma série, versão estendida, outro idioma,
-  só falas forçadas, legenda curta, arquivo hostil. Zero `outro_video` como `confere`. Propriedade: deslocar uma
-  legenda em N segundos devolve N, com tolerância de 0,1 s.
-- **Arquivos:** listas reais de pacotes: temporada, filme com extras, episódio duplo, coleção, só um `.rar`.
-- **IA de verdade:** 30 casos cada (A3 e B5), medindo erro afirmado como certo; meta zero.
+- **A1:** confere os **índices enviados** para download: pacote de temporada, episódio duplo, filme com extras, coleção, metadados que
+  demoram ou falham, troca de resultado, cliente externo; e que as outras entradas do modal não mudam.
+- **Legenda:** 40 pares reais e independentes (traduções diferentes, abertura igual em episódios seguidos, versão estendida, só
+  forçadas, outra edição) mais os sintéticos. Mede-se acerto, rejeição indevida e **proporção conclusiva**: responder sempre
+  "não sei" reprova. Metas: zero "não é"/"outro" errado, zero "alinhada" errada, 70% conclusivos no idioma e 50% no tempo.
+- **Tempo:** confere o horário final **exibido** depois do ajuste, com tolerância de 0,3 s.
+- **IA de verdade:** 30 casos cada, meta de zero erro afirmado como certo.
 
 ## Depois, se valer
 Traduzir legenda quando não há em português; "o que ver hoje" a partir do acervo; explicar em palavras por que um
