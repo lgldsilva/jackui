@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -169,68 +170,52 @@ func TestTmdbTitlesErrors(t *testing.T) {
 	}
 }
 
-func TestTmdbTitlesCancelsInFlightLookupAndReleasesSlot(t *testing.T) {
-	slowStarted := make(chan struct{})
-	slowCanceled := make(chan struct{})
-	holdStarted := make(chan struct{})
-	releaseHold := make(chan struct{})
-	search := func(ctx context.Context, query string, _ int, _ string) ([]tmdb.Match, error) {
+func blockingTitlesSearch(hold <-chan struct{}) titlesSearch {
+	return func(ctx context.Context, query string, _ int, _ string) ([]tmdb.Match, error) {
 		switch query {
 		case "slow":
-			close(slowStarted)
 			<-ctx.Done()
-			close(slowCanceled)
 			return nil, ctx.Err()
 		case "hold":
-			close(holdStarted)
-			<-releaseHold
-			return []tmdb.Match{}, nil
-		default:
-			return []tmdb.Match{}, nil
+			<-hold
 		}
+		return []tmdb.Match{}, nil
 	}
-	r, tm := titlesRouter(t, search, nil)
-	tok := titlesUser(t, tm, 7, auth.RoleUser)
+}
 
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	doneSlow := make(chan int, 1)
-	go func() {
-		req := httptest.NewRequest(http.MethodPost, routeTitles, strings.NewReader(`{"query":"slow"}`)).WithContext(ctx)
+func TestTmdbTitlesCancelsInFlightLookupAndReleasesSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hold := make(chan struct{})
+		release := sync.OnceFunc(func() { close(hold) })
+		defer release()
+		r, tm := titlesRouter(t, blockingTitlesSearch(hold), nil)
+		tok := titlesUser(t, tm, 7, auth.RoleUser)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, routeTitles, strings.NewReader(`{"query":"slow"}`))
 		req.Header.Set("Authorization", "Bearer "+tok)
-		w := httptest.NewRecorder()
-		r.ServeHTTP(w, req)
-		doneSlow <- w.Code
-	}()
-	doneHold := make(chan int, 1)
-	go func() {
-		doneHold <- titlesCall(r, http.MethodPost, routeTitles, tok, `{"query":"hold"}`).Code
-	}()
-
-	<-slowStarted
-	<-holdStarted
-	if w := titlesCall(r, http.MethodPost, routeTitles, tok, `{"query":"fast"}`); w.Code != http.StatusTooManyRequests {
-		t.Fatalf("while both slots are busy got %d, want 429", w.Code)
-	}
-
-	cancel()
-	select {
-	case <-slowCanceled:
-	case <-time.After(2 * time.Second):
-		t.Fatal("canceling the HTTP request did not cancel the in-flight lookup")
-	}
-	if code := <-doneSlow; code != httpshared.StatusClientClosedRequest {
-		t.Fatalf("canceled lookup got %d, want 499", code)
-	}
-
-	// The freed slot must be usable immediately while the other lookup is still running.
-	if w := titlesCall(r, http.MethodPost, routeTitles, tok, `{"query":"fast"}`); w.Code != http.StatusOK {
-		t.Fatalf("after cancel got %d %s, want 200", w.Code, w.Body)
-	}
-	close(releaseHold)
-	if code := <-doneHold; code != http.StatusOK {
-		t.Fatalf("hold lookup got %d, want 200", code)
-	}
+		slow := httptest.NewRecorder()
+		go r.ServeHTTP(slow, req)
+		var held int
+		go func() { held = titlesCall(r, http.MethodPost, routeTitles, tok, `{"query":"hold"}`).Code }()
+		synctest.Wait()
+		if w := titlesCall(r, http.MethodPost, routeTitles, tok, `{"query":"fast"}`); w.Code != http.StatusTooManyRequests {
+			t.Fatalf("while both slots are busy got %d, want 429", w.Code)
+		}
+		cancel()
+		synctest.Wait()
+		if slow.Code != httpshared.StatusClientClosedRequest {
+			t.Fatalf("canceled lookup got %d, want 499", slow.Code)
+		}
+		if w := titlesCall(r, http.MethodPost, routeTitles, tok, `{"query":"fast"}`); w.Code != http.StatusOK {
+			t.Fatalf("after cancel got %d %s, want 200", w.Code, w.Body)
+		}
+		release()
+		synctest.Wait()
+		if held != http.StatusOK {
+			t.Fatalf("hold lookup got %d, want 200", held)
+		}
+	})
 }
 
 func TestTmdbTitlesBudget(t *testing.T) {
