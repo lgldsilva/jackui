@@ -35,6 +35,64 @@ func RefreshTTL(remember bool) time.Duration {
 	return 24 * time.Hour
 }
 
+var ErrInvalidMFA = errors.New("invalid MFA code")
+
+type LoginSession struct {
+	User *User
+	Code string
+	SessionOptions
+}
+
+// Only credential checks survive a disconnect. The request owns both writes.
+func (s *Store) IssueLoginTokens(ctx, checks context.Context, tm *TokenManager, login LoginSession) (TokenPair, error) {
+	user := login.User
+	if !user.MfaEnabled {
+		return s.IssueTokens(ctx, tm, user, login.SessionOptions)
+	}
+	secret, enabled, err := s.GetTOTPSecret(checks, user.ID)
+	if err != nil {
+		return TokenPair{}, err
+	}
+	if !enabled || login.Code == "" {
+		return TokenPair{}, ErrInvalidMFA
+	}
+	if s.ValidateTOTPForUser(user.ID, secret, login.Code) {
+		return s.IssueTokens(ctx, tm, user, login.SessionOptions)
+	}
+	// Count bad guesses even if the client disconnected. Only the conditional
+	// update inside the transaction can authorize issuance.
+	var unused bool
+	err = s.db.QueryRowContext(checks, `SELECT EXISTS (SELECT 1 FROM mfa_backup_codes
+        WHERE code_hash = ? AND user_id = ? AND used_at IS NULL)`,
+		sha256Hex(normalizeBackupCode(login.Code)), user.ID).Scan(&unused)
+	if err != nil {
+		return TokenPair{}, err
+	}
+	if !unused {
+		return TokenPair{}, ErrInvalidMFA
+	}
+	return s.issueWithBackup(ctx, tm, login)
+}
+
+func (s *Store) issueWithBackup(ctx context.Context, tm *TokenManager, login LoginSession) (TokenPair, error) {
+	var pair TokenPair
+	err := s.withUserLocked(ctx, login.User.ID, func(q dbQuerier) error {
+		ok, err := consumeBackupCode(ctx, q, login.User.ID, login.Code)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrInvalidMFA
+		}
+		pair, err = login.issue(ctx, q, tm, login.User)
+		return err
+	})
+	if err != nil {
+		return TokenPair{}, err
+	}
+	return pair, nil
+}
+
 func (s *Store) IssueTokens(ctx context.Context, tm *TokenManager, user *User, opts SessionOptions) (TokenPair, error) {
 	return opts.issue(ctx, s.db, tm, user)
 }

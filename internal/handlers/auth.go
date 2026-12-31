@@ -61,16 +61,8 @@ func Login(store *auth.Store, tm *auth.TokenManager, lockout *auth.Lockout) gin.
 		if respondIfInactive(c, user.Status) {
 			return
 		}
-		if !req.verifyMFA(c, store, lockout, user) {
-			return
-		}
-		resp, err := store.IssueTokens(c.Request.Context(), tm, user, sessionOptions(c, req.Remember))
-		if err != nil {
-			authUnavailable(c)
-			return
-		}
-		lockout.Reset(req.Username)
-		writeTokens(c, resp, req.Remember)
+		login := loginHandler{store, tm, lockout}
+		login.finish(c, user, req)
 	}
 }
 
@@ -123,27 +115,41 @@ func respondIfInactive(c *gin.Context, status auth.Status) bool {
 	return true
 }
 
-func (req loginReq) verifyMFA(c *gin.Context, store *auth.Store, lockout *auth.Lockout, user *auth.User) bool {
-	if !user.MfaEnabled {
-		return true
-	}
-	if req.Totp == "" {
-		httpshared.RespondErrorMessageFields(c, http.StatusUnauthorized, "MFA code required", gin.H{"mfaRequired": true})
+type loginHandler struct {
+	store   *auth.Store
+	tm      *auth.TokenManager
+	lockout *auth.Lockout
+}
+
+func (req loginReq) missingMFA(c *gin.Context, user *auth.User) bool {
+	if !user.MfaEnabled || req.Totp != "" {
 		return false
 	}
-	ctx, cancel := httpshared.DetachedCtx(c.Request.Context())
+	httpshared.RespondErrorMessageFields(c, http.StatusUnauthorized, "MFA code required", gin.H{"mfaRequired": true})
+	return true
+}
+
+func (h loginHandler) finish(c *gin.Context, user *auth.User, req loginReq) bool {
+	if req.missingMFA(c, user) {
+		return false
+	}
+	ctx := c.Request.Context()
+	checks, cancel := httpshared.DetachedCtx(ctx)
 	defer cancel()
-	ok, err := store.VerifyLoginMFA(ctx, user.ID, req.Totp)
+	login := auth.LoginSession{User: user, Code: req.Totp, SessionOptions: sessionOptions(c, req.Remember)}
+	pair, err := h.store.IssueLoginTokens(ctx, checks, h.tm, login)
+	if errors.Is(err, auth.ErrInvalidMFA) {
+		h.lockout.Fail(user.Username)
+		httpshared.RespondErrorMessageFields(c, http.StatusUnauthorized, "invalid MFA code", gin.H{"mfaRequired": true})
+		return false
+	}
 	if err != nil {
 		authUnavailable(c)
 		return false
 	}
-	if ok {
-		return true
-	}
-	lockout.Fail(user.Username)
-	httpshared.RespondErrorMessageFields(c, http.StatusUnauthorized, "invalid MFA code", gin.H{"mfaRequired": true})
-	return false
+	h.lockout.Reset(user.Username)
+	writeTokens(c, pair, req.Remember)
+	return true
 }
 
 func Refresh(store *auth.Store, tm *auth.TokenManager) gin.HandlerFunc {
@@ -164,7 +170,7 @@ func Refresh(store *auth.Store, tm *auth.TokenManager) gin.HandlerFunc {
 		req := auth.RefreshRequest{Token: body.Refresh, Grace: refreshGrace, UserAgent: c.Request.UserAgent(), IP: c.ClientIP()}
 		result, err := store.RotateRefreshToken(ctx, req, tm)
 		if err != nil {
-			httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "session refresh failed")
+			authUnavailable(c)
 			return
 		}
 		if result.Outcome == auth.RefreshInvalid || result.Outcome == auth.RefreshReuse {

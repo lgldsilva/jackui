@@ -182,21 +182,42 @@ func (f *OAuthFlowStore) SavePending(userID int, remember bool) (code string, er
 // PeekPending returns the pending login for a code WITHOUT consuming it — the
 // MFA round-trip needs a second call before the code is spent.
 func (f *OAuthFlowStore) PeekPending(code string) (userID int, remember bool, ok bool) {
+	return f.pendingLogin(code, false)
+}
+
+// ClaimPending reserves one exchange while its MFA and session writes run.
+func (f *OAuthFlowStore) ClaimPending(code string) (userID int, remember bool, ok bool) {
+	return f.pendingLogin(code, true)
+}
+
+func (f *OAuthFlowStore) pendingLogin(code string, claim bool) (int, bool, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	p, found := f.pending[code]
-	if !found {
+	if !found || p.busy {
 		return 0, false, false
 	}
 	if time.Now().After(p.Expires) {
 		delete(f.pending, code)
 		return 0, false, false
 	}
+	if claim {
+		p.busy = true
+		f.pending[code] = p
+	}
 	return p.UserID, p.Remember, true
 }
 
-// ConsumePending removes a pending code (single-use). The handler only calls
-// this after tokens were issued successfully, so a failed MFA retry still works.
+// ReleasePending allows a retry without extending the original deadline.
+func (f *OAuthFlowStore) ReleasePending(code string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if p, ok := f.pending[code]; ok {
+		p.busy = false
+		f.pending[code] = p
+	}
+}
+
 func (f *OAuthFlowStore) ConsumePending(code string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -306,6 +327,7 @@ type oauthState struct {
 }
 
 type oauthPending struct {
+	busy     bool
 	UserID   int
 	Remember bool
 	Expires  time.Time

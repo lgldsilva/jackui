@@ -14,7 +14,7 @@
 // AuthContext/incognito code; only the network layer is simulated by a mini-axios that
 // dispatches 401 through the rejection handler, like real axios does.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor, cleanup } from '@testing-library/react'
+import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react'
 import { AuthProvider, useAuth } from './AuthContext'
 
 // ─── HTTP client mock ───────────────────────────────────────────────────────
@@ -35,7 +35,7 @@ const mocks = vi.hoisted(() => {
     if (res.status >= 200 && res.status < 300) return Promise.resolve({ data: res.data })
     const err = new Error(`HTTP ${res.status}`) as Error & { config?: unknown; response?: unknown }
     err.config = cfg
-    err.response = { status: res.status, data: res.data }
+    if (res.status !== 0) err.response = { status: res.status, data: res.data }
     if (responseInterceptor) {
       try {
         const out = responseInterceptor(err)
@@ -75,6 +75,11 @@ const mocks = vi.hoisted(() => {
   }
 })
 
+vi.mock('./refreshPolicy', async importOriginal => ({
+  ...await importOriginal<typeof import('./refreshPolicy')>(),
+  refreshBackoffMs: () => 0,
+}))
+
 vi.mock('../api/client', () => ({
   default: mocks.apiMock,
   api: mocks.apiMock,
@@ -97,12 +102,12 @@ describe('stale session bootstrap (no refresh-token recursion)', () => {
     mocks.setRoute(() => ({ status: 404, data: {} }))
   })
 
-  it.each([401, 502])('preserves the rotated session after %i, refresh, then a 503', async status => {
+  it.each([[401, 503], [502, 503], [401, 500], [502, 0]])('preserves the rotated session after %i, refresh, then %i', async (status, retry) => {
     localStorage.setItem('jackui:auth.access', JSON.stringify('expired'))
     mocks.setRoute(url => {
       if (url === '/auth/config') return { status: 200, data: { enabled: true } }
       if (url === '/auth/refresh') return { status: 200, data: { access: 'rotated' } }
-      return { status: mocks.calls.get('/auth/me') === 1 ? status : 503, data: {} }
+      return { status: mocks.calls.get('/auth/me') === 1 ? status : retry, data: {} }
     })
     render(<AuthProvider><Probe /></AuthProvider>)
     expect(await screen.findByRole('alert')).toBeInTheDocument()
@@ -128,28 +133,52 @@ describe('stale session bootstrap (no refresh-token recursion)', () => {
     expect(screen.getByText('ana')).toBeInTheDocument()
   })
 
-  it('offers a retry instead of the login page when the refresh itself is unavailable', async () => {
-    localStorage.setItem('jackui:auth.access', JSON.stringify('expired'))
-    mocks.setRoute(url => {
-      if (url === '/auth/config') return { status: 200, data: { enabled: true } }
-      return { status: url === '/auth/me' ? 401 : 503, data: {} }
-    })
-    render(<AuthProvider><Probe /></AuthProvider>)
-    expect(await screen.findByRole('alert', {}, { timeout: 8000 })).toBeInTheDocument()
-    expect(localStorage.getItem('jackui:auth.access')).toBe(JSON.stringify('expired'))
-  }, 15_000)
+  it.each([[401, 500], [401, 503], [401, 0], [502, 502], [502, 0]])(
+    'offers retry after me %i and refresh %i (0 = network)', async (meStatus, refreshStatus) => {
+      localStorage.setItem('jackui:auth.access', JSON.stringify('expired'))
+      localStorage.setItem('jackui:auth.refresh', JSON.stringify('legacy'))
+      let recovered = false
+      mocks.setRoute(url => {
+        if (url === '/auth/config') return { status: 200, data: { enabled: true } }
+        if (url === '/auth/refresh') return { status: refreshStatus, data: {} }
+        if (recovered) return { status: 200, data: { id: 1, username: 'ana', role: 'user' } }
+        return { status: meStatus, data: {} }
+      })
+      render(<AuthProvider><Probe /></AuthProvider>)
+      await screen.findByRole('alert')
+      expect(mocks.calls.get('/auth/refresh')).toBe(4)
+      expect(mocks.calls.get('/auth/logout')).toBeUndefined()
+      expect(localStorage.getItem('jackui:auth.access')).toBe(JSON.stringify('expired'))
+      expect(localStorage.getItem('jackui:auth.refresh')).toBe(JSON.stringify('legacy'))
+      recovered = true
+      fireEvent.click(screen.getByRole('button', { name: /try again/i }))
+      expect(await screen.findByText('ana')).toBeInTheDocument()
+    },
+  )
 
-  it('finishes loading when a deploy error is followed by a rejected refresh', async () => {
+  it('allows login when the browser no longer has a refresh cookie', async () => {
     localStorage.setItem('jackui:auth.access', JSON.stringify('expired'))
     mocks.setRoute(url => {
       if (url === '/auth/config') return { status: 200, data: { enabled: true } }
-      return { status: url === '/auth/me' ? 502 : 401, data: {} }
+      return { status: url === '/auth/me' ? 401 : 400, data: {} }
     })
     render(<AuthProvider><Probe /></AuthProvider>)
-    await waitFor(() => expect(localStorage.getItem('jackui:auth.access')).toBeNull())
-    expect(mocks.calls.get('/auth/refresh')).toBe(1)
     expect(await screen.findByText('anon')).toBeInTheDocument()
   })
+
+  it.each([[401, 401], [401, 403], [502, 401], [502, 403]])(
+    'returns to login after me %i and rejected refresh %i', async (meStatus, refreshStatus) => {
+      localStorage.setItem('jackui:auth.access', JSON.stringify('expired'))
+      mocks.setRoute(url => {
+        if (url === '/auth/config') return { status: 200, data: { enabled: true } }
+        return { status: url === '/auth/me' ? meStatus : refreshStatus, data: {} }
+      })
+      render(<AuthProvider><Probe /></AuthProvider>)
+      expect(await screen.findByText('anon')).toBeInTheDocument()
+      expect(localStorage.getItem('jackui:auth.access')).toBeNull()
+      expect(mocks.calls.get('/auth/refresh')).toBe(1)
+    },
+  )
 
   it('completes with a bounded number of requests and lands on the login state', async () => {
     // Browser holds pre-deploy tokens + incognito on (so logout()

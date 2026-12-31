@@ -18,7 +18,10 @@ import (
 )
 
 // SQLite exercises real rollback without PostgreSQL. It cannot test row locks.
-type authTestDB struct{ standby bool }
+type authTestDB struct {
+	standby bool
+	observe func(string)
+}
 type authTestConn struct {
 	driver.Conn
 	db *authTestDB
@@ -30,7 +33,15 @@ func (d *authTestDB) Connect(context.Context) (driver.Conn, error) {
 	return authTestConn{c, d}, err
 }
 
+// A canceled transaction otherwise discards the only connection, taking
+// the entire in-memory fixture with it even after SQLite rolls back.
+func (c authTestConn) ResetSession(context.Context) error { return nil }
+func (c authTestConn) IsValid() bool                      { return true }
+
 func (c authTestConn) QueryContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Rows, error) {
+	if c.db.observe != nil {
+		c.db.observe(q)
+	}
 	if c.db.standby && strings.HasSuffix(q, " FOR UPDATE") {
 		return nil, &pgconn.PgError{Code: "25006"}
 	}
@@ -41,7 +52,11 @@ func (c authTestConn) ExecContext(ctx context.Context, q string, args []driver.N
 	if c.db.standby {
 		return nil, &pgconn.PgError{Code: "25006"}
 	}
-	return c.Conn.(driver.ExecerContext).ExecContext(ctx, q, args)
+	res, err := c.Conn.(driver.ExecerContext).ExecContext(ctx, q, args)
+	if c.db.observe != nil {
+		c.db.observe(q)
+	}
+	return res, err
 }
 
 func authSQL(t *testing.T, db *sql.DB, query string) {
@@ -140,8 +155,8 @@ func TestRefreshInsertRollback(t *testing.T) {
 	token := seedLocalRefresh(t, store)
 	authSQL(t, db, "CREATE TRIGGER fail BEFORE INSERT ON refresh_tokens BEGIN SELECT RAISE(ABORT,'offline'); END")
 	w := postRefresh(t, store, testTM(), token)
-	if w.Code < 500 || w.Header().Get("Set-Cookie") != "" || strings.Contains(w.Body.String(), "offline") {
-		t.Errorf("failed refresh = %d, want sanitized 5xx without cookie", w.Code)
+	if w.Code != 503 || w.Header().Get("Set-Cookie") != "" || strings.Contains(w.Body.String(), "offline") {
+		t.Errorf("failed refresh = %d, want sanitized 503 without cookie", w.Code)
 	}
 	_, _, outcome, err := store.PeekRefreshToken(t.Context(), token, 0)
 	if err != nil || outcome != auth.RefreshRotated {

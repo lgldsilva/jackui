@@ -145,7 +145,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
         try {
           await refreshTokens()
         } catch (refreshErr) {
-          if (httpStatusOf(refreshErr) === 503) throw refreshErr
+          if (accountUnavailable(refreshErr)) throw refreshErr
           if (refreshAuthFailed(refreshErr) && !isStaleSessionRequest(original)) await logoutIfEpoch(original.sessionEpoch)
           throw error
         }
@@ -196,7 +196,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
           }
         })
         .catch((err: unknown) => {
-          if (active && isSessionEpochCurrent(syncEpoch) && httpStatusOf(err) === 503) setFailure('account')
+          if (active && isSessionEpochCurrent(syncEpoch) && accountUnavailable(err)) setFailure('account')
         })
         .finally(() => {
           if (active && isSessionEpochCurrent(syncEpoch)) setLoading(false)
@@ -437,6 +437,13 @@ class RefreshError extends Error {
   }
 }
 
+// A failed refresh has already exhausted its retry budget. Never start a
+// second rotation or interpret the original /me 401 as a signed-out session.
+function accountUnavailable(error: unknown): boolean {
+  const status = httpStatusOf(error)
+  return !refreshAuthFailed(error) && (status === undefined || status >= 500)
+}
+
 function refreshAuthFailed(e: unknown): boolean {
   return e instanceof RefreshError && e.authFailed
 }
@@ -466,9 +473,9 @@ async function clearTokensIfEpoch(expectedEpoch: string): Promise<void> {
 }
 
 async function bootstrapMeAfterFailure(meErr: unknown, restoreEpoch: string): Promise<RestoredUser> {
-  if (!shouldBootstrapRefresh(meErr)) {
+  if (meErr instanceof RefreshError || !shouldBootstrapRefresh(meErr)) {
     if (refreshAuthFailed(meErr)) await clearTokensIfEpoch(restoreEpoch)
-    return null
+    return accountUnavailable(meErr) ? 'unavailable' : null
   }
   try {
     await refreshTokens()
@@ -479,7 +486,7 @@ async function bootstrapMeAfterFailure(meErr: unknown, restoreEpoch: string): Pr
     // Only drop the session on a genuine auth rejection. On a transient
     // failure (backend mid-deploy) keep the tokens so a retry/reload
     // recovers instead of forcing a re-login.
-    if (httpStatusOf(e) === 503) return 'unavailable'
+    if (accountUnavailable(e)) return 'unavailable'
     if (refreshAuthFailed(e)) await clearTokensIfEpoch(restoreEpoch)
     return null
   }

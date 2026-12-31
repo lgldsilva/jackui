@@ -2,8 +2,10 @@ package auth
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // ErrInviteInvalid is returned when an invite token cannot be redeemed.
@@ -74,25 +76,41 @@ func (s *Store) ResetPassword(ctx context.Context, plain, password string) error
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	token, err := consumeToken(ctx, tx, plain, TokenResetPassword)
-	switch err {
-	case errInvalidToken, errExpiredToken, errUsedToken:
-		return ErrResetInvalid
-	case nil:
-		if token.UserID <= 0 {
-			return ErrResetInvalid
-		}
-	default:
+	userID, err := consumeResetToken(ctx, tx, plain)
+	if err != nil {
 		return err
 	}
-	if err := setPasswordHash(ctx, tx, token.UserID, hash); err != nil {
+	if err := setPasswordHash(ctx, tx, userID, hash); err != nil {
 		return err
 	}
-	if err := revokeAllSessions(ctx, tx, token.UserID); err != nil {
+	if err := revokeAllSessions(ctx, tx, userID); err != nil {
 		return err
 	}
-	if err := revokeAllDeviceKeys(ctx, tx, token.UserID); err != nil {
+	if err := revokeAllDeviceKeys(ctx, tx, userID); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// Account deletion cascades to auth_tokens. Take the same lock order, then
+// check every condition again at redemption, including expiry after the wait.
+func consumeResetToken(ctx context.Context, tx dbQuerier, plain string) (int, error) {
+	hash := sha256Hex(plain)
+	var userID int
+	err := tx.QueryRowContext(ctx, `SELECT id FROM users WHERE id > 0 AND id =
+        (SELECT user_id FROM auth_tokens WHERE token_hash = ? AND purpose = ?) FOR UPDATE`,
+		hash, TokenResetPassword).Scan(&userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrResetInvalid
+	}
+	if err != nil {
+		return 0, err
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE auth_tokens SET used_at = CURRENT_TIMESTAMP
+        WHERE token_hash = ? AND purpose = ? AND user_id = ? AND used_at IS NULL AND expires_at > ?`,
+		hash, TokenResetPassword, userID, time.Now().UTC())
+	if err != nil {
+		return 0, err
+	}
+	return userID, requireOneRow(res, ErrResetInvalid)
 }

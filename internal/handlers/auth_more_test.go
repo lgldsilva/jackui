@@ -895,25 +895,23 @@ func TestSetUserStatus_StoreError(t *testing.T) {
 }
 
 func TestVerifyMFA_InvalidCodeLockout(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	store := newAuthStore(t)
-	user := createTestUser(t, store, "testuser", "pass")
-	tm := auth.NewTokenManager([]byte("test-secret-key-32-bytes-long!!"), 15*time.Minute)
-	_ = tm
-
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest("POST", "/api/auth/login", nil)
-
-	user.MfaEnabled = true
-	lockout := auth.NewLockout(3, time.Minute)
-
-	result := loginReq{Totp: "wrongcode"}.verifyMFA(c, store, lockout, user)
-	if result {
-		t.Error("expected false for invalid MFA code")
+	store, db := localAuthDB(t, &authTestDB{})
+	localMFA(t, store, db)
+	guard := auth.NewLockout(3, time.Minute)
+	login := Login(store, testTM(), guard)
+	const body = `{"username":"alice","password":"oldpass1","totp":"invalid"}`
+	for attempt := 1; attempt <= 3; attempt++ {
+		w := postFlowJSON(t, login, "/api/auth/login", body)
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: status = %d, want 401", attempt, w.Code)
+		}
+		if locked, _ := guard.Locked("alice"); locked != (attempt == 3) {
+			t.Fatalf("attempt %d: locked = %v", attempt, locked)
+		}
 	}
-	if w.Code != http.StatusUnauthorized {
-		t.Errorf("status = %d, want 401; body: %s", w.Code, w.Body.String())
+	w := postFlowJSON(t, login, "/api/auth/login", body)
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("fourth attempt: status = %d, want 429 with Retry-After", w.Code)
 	}
 }
 
