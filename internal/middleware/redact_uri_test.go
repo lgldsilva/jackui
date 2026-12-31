@@ -34,6 +34,9 @@ func TestRedactURI(t *testing.T) {
 		{"empty value", "/x?url=&q=1", "/x?url=REDACTED&q=REDACTED"},
 		{"undecodable name falls back to pattern", "/x?%zz=1&apikey=SECRET", "/x?%zz=1&apikey=REDACTED"},
 		{"credential nested in another value", `/x?note=a"apikey=SECRET`, `/x?note=a"apikey=REDACTED`},
+		{"manager search masked", "/api/downloads/manager/files?limit=200&search=ruptura", "/api/downloads/manager/files?limit=200&search=REDACTED"},
+		{"upper and encoded search masked", "/api/downloads/manager/files?SEARCH=ruptura&%73earch=severance", "/api/downloads/manager/files?SEARCH=REDACTED&%73earch=REDACTED"},
+		{"free-text lookup params masked", "/api/lyrics?title=Time&artist=Pink+Floyd&album=DSOTM&duration=413", "/api/lyrics?title=REDACTED&artist=REDACTED&album=REDACTED&duration=413"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -131,6 +134,106 @@ func TestAccessLogsRedactSearchQuery(t *testing.T) {
 			line := buf.String()
 			if !strings.Contains(line, "/api/search?q=REDACTED&page=2") || strings.Contains(line, query) {
 				t.Fatalf("text access log leaked search query %q: %s", query, line)
+			}
+		})
+	}
+}
+
+func TestAccessLogsRedactManagerFilesSearch(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, query := range []string{"ruptura", "severance"} {
+		target := "/api/downloads/manager/files?limit=200&search=" + query
+		want := "/api/downloads/manager/files?limit=200&search=REDACTED"
+		t.Run("json_"+query, func(t *testing.T) {
+			var buf bytes.Buffer
+			r := gin.New()
+			r.Use(SlogAccessLog(slog.New(slog.NewJSONHandler(&buf, nil)), nil))
+			r.GET("/api/downloads/manager/files", func(c *gin.Context) { c.Status(http.StatusOK) })
+			r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, target, nil))
+			recs := jsonRecords(t, &buf)
+			if len(recs) != 1 || recs[0]["path"] != want {
+				t.Fatalf("JSON access log leaked manager search: %v", recs)
+			}
+			if strings.Contains(buf.String(), query) {
+				t.Fatalf("JSON access log contains %q: %s", query, buf.String())
+			}
+		})
+		t.Run("text_"+query, func(t *testing.T) {
+			var buf bytes.Buffer
+			r := gin.New()
+			r.Use(gin.LoggerWithConfig(gin.LoggerConfig{Formatter: RedactingLogFormatter, Output: &buf}))
+			r.GET("/api/downloads/manager/files", func(c *gin.Context) { c.Status(http.StatusOK) })
+			r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, target, nil))
+			line := buf.String()
+			if !strings.Contains(line, want) || strings.Contains(line, query) {
+				t.Fatalf("text access log leaked manager search %q: %s", query, line)
+			}
+		})
+	}
+}
+
+func TestAccessLogsRedactFreeTextLookupParams(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	cases := []struct {
+		name, route, target, want string
+		leaks                     []string
+	}{
+		{
+			name: "downloads_filtered", route: "/api/downloads/filtered",
+			target: "/api/downloads/filtered?search=ruptura&status=completed",
+			want:   "/api/downloads/filtered?search=REDACTED&status=completed",
+			leaks:  []string{"ruptura"},
+		},
+		{
+			name: "tmdb_match", route: "/api/tmdb/match",
+			target: "/api/tmdb/match?title=Ruptura",
+			want:   "/api/tmdb/match?title=REDACTED",
+			leaks:  []string{"Ruptura"},
+		},
+		{
+			name: "classify", route: "/api/classify",
+			target: "/api/classify?title=Severance",
+			want:   "/api/classify?title=REDACTED",
+			leaks:  []string{"Severance"},
+		},
+		{
+			name: "lyrics", route: "/api/lyrics",
+			target: "/api/lyrics?title=Time&artist=Pink+Floyd&album=DSOTM&duration=413",
+			want:   "/api/lyrics?title=REDACTED&artist=REDACTED&album=REDACTED&duration=413",
+			leaks:  []string{"Time", "Pink", "Floyd", "DSOTM"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run("json_"+tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			r := gin.New()
+			r.Use(SlogAccessLog(slog.New(slog.NewJSONHandler(&buf, nil)), nil))
+			r.GET(tc.route, func(c *gin.Context) { c.Status(http.StatusOK) })
+			r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, tc.target, nil))
+			recs := jsonRecords(t, &buf)
+			if len(recs) != 1 || recs[0]["path"] != tc.want {
+				t.Fatalf("JSON access log path = %v, want %q", recs, tc.want)
+			}
+			for _, leak := range tc.leaks {
+				if strings.Contains(buf.String(), leak) {
+					t.Fatalf("JSON access log leaked %q: %s", leak, buf.String())
+				}
+			}
+		})
+		t.Run("text_"+tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			r := gin.New()
+			r.Use(gin.LoggerWithConfig(gin.LoggerConfig{Formatter: RedactingLogFormatter, Output: &buf}))
+			r.GET(tc.route, func(c *gin.Context) { c.Status(http.StatusOK) })
+			r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, tc.target, nil))
+			line := buf.String()
+			if !strings.Contains(line, tc.want) {
+				t.Fatalf("text access log missing %q: %s", tc.want, line)
+			}
+			for _, leak := range tc.leaks {
+				if strings.Contains(line, leak) {
+					t.Fatalf("text access log leaked %q: %s", leak, line)
+				}
 			}
 		})
 	}

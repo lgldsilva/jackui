@@ -142,22 +142,66 @@ function matchesChosenMovieYear(
   })
 }
 
-/** For a chosen movie, demote library files whose filename carries a different
- * year to "maybe" so they are never confirmed as the chosen release. */
+function sameTitleCandidate(candidate: TmdbMatch, chosen: TmdbMatch, phrases: readonly string[]): boolean {
+  const known = new Set([chosen.title, chosen.originalTitle ?? '', ...phrases].map(normalizeText).filter(Boolean))
+  return [candidate.title, candidate.originalTitle ?? ''].map(normalizeText).some((n) => n !== '' && known.has(n))
+}
+
+function otherSeriesPremieres(
+  chosen: TmdbMatch,
+  phrases: readonly string[],
+  candidates: readonly TmdbMatch[],
+): number[] {
+  return candidates
+    .filter((c) => (
+      c.kind === 'tv'
+      && c.tmdbId !== chosen.tmdbId
+      && c.year > 0
+      && c.year !== chosen.year
+      && sameTitleCandidate(c, chosen, phrases)
+    ))
+    .map((c) => c.year)
+}
+
+function matchesChosenSeriesYear(
+  name: string,
+  chosenYear: number,
+  phrases: readonly string[],
+  otherPremieres: readonly number[],
+): boolean {
+  const matched = phrases.filter((p) => phraseMatches(p, name))
+  const pool = matched.length > 0 ? matched : phrases
+  return pool.some((p) => {
+    const years = extractYears(name, extractYears(p))
+    if (years.length === 0) return otherPremieres.length === 0
+    return !years.some((y) => y < chosenYear || otherPremieres.includes(y))
+  })
+}
+
+/** Demote library files whose filename contradicts the chosen release to "maybe":
+ * for movies, any different year; for series, any year before the chosen premiere,
+ * any other known homonym's premiere year, or no year when homonyms are known. */
 export function partitionByChosenMovieYear<T extends { readonly name: string }>(
   items: readonly T[],
   maybe: readonly T[],
   intent: Pick<ChatIntent, 'title' | 'aliases'>,
   chosen?: TmdbMatch,
+  candidates: readonly TmdbMatch[] = [],
 ): { items: T[]; maybe: T[] } {
-  if (!chosen || chosen.kind !== 'movie' || chosen.year <= 0) {
+  if (!chosen || chosen.year <= 0 || (chosen.kind !== 'movie' && chosen.kind !== 'tv')) {
     return { items: [...items], maybe: [...maybe] }
   }
   const phrases = [intent.title, ...intent.aliases]
+  const otherPremieres = chosen.kind === 'tv' ? otherSeriesPremieres(chosen, phrases, candidates) : []
+  const fits = (name: string) => (
+    chosen.kind === 'tv'
+      ? matchesChosenSeriesYear(name, chosen.year, phrases, otherPremieres)
+      : matchesChosenMovieYear(name, chosen.year, phrases)
+  )
   const confirmed: T[] = []
   const demoted: T[] = []
   for (const item of items) {
-    if (matchesChosenMovieYear(item.name, chosen.year, phrases)) confirmed.push(item)
+    if (fits(item.name)) confirmed.push(item)
     else demoted.push(item)
   }
   return { items: confirmed, maybe: [...maybe, ...demoted] }
@@ -297,6 +341,7 @@ export async function mapWithConcurrency<T, R>(
 
 export type EnrichedSuggestions = {
   readonly suggestions: ChatSuggestion[]
+  readonly keys: string[]
   readonly matches: Record<string, TmdbMatch | null>
   readonly unchecked: boolean
   readonly filteredEmpty: boolean
@@ -331,8 +376,10 @@ export async function enrichSuggestions(
   rawSuggestions: readonly ChatSuggestion[],
   fetchTitles: (req: TmdbTitlesRequest, signal?: AbortSignal) => Promise<TmdbMatch[]>,
   signal?: AbortSignal,
+  initialKeys?: readonly string[],
 ): Promise<EnrichedSuggestions> {
   const list = rawSuggestions.slice(0, MAX_SUGGESTIONS)
+  const keysIn = list.map((_, idx) => initialKeys?.[idx] ?? `${idx}`)
   const outcomes = await mapWithConcurrency(list, SUGGEST_CONCURRENCY, async (s): Promise<SuggestOutcome> => {
     try {
       const found = await fetchTitles(toTitlesRequest(s), signal)
@@ -343,13 +390,15 @@ export async function enrichSuggestions(
     }
   })
   const suggestions: ChatSuggestion[] = []
+  const keys: string[] = []
   const matches: Record<string, TmdbMatch | null> = {}
   let unchecked = false
-  for (const out of outcomes) {
-    if (out.state === 'missing') continue
+  outcomes.forEach((out, idx) => {
+    if (out.state === 'missing') return
     suggestions.push(out.suggestion)
+    keys.push(keysIn[idx])
     if (out.state === 'ok') matches[suggestionKey(out.suggestion)] = out.match
     if (out.state === 'error') unchecked = true
-  }
-  return { suggestions, matches, unchecked, filteredEmpty: list.length > 0 && suggestions.length === 0 }
+  })
+  return { suggestions, keys, matches, unchecked, filteredEmpty: list.length > 0 && suggestions.length === 0 }
 }

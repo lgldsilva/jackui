@@ -68,6 +68,7 @@ export type ChatTurn =
       readonly kind: 'suggest'
       readonly intent: ChatIntent
       readonly suggestions: ChatSuggestion[]
+      readonly suggestionKeys?: readonly string[]
       readonly posters: Readonly<Record<string, TmdbMatch | null>>
       readonly catalogUnchecked?: boolean
       readonly catalogFilteredEmpty?: boolean

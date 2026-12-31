@@ -212,6 +212,7 @@ export function useChatCatalog({
   const enrichSuggestTurn = useCallback((
     turnId: number,
     suggestions: readonly ChatSuggestion[],
+    suggestionKeys: readonly string[],
     clearVersion: number,
   ) => {
     if (!canSearch) {
@@ -229,7 +230,7 @@ export function useChatCatalog({
       && sessionKeyRef.current === mySession
       && !side.signal.aborted
     )
-    void enrichSuggestions(suggestions, tmdbTitles, side.signal)
+    void enrichSuggestions(suggestions, tmdbTitles, side.signal, suggestionKeys)
       .then((out) => {
         if (!valid()) return
         setTurns((prev) => prev.map((t) => (
@@ -237,6 +238,7 @@ export function useChatCatalog({
             ? {
                 ...t,
                 suggestions: out.suggestions,
+                suggestionKeys: out.keys,
                 posters: out.matches,
                 catalogUnchecked: out.unchecked,
                 catalogFilteredEmpty: out.filteredEmpty,

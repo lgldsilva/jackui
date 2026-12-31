@@ -150,6 +150,7 @@ function renderTurnBody(args: RenderBodyArgs) {
     return (
       <ChatSuggestCard
         suggestions={turn.suggestions}
+        suggestionKeys={turn.suggestionKeys}
         posters={turn.posters}
         canDownloads={args.canDownloads}
         catalogUnchecked={turn.catalogUnchecked}

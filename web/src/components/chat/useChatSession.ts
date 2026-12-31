@@ -172,7 +172,7 @@ export function useChatSession({
     replaceLoading(ctx.loadingId, { id: ctx.loadingId, role: 'assistant', kind: 'loading', stage: 'library' })
     const found = await searchLibraryRoundRobin(effective, fetchManagerFilesPage, ctx.controller.signal)
     if (!ctx.stillValid()) return
-    const checked = partitionByChosenMovieYear(found.items, found.maybe, effective, resolved.chosen)
+    const checked = partitionByChosenMovieYear(found.items, found.maybe, effective, resolved.chosen, resolved.candidates)
     replaceLoading(ctx.loadingId, {
       id: ctx.loadingId, role: 'assistant', kind: 'library', intent: effective,
       items: checked.items, maybe: checked.maybe, partial: found.partial,
@@ -244,7 +244,7 @@ export function useChatSession({
     if (!resolved) return
     if (!resolved.catalogUnchecked) onResolved?.(resolved)
     if (resolved.chosen) {
-      const identity = intent.action === 'search' ? applyChosenTitle(intent, resolved.chosen).intent : intent
+      const identity = applyChosenTitle(intent, resolved.chosen).intent
       if (isTrackableIntent(identity)) previousRef.current = toPreviousIntent(identity)
     }
     if (intent.action === 'library') {
@@ -267,11 +267,12 @@ export function useChatSession({
     }
     if (intent.action === 'suggest' && intent.suggestions.length > 0) {
       const initial = intent.suggestions.slice(0, MAX_SUGGESTIONS)
+      const suggestionKeys = initial.map((_, idx) => `${ctx.loadingId}:${idx}`)
       replaceLoading(ctx.loadingId, {
         id: ctx.loadingId, role: 'assistant', kind: 'suggest', intent,
-        suggestions: initial, posters: {},
+        suggestions: initial, suggestionKeys, posters: {},
       })
-      catalog.enrichSuggestTurn(ctx.loadingId, initial, ctx.myClear)
+      catalog.enrichSuggestTurn(ctx.loadingId, initial, suggestionKeys, ctx.myClear)
       return
     }
     replaceLoading(ctx.loadingId, { id: ctx.loadingId, role: 'assistant', kind: 'unknown' })

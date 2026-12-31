@@ -6,6 +6,7 @@ import { posterKey } from './types'
 
 type ChatSuggestCardProps = {
   readonly suggestions: ChatSuggestion[]
+  readonly suggestionKeys?: readonly string[]
   readonly posters: Readonly<Record<string, TmdbMatch | null>>
   readonly canDownloads: boolean
   readonly catalogUnchecked?: boolean
@@ -16,6 +17,7 @@ type ChatSuggestCardProps = {
 
 export default function ChatSuggestCard({
   suggestions,
+  suggestionKeys,
   posters,
   canDownloads,
   catalogUnchecked,
@@ -40,7 +42,7 @@ export default function ChatSuggestCard({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {suggestions.map((item, idx) => (
             <SuggestTile
-              key={`${item.title}-${item.year}-${idx}`}
+              key={suggestionKeys?.[idx] ?? `${item.title}-${item.year}-${idx}`}
               item={item}
               match={posters[posterKey(item)] ?? null}
               canDownloads={canDownloads}

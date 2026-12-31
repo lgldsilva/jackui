@@ -241,14 +241,30 @@ describe('chatPick', () => {
       if (req.query === 'Duna') return [d1984, d2021]
       return [alien]
     })
-    const out = await enrichSuggestions(list, fetchTitles)
+    const out = await enrichSuggestions(list, fetchTitles, undefined, ['s-0', 's-1'])
     expect(out.suggestions).toEqual([
       { title: 'Duna', year: 0, kind: 'unknown' },
       { title: 'Alien', year: 1979, kind: 'movie' },
     ])
+    expect(out.keys).toEqual(['s-0', 's-1'])
     expect(out.matches['Duna']).toBeUndefined()
     expect(out.matches['Alien 1979']).toEqual(alien)
     expect(out.unchecked).toBe(false)
+  })
+
+  it('preserves original suggestion keys when earlier suggestions are dropped and later ones gain a year', async () => {
+    const list: ChatSuggestion[] = [
+      { title: 'Ghost Film', year: 0, kind: 'unknown' },
+      { title: 'Alien', year: 0, kind: 'unknown' },
+    ]
+    const alien = makeMatch({ tmdbId: 348, title: 'Alien', originalTitle: 'Alien', year: 1979, kind: 'movie' })
+    const fetchTitles = vi.fn(async (req: { query: string }) => {
+      if (req.query === 'Ghost Film') return []
+      return [alien]
+    })
+    const out = await enrichSuggestions(list, fetchTitles, undefined, ['turn9:0', 'turn9:1'])
+    expect(out.suggestions).toEqual([{ title: 'Alien', year: 1979, kind: 'movie' }])
+    expect(out.keys).toEqual(['turn9:1'])
   })
 
   it('demotes wrong-year movie files to maybe while keeping yearless movies and series episodes', () => {
@@ -279,9 +295,70 @@ describe('chatPick', () => {
       [],
       makeIntent({ action: 'library', title: 'Ruptura', aliases: ['Severance'], year: 0, kind: 'tv' }),
       ruptura,
+      [ruptura],
     )
     expect(tvOut.items.map((x) => x.name)).toEqual(['Ruptura.S02E03.2025.mkv'])
     expect(tvOut.maybe).toEqual([])
+  })
+
+  it('demotes series library files before the chosen premiere or matching another homonym year', () => {
+    const officeUk = makeMatch({ tmdbId: 2996, title: 'The Office', originalTitle: 'The Office', year: 2001, kind: 'tv' })
+    const officeUs = makeMatch({ tmdbId: 2316, title: 'The Office', originalTitle: 'The Office', year: 2005, kind: 'tv' })
+    const officeIntent = makeIntent({ action: 'library', title: 'The Office', aliases: [], year: 0, kind: 'tv', season: 1, episode: 1 })
+    const candidates = [officeUk, officeUs]
+
+    const usOut = partitionByChosenMovieYear(
+      [
+        { name: 'The.Office.2001.S01E01.mkv' },
+        { name: 'The.Office.2005.S01E01.mkv' },
+        { name: 'The.Office.2006.S02E01.mkv' },
+        { name: 'The.Office.S01E01.mkv' },
+      ],
+      [],
+      officeIntent,
+      officeUs,
+      candidates,
+    )
+    expect(usOut.items.map((x) => x.name)).toEqual(['The.Office.2005.S01E01.mkv', 'The.Office.2006.S02E01.mkv'])
+    expect(usOut.maybe.map((x) => x.name)).toEqual(['The.Office.2001.S01E01.mkv', 'The.Office.S01E01.mkv'])
+
+    const ukOut = partitionByChosenMovieYear(
+      [
+        { name: 'The.Office.2001.S01E01.mkv' },
+        { name: 'The.Office.2002.S02E01.mkv' },
+        { name: 'The.Office.2005.S01E01.mkv' },
+        { name: 'The.Office.S01E01.mkv' },
+      ],
+      [],
+      officeIntent,
+      officeUk,
+      candidates,
+    )
+    expect(ukOut.items.map((x) => x.name)).toEqual(['The.Office.2001.S01E01.mkv', 'The.Office.2002.S02E01.mkv'])
+    expect(ukOut.maybe.map((x) => x.name)).toEqual(['The.Office.2005.S01E01.mkv', 'The.Office.S01E01.mkv'])
+
+    const locUk = makeMatch({ tmdbId: 2996, title: 'Escritorio Britanico', originalTitle: 'The Office', year: 2001, kind: 'tv' })
+    const locUs = makeMatch({ tmdbId: 2316, title: 'Escritorio Americano', originalTitle: 'The Office', year: 2005, kind: 'tv' })
+    const locOut = partitionByChosenMovieYear(
+      [{ name: 'The.Office.2005.S01E01.mkv' }, { name: 'The.Office.2001.S01E01.mkv' }],
+      [],
+      makeIntent({ action: 'library', title: 'Escritorio Britanico', aliases: ['The Office'], year: 0, kind: 'tv' }),
+      locUk,
+      [locUk, locUs],
+    )
+    expect(locOut.items.map((x) => x.name)).toEqual(['The.Office.2001.S01E01.mkv'])
+    expect(locOut.maybe.map((x) => x.name)).toEqual(['The.Office.2005.S01E01.mkv'])
+
+    const loneShow = makeMatch({ tmdbId: 95396, title: 'Ruptura', originalTitle: 'Severance', year: 2022, kind: 'tv' })
+    const prePremiere = partitionByChosenMovieYear(
+      [{ name: 'Ruptura.2020.S01E01.mkv' }, { name: 'Ruptura.2025.S02E03.mkv' }],
+      [],
+      makeIntent({ action: 'library', title: 'Ruptura', aliases: ['Severance'], year: 0, kind: 'tv' }),
+      loneShow,
+      [loneShow],
+    )
+    expect(prePremiere.items.map((x) => x.name)).toEqual(['Ruptura.2025.S02E03.mkv'])
+    expect(prePremiere.maybe.map((x) => x.name)).toEqual(['Ruptura.2020.S01E01.mkv'])
   })
 
   it('keeps originalTitle in rank candidates when present', () => {
