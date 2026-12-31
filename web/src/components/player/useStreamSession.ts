@@ -95,7 +95,8 @@ export function useStreamSession(deps: {
   const retrySession = () => {
     const retryAdd = addFailedHash !== null
     if (retryAdd) setAddAttempt(n => n + 1)
-    if (!retryAdd || tokenFailed) {
+    // The page may have been left open on the error until the token expired.
+    if (!retryAdd || tokenFailed || mediaTokenRenewalPending()) {
       setMediaToken('')
       setTokenAttempt(n => n + 1)
     }

@@ -607,6 +607,25 @@ describe('useStreamSession — retry after failed streamAdd', () => {
     expect(deps.setSelectedFile).toHaveBeenCalledWith(expected)
   })
 
+  it('asks for another token when the one it holds expired before the retry', async () => {
+    const deps = makeDeps()
+    mocks.streamAdd.mockRejectedValueOnce({ message: 'B failed' })
+    const { result } = renderHook((d: Deps) => useStreamSession(d), {
+      initialProps: { ...deps, result: makeResult(HASH_B), info: null, selectedFile: -1 } as Deps,
+    })
+    await flushMicrotasks()
+
+    vi.mocked(deps.setMediaToken).mockClear()
+    mocks.mediaTokenRenewalPending.mockReturnValue(true)
+    mocks.fetchMediaToken.mockResolvedValue('renewed-token')
+    mocks.streamAdd.mockResolvedValueOnce(album(HASH_B, 6, 0))
+    act(() => { result.current.retrySession() })
+    await flushMicrotasks()
+
+    expect(vi.mocked(deps.setMediaToken).mock.calls).toEqual(expect.arrayContaining([[''], ['renewed-token']]))
+    expect(deps.setMediaToken).toHaveBeenLastCalledWith('renewed-token')
+  })
+
   it('reuses selectedFile when retrying B whose metadata already matches B and keeps the valid token', async () => {
     const albumB = album(HASH_B, 6, 0)
     const deps = makeDeps()
