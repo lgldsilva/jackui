@@ -23,7 +23,7 @@ type ChatTurnViewProps = {
   readonly onSearchSources: (intent: ChatIntent, resolved?: ResolvedTitle) => void
   readonly onDownload: (result: SearchResult) => void
   readonly onCheckLibrary: (suggestion: ChatSuggestion, originYear?: number) => void
-  readonly onSearchSuggestion: (suggestion: ChatSuggestion) => void
+  readonly onSearchSuggestion: (suggestion: ChatSuggestion, originYear?: number) => void
   readonly onPick: (turnId: number, choiceKey: string) => void
   readonly onCancelPick: (turnId: number) => void
   readonly onRetry: (turn: Extract<ChatTurn, { kind: 'error' }>) => void
@@ -156,7 +156,7 @@ function renderTurnBody(args: RenderBodyArgs) {
         catalogUnchecked={turn.catalogUnchecked}
         catalogFilteredEmpty={turn.catalogFilteredEmpty}
         onCheckLibrary={(s, key) => args.onCheckLibrary(s, key !== undefined ? turn.originYears?.[key] : undefined)}
-        onSearch={args.onSearchSuggestion}
+        onSearch={(s, key) => args.onSearchSuggestion(s, key !== undefined ? turn.originYears?.[key] : undefined)}
       />
     )
   }
@@ -209,7 +209,7 @@ function renderLibraryTurn(
         items={turn.items}
         maybe={turn.maybe}
         partial={turn.partial}
-        onSearchSources={(intent) => onSearchSources(intent, turn.resolved)}
+        onSearchSources={(intent) => onSearchSources({ ...intent, year: turn.userYear ?? intent.year }, turn.resolved)}
       />
     </div>
   )

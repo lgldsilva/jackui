@@ -42,6 +42,7 @@ export type ChatTurn =
       readonly role: 'assistant'
       readonly kind: 'library'
       readonly intent: ChatIntent
+      readonly userYear?: number
       readonly items: ManagerFile[]
       readonly maybe: ManagerFile[]
       readonly partial: boolean

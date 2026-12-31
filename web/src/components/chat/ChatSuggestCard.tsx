@@ -12,7 +12,7 @@ type ChatSuggestCardProps = {
   readonly catalogUnchecked?: boolean
   readonly catalogFilteredEmpty?: boolean
   readonly onCheckLibrary: (suggestion: ChatSuggestion, suggestionKey?: string) => void
-  readonly onSearch: (suggestion: ChatSuggestion) => void
+  readonly onSearch: (suggestion: ChatSuggestion, suggestionKey?: string) => void
 }
 
 export default function ChatSuggestCard({
@@ -49,7 +49,7 @@ export default function ChatSuggestCard({
                 match={posters[posterKey(item)] ?? null}
                 canDownloads={canDownloads}
                 onCheckLibrary={(s) => onCheckLibrary(s, key)}
-                onSearch={onSearch}
+                onSearch={(s) => onSearch(s, key)}
               />
             )
           })}

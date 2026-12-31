@@ -99,7 +99,7 @@ export default function ChatPage() {
                 onSearchSources={(intent, resolved) => void chat.runDirectAction({ ...intent, action: 'search' }, intent.title, resolved)}
                 onDownload={chat.setDownloadTarget}
                 onCheckLibrary={(s, originYear) => void chat.runDirectAction(chat.intentFromSuggestion('library', s, originYear), s.title)}
-                onSearchSuggestion={(s) => void chat.runDirectAction(chat.intentFromSuggestion('search', s), s.title)}
+                onSearchSuggestion={(s, originYear) => void chat.runDirectAction(chat.intentFromSuggestion('search', s, originYear), s.title)}
                 onPick={(turnId, key) => void chat.choosePick(turnId, key)}
                 onCancelPick={(turnId) => {
                   if (chat.cancelPick(turnId)) composerInputRef.current?.focus()

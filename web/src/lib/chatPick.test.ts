@@ -108,19 +108,13 @@ function expectedMovieCell(homonym: HomonymCell, fileYear: FileYearCell, hasMark
 }
 
 function expectedSeriesCell(homonym: HomonymCell, fileYear: FileYearCell, hasMarker: boolean): 'yes' | 'maybe' {
+  const hasTvHomonym = homonym === 'earlier-tv' || homonym === 'later-tv'
   if (fileYear === 'earlier') return 'maybe'
-  if (fileYear === 'no-year') {
-    if (homonym === 'none') return 'yes'
-    if (homonym === 'earlier-tv' || homonym === 'later-tv') return 'maybe'
-    return hasMarker ? 'yes' : 'maybe'
-  }
-  if (fileYear === 'homonym-year') {
-    return homonym === 'later-movie' && hasMarker ? 'yes' : 'maybe'
-  }
-  if (fileYear === 'later-unowned') {
-    return hasMarker ? 'yes' : 'maybe'
-  }
-  return 'yes'
+  if (fileYear === 'choice-year') return 'yes'
+  if (hasTvHomonym) return 'maybe'
+  if (fileYear === 'no-year') return homonym === 'none' || hasMarker ? 'yes' : 'maybe'
+  if (fileYear === 'homonym-year') return homonym === 'later-movie' && hasMarker ? 'yes' : 'maybe'
+  return hasMarker ? 'yes' : 'maybe'
 }
 
 function expectedFullCell(choice: ChoiceKind, homonym: HomonymCell, fileYear: FileYearCell, hasMarker: boolean): 'yes' | 'maybe' {
@@ -469,8 +463,8 @@ describe('chatPick', () => {
       officeUs,
       candidates,
     )
-    expect(usOut.items.map((x) => x.name)).toEqual(['The.Office.2005.S01E01.mkv', 'The.Office.2006.S02E01.mkv'])
-    expect(usOut.maybe.map((x) => x.name)).toEqual(['The.Office.2001.S01E01.mkv', 'The.Office.S01E01.mkv'])
+    expect(usOut.items.map((x) => x.name)).toEqual(['The.Office.2005.S01E01.mkv'])
+    expect(usOut.maybe.map((x) => x.name)).toEqual(['The.Office.2001.S01E01.mkv', 'The.Office.2006.S02E01.mkv', 'The.Office.S01E01.mkv'])
 
     const ukOut = partitionByChosenMovieYear(
       [
@@ -484,8 +478,8 @@ describe('chatPick', () => {
       officeUk,
       candidates,
     )
-    expect(ukOut.items.map((x) => x.name)).toEqual(['The.Office.2001.S01E01.mkv', 'The.Office.2002.S02E01.mkv'])
-    expect(ukOut.maybe.map((x) => x.name)).toEqual(['The.Office.2005.S01E01.mkv', 'The.Office.S01E01.mkv'])
+    expect(ukOut.items.map((x) => x.name)).toEqual(['The.Office.2001.S01E01.mkv'])
+    expect(ukOut.maybe.map((x) => x.name)).toEqual(['The.Office.2002.S02E01.mkv', 'The.Office.2005.S01E01.mkv', 'The.Office.S01E01.mkv'])
 
     const locUk = makeMatch({ tmdbId: 2996, title: 'Escritorio Britanico', originalTitle: 'The Office', year: 2001, kind: 'tv' })
     const locUs = makeMatch({ tmdbId: 2316, title: 'Escritorio Americano', originalTitle: 'The Office', year: 2005, kind: 'tv' })
@@ -575,7 +569,7 @@ describe('chatPick', () => {
       ['series with homonyms | other homonym year', seriesWithHom, 'The.Office.2001.mkv', 'maybe'],
       ['series with homonyms | SxxEyy without year', seriesWithHom, 'The.Office.S01E01.mkv', 'maybe'],
       ['series with homonyms | SxxEyy with choice year', seriesWithHom, 'The.Office.2005.S01E01.mkv', 'yes'],
-      ['series with homonyms | SxxEyy with next year', seriesWithHom, 'The.Office.2006.S02E01.mkv', 'yes'],
+      ['series with homonyms | SxxEyy with next year', seriesWithHom, 'The.Office.2006.S02E01.mkv', 'maybe'],
       ['series with homonyms | SxxEyy with other homonym year', seriesWithHom, 'The.Office.2001.S01E01.mkv', 'maybe'],
 
       // Outros marcadores inequívocos de série e homônima filme+série
@@ -839,6 +833,204 @@ describe('chatPick', () => {
       const queryIntent = queryIntentForSearch(rupturaApplied, 0)
       const emptyRanked = rankWithChosenIdentity([], rupturaApplied, [], toRankCandidates([rupturaChosen]))
       expect(needsOriginalTitleSearch(emptyRanked, queryIntent, 'Ruptura', 'Severance')).toBe('Severance')
+    })
+  })
+
+  describe('homonymous series and country code guards', () => {
+    const officeUk = makeMatch({ tmdbId: 2996, title: 'The Office', originalTitle: 'The Office', year: 2001, kind: 'tv' })
+    const officeUs = makeMatch({ tmdbId: 2316, title: 'The Office', originalTitle: 'The Office', year: 2005, kind: 'tv' })
+
+    it('requires the chosen premiere year (and no other homonym year) when another homonymous series is known', () => {
+      const intent = makeIntent({ action: 'library', title: 'The Office', year: 2001, kind: 'tv' })
+      const out = partitionByChosenMovieYear(
+        [
+          { name: 'The.Office.2001.S01E01.mkv' },
+          { name: 'The.Office.2001.2005.S01E01.mkv' },
+          { name: 'The.Office.2002.S02E01.mkv' },
+          { name: 'The.Office.2006.S02E01.mkv' },
+          { name: 'The.Office.US.S03E01.2006.mkv' },
+          { name: 'The.Office.S01E01.mkv' },
+        ],
+        [],
+        applyChosenLibraryTitle(intent, officeUk),
+        officeUk,
+        [officeUk, officeUs],
+      )
+      expect(out.items.map((x) => x.name)).toEqual(['The.Office.2001.S01E01.mkv'])
+      expect(out.maybe.map((x) => x.name)).toEqual([
+        'The.Office.2001.2005.S01E01.mkv',
+        'The.Office.2002.S02E01.mkv',
+        'The.Office.2006.S02E01.mkv',
+        'The.Office.US.S03E01.2006.mkv',
+        'The.Office.S01E01.mkv',
+      ])
+    })
+
+    it.each([
+      'The.Office.US.S01E01.2005.mkv',
+      'The.Office.US.S01E01.2001.mkv',
+      'The.Office.(UK)-S01E01.2001.mkv',
+      'The.Office_[AU]_2001.S01E01.mkv',
+      'The.Office/NZ/S01E01.2001.mkv',
+      'The Office nz S01E01 2001.mkv',
+      'The.Office.us.2001.mkv',
+    ])('demotes %s to maybe even when catalog returns only one series version', (filename) => {
+      const out = partitionByChosenMovieYear(
+        [{ name: filename }],
+        [],
+        makeIntent({ action: 'library', title: 'The Office', year: 0, kind: 'tv' }),
+        officeUk,
+        [officeUk],
+      )
+      expect(out.items).toEqual([])
+      expect(out.maybe.map((x) => x.name)).toEqual([filename])
+    })
+
+    it('allows country codes present in chosen, original, or requested title and ignores non-isolated or accented substrings', () => {
+      const lastOfUs = makeMatch({ tmdbId: 100088, title: 'The Last of Us', originalTitle: 'The Last of Us', year: 2023, kind: 'tv' })
+      const louOut = partitionByChosenMovieYear(
+        [{ name: 'The.Last.of.Us.S01E01.2023.mkv' }, { name: 'The.Last.of.Us.UK.S01E01.2023.mkv' }],
+        [],
+        makeIntent({ action: 'library', title: 'The Last of Us', year: 0, kind: 'tv' }),
+        lastOfUs,
+        [lastOfUs],
+      )
+      expect(louOut.items.map((x) => x.name)).toEqual(['The.Last.of.Us.S01E01.2023.mkv'])
+      expect(louOut.maybe.map((x) => x.name)).toEqual(['The.Last.of.Us.UK.S01E01.2023.mkv'])
+
+      const askedWithUs = partitionByChosenMovieYear(
+        [{ name: 'The.Office.US.S01E01.2005.mkv' }, { name: 'The.Office.US.UK.S01E01.2005.mkv' }],
+        [],
+        makeIntent({ action: 'library', title: 'The Office US', year: 0, kind: 'tv' }),
+        officeUs,
+        [officeUs],
+      )
+      expect(askedWithUs.items.map((x) => x.name)).toEqual(['The.Office.US.S01E01.2005.mkv'])
+      expect(askedWithUs.maybe.map((x) => x.name)).toEqual(['The.Office.US.UK.S01E01.2005.mkv'])
+
+      const officeWithOrigUs = makeMatch({ tmdbId: 2316, title: 'Escritorio', originalTitle: 'The Office (US)', year: 2005, kind: 'tv' })
+      const origOut = partitionByChosenMovieYear(
+        [{ name: 'The.Office.US.S01E01.2005.mkv' }],
+        [],
+        applyChosenLibraryTitle(makeIntent({ action: 'library', title: 'Escritorio', year: 0, kind: 'tv' }), officeWithOrigUs),
+        officeWithOrigUs,
+        [officeWithOrigUs],
+      )
+      expect(origOut.items.map((x) => x.name)).toEqual(['The.Office.US.S01E01.2005.mkv'])
+
+      const augustShow = makeMatch({ tmdbId: 500, title: 'August', originalTitle: 'August', year: 2022, kind: 'tv' })
+      const accentedOut = partitionByChosenMovieYear(
+        [{ name: 'August.S01E01.2022.mkv' }],
+        [],
+        makeIntent({ action: 'library', title: 'August', year: 0, kind: 'tv' }),
+        augustShow,
+        [augustShow],
+      )
+      expect(accentedOut.items.map((x) => x.name)).toEqual(['August.S01E01.2022.mkv'])
+
+      const portugueseWord = makeMatch({ tmdbId: 501, title: 'Éus', originalTitle: 'Éus', year: 2022, kind: 'tv' })
+      const ptOut = partitionByChosenMovieYear(
+        [{ name: 'Éus.S01E01.2022.mkv' }],
+        [],
+        makeIntent({ action: 'library', title: 'Éus', year: 0, kind: 'tv' }),
+        portugueseWord,
+        [portugueseWord],
+      )
+      expect(ptOut.items.map((x) => x.name)).toEqual(['Éus.S01E01.2022.mkv'])
+    })
+
+    it('demotes ambiguous homonymous series and unexpected country codes from serve in rankWithChosenIdentity', () => {
+      const applied = applyChosenTitle(
+        makeIntent({ action: 'search', title: 'The Office', year: 2001, kind: 'tv' }),
+        officeUk,
+      )
+      const rankedBoth = rankWithChosenIdentity(
+        [
+          makeRelease('The.Office.2001.S01E01.1080p', { categoryId: 5000 }),
+          makeRelease('The.Office.2006.S02E01.1080p', { categoryId: 5000 }),
+          makeRelease('The.Office.US.S03E01.2006.1080p', { categoryId: 5000 }),
+        ],
+        applied.intent,
+        applied.extraAliases,
+        toRankCandidates([officeUk, officeUs]),
+        'The Office',
+      )
+      expect(rankedBoth.serve.map((r) => r.title)).toEqual(['The.Office.2001.S01E01.1080p'])
+      expect(rankedBoth.uncertain.map((r) => r.title).sort()).toEqual([
+        'The.Office.2006.S02E01.1080p',
+        'The.Office.US.S03E01.2006.1080p',
+      ])
+
+      const rankedSingle = rankWithChosenIdentity(
+        [
+          makeRelease('The.Office.2001.S01E01.1080p', { categoryId: 5000 }),
+          makeRelease('The.Office.US.S01E01.2005.1080p', { categoryId: 5000 }),
+          makeRelease('The.Office.UK.2001.1080p', { categoryId: 5000 }),
+        ],
+        applied.intent,
+        applied.extraAliases,
+        toRankCandidates([officeUk]),
+        'The Office',
+      )
+      expect(rankedSingle.serve.map((r) => r.title)).toEqual(['The.Office.2001.S01E01.1080p'])
+      expect(rankedSingle.uncertain.map((r) => r.title).sort()).toEqual([
+        'The.Office.UK.2001.1080p',
+        'The.Office.US.S01E01.2005.1080p',
+      ])
+    })
+
+    it('demotes series results with a different year and no series marker to uncertain even without categoryId', () => {
+      const abbeyTv = makeMatch({ tmdbId: 33907, title: 'Downton Abbey', originalTitle: 'Downton Abbey', year: 2010, kind: 'tv' })
+      const abbeyMovie = makeMatch({ tmdbId: 540247, title: 'Downton Abbey', originalTitle: 'Downton Abbey', year: 2019, kind: 'movie' })
+      const applied = applyChosenTitle(
+        makeIntent({ action: 'search', title: 'Downton Abbey', year: 2010, kind: 'tv' }),
+        abbeyTv,
+      )
+      const ranked = rankWithChosenIdentity(
+        [
+          makeRelease('Downton.Abbey.2019.1080p', { categoryId: 0, category: 'Movies' }),
+          makeRelease('Downton.Abbey.2010.1080p', { categoryId: 0, category: '' }),
+          makeRelease('Downton.Abbey.S01E01.2019.1080p', { categoryId: 0, category: '' }),
+          makeRelease('Downton.Abbey.Temporada.1.2019.1080p', { categoryId: 0, category: '' }),
+          makeRelease('Downton.Abbey.EP01.2019.1080p', { categoryId: 0, category: '' }),
+        ],
+        applied.intent,
+        applied.extraAliases,
+        toRankCandidates([abbeyTv, abbeyMovie]),
+      )
+      expect(ranked.serve.map((r) => r.title).sort()).toEqual([
+        'Downton.Abbey.2010.1080p',
+        'Downton.Abbey.EP01.2019.1080p',
+        'Downton.Abbey.S01E01.2019.1080p',
+        'Downton.Abbey.Temporada.1.2019.1080p',
+      ])
+      expect(ranked.uncertain.map((r) => r.title)).toContain('Downton.Abbey.2019.1080p')
+      const film = ranked.uncertain.find((r) => r.title === 'Downton.Abbey.2019.1080p')
+      expect(film?.rank.reason).toBe('oddYear')
+
+      const rankedOnlyTv = rankWithChosenIdentity(
+        [makeRelease('Downton.Abbey.2019.1080p', { categoryId: 0, category: '' })],
+        applied.intent,
+        applied.extraAliases,
+        toRankCandidates([abbeyTv]),
+      )
+      expect(rankedOnlyTv.serve).toEqual([])
+      expect(rankedOnlyTv.uncertain.map((r) => r.title)).toEqual(['Downton.Abbey.2019.1080p'])
+    })
+
+    it('keeps Downton Abbey 2019 in TV categoryId 5000 as serve when no other TV homonym exists', () => {
+      const abbeyTv = makeMatch({ tmdbId: 33907, title: 'Downton Abbey', originalTitle: 'Downton Abbey', year: 2010, kind: 'tv' })
+      const applied = applyChosenTitle(
+        makeIntent({ action: 'search', title: 'Downton Abbey', year: 2010, kind: 'tv' }),
+        abbeyTv,
+      )
+      const ranked = rankWithChosenIdentity(
+        [makeRelease('Downton.Abbey.2019.1080p', { categoryId: 5000, category: 'TV' })],
+        applied.intent,
+        applied.extraAliases,
+        toRankCandidates([abbeyTv]),
+      )
+      expect(ranked.serve.map((r) => r.title)).toEqual(['Downton.Abbey.2019.1080p'])
     })
   })
 })

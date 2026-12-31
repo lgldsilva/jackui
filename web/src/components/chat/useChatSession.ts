@@ -60,7 +60,7 @@ function intentFromSuggestion(
   s: ChatSuggestion,
   originYear?: number,
 ): ChatIntent {
-  const year = action === 'library' && originYear !== undefined ? originYear : s.year
+  const year = originYear !== undefined ? originYear : s.year
   return {
     action, title: s.title, aliases: [], year, kind: s.kind,
     season: 0, episode: 0, resolution: '', audio: '', suggestions: [],
@@ -181,6 +181,7 @@ export function useChatSession({
     const checked = partitionByChosenMovieYear(found.items, found.maybe, effective, resolved.chosen, resolved.candidates)
     replaceLoading(ctx.loadingId, {
       id: ctx.loadingId, role: 'assistant', kind: 'library', intent: effective,
+      userYear: intent.year,
       items: checked.items, maybe: checked.maybe, partial: found.partial,
       resolved: resolved.catalogUnchecked ? undefined : resolved,
       chosen: resolved.chosen, catalogUnchecked: resolved.catalogUnchecked,
@@ -204,7 +205,7 @@ export function useChatSession({
     const rankCandidates = toRankCandidates(resolved.candidates)
     const firstRaw = await searchTorrents(query, ['all'], 'all', undefined, ctx.controller.signal)
     if (!ctx.stillValid()) return
-    let ranked = rankWithChosenIdentity(firstRaw, applied.intent, applied.extraAliases, rankCandidates)
+    let ranked = rankWithChosenIdentity(firstRaw, applied.intent, applied.extraAliases, rankCandidates, intent.title)
     const secondQuery = needsOriginalTitleSearch(ranked, queryIntent, query, resolved.chosen?.originalTitle)
     let usedSecondQuery: string | undefined
     let secondQueryFailed: string | undefined
@@ -213,7 +214,7 @@ export function useChatSession({
       if (!ctx.stillValid()) return
       if (merged) {
         usedSecondQuery = secondQuery
-        ranked = rankWithChosenIdentity(merged, applied.intent, applied.extraAliases, rankCandidates)
+        ranked = rankWithChosenIdentity(merged, applied.intent, applied.extraAliases, rankCandidates, intent.title)
       } else {
         secondQueryFailed = secondQuery
       }
