@@ -262,11 +262,9 @@ function titleAssessment(matched: boolean, name: string, phrases: readonly strin
 
 function contentAssessment(name: string, season: number, episode: number, marks: Marks): Assessment {
   if (season <= 0 && episode <= 0) return SERVE
-  if (episode > 0) {
-    const read = episodeContent(season, episode, marks)
-    return read.verdict === 'other' ? episodeContent(season, episode, marksOf(readCountsAsNumbers(name), [])) : read
-  }
-  return seasonContent(name, season, marks)
+  const read = (as: Marks) => (episode > 0 ? episodeContent(season, episode, as) : seasonContent(name, season, as))
+  const first = read(marks)
+  return first.verdict === 'other' ? read(marksOf(readCountsAsNumbers(name), [])) : first
 }
 
 function hasEpisodeRange(season: number, marks: Marks): boolean {

@@ -1354,6 +1354,13 @@ describe('what one name proves is not lost beside another', () => {
     expect(run({ about: '', intent: { title: 'Severance', kind: 'tv', season: 2 }, first: '', releases: [tv(name, 40)] }).serve).toHaveLength(0)
   })
 
+  it.each(['Severance S02 - 1-8 de 8', 'Severance S02 - 1-8 de 8 episódios 1080p', 'Severance S02 - 1 a 8/8', 'Severance S02 - 01-08 de 08', 'Severance S02E01-08 de 08', 'Severance S02 - 1 - 8+ WEB-DL'])('a range is found among the loose episodes of the season: %s', name => {
+    const loose = Array.from({ length: 12 }, (_, i) => tv(`Severance.S02E${String(i + 1).padStart(2, '0')}.1080p.WEB-DL`, 90))
+    const got = run({ about: '', intent: { title: 'Severance', kind: 'tv', season: 2 }, first: '', releases: [...loose, tv(name, 5)] })
+    expect(got.uncertain.map(r => [r.title, r.rank.reason])).toEqual([[name, 'episodeRange']])
+    expect(got.other.every(r => r.rank.reason === 'loneEpisode')).toBe(true)
+  })
+
   it.each(['Severance S02 - 1-8 de 8', 'Severance S02E01-08 de 08', 'Severance S02 - Episódios 01 a 08+ Extras'])('a range keeps its end for the sources too: %s', name => {
     const ask = (episode: number) => run({ about: '', intent: { title: 'Severance', kind: 'tv', season: 2, episode }, first: '', releases: [tv(name, 40)] })
     expect(ask(5).other).toHaveLength(0)
