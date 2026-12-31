@@ -4,6 +4,9 @@ import (
 	"log"
 	"regexp"
 	"strings"
+	"time"
+
+	"github.com/lgldsilva/jackui/internal/jackett"
 )
 
 // sourceCooldownMin is how long a stalled source waits before it's eligible
@@ -16,6 +19,10 @@ const maxSourceTries = 3
 
 // maxDiscovered caps how many alternatives a single Jackett re-search persists.
 const maxDiscovered = 5
+
+// rediscoverLimits settles for the indexers that answer: one broken indexer
+// fails Jackett's search over all of them, and the worker's tick waits for it.
+var rediscoverLimits = jackett.Limits{Each: 15 * time.Second, Total: 40 * time.Second}
 
 // tryRotate attempts to switch a stalled download to an alternative source
 // instead of demoting it. Returns true when it rotated (caller skips the demote).
@@ -71,7 +78,7 @@ func (w *Worker) discoverSources(d Download) {
 	if w.jackett == nil {
 		return
 	}
-	results, err := w.jackett.Search(cleanQuery(d.Name), "", nil)
+	results, err := w.jackett.Collect(w.readCtx(), cleanQuery(d.Name), "", nil, rediscoverLimits)
 	if err != nil {
 		log.Printf("downloads: rotation re-search #%d failed: %v", d.ID, err)
 		return

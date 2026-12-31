@@ -472,6 +472,11 @@ func (c *Client) ListIndexers() ([]Indexer, error) {
 	return c.listIndexers(context.Background())
 }
 
+// ListIndexersContext is ListIndexers bound to the caller's context.
+func (c *Client) ListIndexersContext(ctx context.Context) ([]Indexer, error) {
+	return c.listIndexers(ctx)
+}
+
 func (c *Client) listIndexers(ctx context.Context) ([]Indexer, error) {
 	var lastErr error
 	for attempt := 0; attempt < listIndexersRetries; attempt++ {
