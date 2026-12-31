@@ -2320,4 +2320,52 @@ describe('ChatPage title picking (PR 3)', () => {
     expect(screen.getByRole('link', { name: 'Interstellar' })).toHaveAttribute('href', '/search?q=Interstellar')
     expect(screen.queryByRole('link', { name: 'Interestelar' })).not.toBeInTheDocument()
   })
+
+  it('keeps finding the accented 2019 film in library follow-up after dropping the year alongside a 1994 original-title file', async () => {
+    const lion2019 = match({
+      tmdbId: 420818,
+      title: 'O Rei Leão',
+      originalTitle: 'The Lion King',
+      year: 2019,
+      kind: 'movie',
+    })
+    const library = [
+      file('lk2019', 'O Rei Leão (2019).mkv'),
+      file('lk1994', 'The.Lion.King.1994.1080p.mkv'),
+    ]
+    const searches: string[] = []
+    m.fetchPage.mockImplementation(async ({ search }: { search: string }) => {
+      searches.push(search)
+      const q = search.trim().toLowerCase()
+      const items = library.filter((it) => it.name.toLowerCase().includes(q))
+      return { items, total: items.length }
+    })
+    m.interpret
+      .mockResolvedValueOnce(intent({ action: 'library', title: 'O Rei Leao', aliases: [], year: 2019, kind: 'unknown' }))
+      .mockResolvedValueOnce(intent({ action: 'library', title: 'O Rei Leao', aliases: [], year: 0, kind: 'movie' }))
+    m.tmdbTitles.mockResolvedValueOnce([lion2019])
+
+    renderChat()
+    acceptNotice()
+    send('tenho O Rei Leao 2019?')
+
+    const firstFound = await screen.findByRole('heading', { name: /found in manager/i })
+    expect(firstFound.closest('section')!).toHaveTextContent('O Rei Leão (2019).mkv')
+    expect(screen.queryByRole('heading', { name: /one of these/i })).not.toBeInTheDocument()
+
+    searches.length = 0
+    send('tenta sem 2019')
+
+    await waitFor(() => expect(screen.getAllByRole('heading', { name: /found in manager/i })).toHaveLength(2))
+    const foundSections = screen.getAllByRole('heading', { name: /found in manager/i }).map((h) => h.closest('section')!)
+    expect(foundSections[1]).toHaveTextContent('O Rei Leão (2019).mkv')
+    expect(foundSections[1]).not.toHaveTextContent('The.Lion.King.1994.1080p.mkv')
+
+    const maybeHeading = await screen.findByRole('heading', { name: /one of these/i })
+    const maybeSection = maybeHeading.closest('section')!
+    expect(maybeSection).toHaveTextContent('The.Lion.King.1994.1080p.mkv')
+    expect(maybeSection).not.toHaveTextContent('O Rei Leão (2019).mkv')
+    expect(searches).toEqual(['leao', 'leão', 'lion'])
+    expect(m.tmdbTitles).toHaveBeenCalledTimes(1)
+  })
 })

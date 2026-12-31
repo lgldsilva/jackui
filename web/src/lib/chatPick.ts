@@ -155,10 +155,18 @@ export function resolveUserYear(
 
 /** Applies a chosen catalog title for library lookup: keep the user's year except
  * when it equals the chosen series's premiere year, so e.g. a 2025 episode file
- * still matches a show that premiered in 2022. */
+ * still matches a show that premiered in 2022. Preserve accented variants because
+ * the server search matches literally (accent-sensitive). */
 export function applyChosenLibraryTitle(intent: ChatIntent, chosen: TmdbMatch): ChatIntent {
-  const baseNorm = new Set([normalizeText(intent.title), ...intent.aliases.map(normalizeText)])
-  const added = dedupeAliases([chosen.title, chosen.originalTitle ?? ''], baseNorm)
+  const seen = new Set([intent.title, ...intent.aliases].map((s) => s.trim().toLowerCase()).filter(Boolean))
+  const added: string[] = []
+  for (const raw of [chosen.title, chosen.originalTitle ?? '']) {
+    const trimmed = raw.trim()
+    const key = trimmed.toLowerCase()
+    if (!trimmed || seen.has(key)) continue
+    seen.add(key)
+    added.push(trimmed)
+  }
   const isSeriesPremiereYear = chosen.kind === 'tv' && chosen.year > 0 && intent.year === chosen.year
   return {
     ...intent,

@@ -263,6 +263,40 @@ describe('chatPick', () => {
     expect(withMovieYear.year).toBe(2021)
   })
 
+  it('keeps accented catalog title variants for literal library search while deduping literal case-insensitive duplicates', () => {
+    const lionKing = makeMatch({
+      tmdbId: 420818,
+      title: 'O Rei Leão',
+      originalTitle: 'The Lion King',
+      year: 2019,
+      kind: 'movie',
+    })
+    const withAccentVariant = applyChosenLibraryTitle(
+      makeIntent({ action: 'library', title: 'O Rei Leao', aliases: [], year: 0, kind: 'movie' }),
+      lionKing,
+    )
+    expect(withAccentVariant.aliases).toEqual(['O Rei Leão', 'The Lion King'])
+
+    const withLiteralDupes = applyChosenLibraryTitle(
+      makeIntent({ action: 'library', title: '  o rei leao ', aliases: ['O REI LEÃO'], year: 0, kind: 'movie' }),
+      lionKing,
+    )
+    expect(withLiteralDupes.aliases).toEqual(['O REI LEÃO', 'The Lion King'])
+
+    const sameTitleAndOriginal = makeMatch({
+      tmdbId: 2316,
+      title: 'The Office',
+      originalTitle: 'the office',
+      year: 2005,
+      kind: 'tv',
+    })
+    const noSelfDupe = applyChosenLibraryTitle(
+      makeIntent({ action: 'library', title: 'Escritório', aliases: [], year: 0, kind: 'tv' }),
+      sameTitleAndOriginal,
+    )
+    expect(noSelfDupe.aliases).toEqual(['The Office'])
+  })
+
   it('validates IMDb ids and checks versioned notice acceptance', () => {
     expect(isValidImdbId('tt1160419')).toBe(true)
     expect(isValidImdbId('')).toBe(false)
