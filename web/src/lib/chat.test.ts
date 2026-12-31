@@ -7,7 +7,6 @@ import {
   appendTurn,
   buildSearchQuery,
   classifyChatError,
-  dedupeManagerFiles,
   filterSearchResults,
   formatSeasonEpisode,
   searchLibraryRoundRobin,
@@ -51,15 +50,6 @@ function makeResult(overrides: Partial<SearchResult>): SearchResult {
     ...overrides,
   }
 }
-
-describe('dedupeManagerFiles', () => {
-  it('keeps the first occurrence per id', () => {
-    const a = makeFile('1', 'Duna.mkv', 'local')
-    const b = makeFile('1', 'Duna.mkv', 'drive')
-    const c = makeFile('2', 'Duna.2.mkv', 'stream')
-    expect(dedupeManagerFiles([a, b, c])).toEqual([a, c])
-  })
-})
 
 describe('searchLibraryRoundRobin', () => {
   it('fetches first page of each keyword, then nextCursor pages round-robin up to maxPages', async () => {

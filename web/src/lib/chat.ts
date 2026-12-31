@@ -55,17 +55,6 @@ export type ChatErrorInfo = {
   retryAfterSec?: number
 }
 
-export function dedupeManagerFiles(items: readonly ManagerFile[]): ManagerFile[] {
-  const seen = new Set<string>()
-  const out: ManagerFile[] = []
-  for (const item of items) {
-    if (seen.has(item.id)) continue
-    seen.add(item.id)
-    out.push(item)
-  }
-  return out
-}
-
 function makeAbortError(): Error {
   const err = new Error('Aborted')
   err.name = 'AbortError'

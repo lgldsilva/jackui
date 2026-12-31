@@ -19,15 +19,19 @@ const SE_TOKEN_RE = /(?:^|[^a-z0-9])(?:[st]\d{1,3}(?:[._\s-]*e\d{1,3})+(?:-\s*e?
 const SE_CHAIN_RE = /(?:^|[^a-z0-9])[st](\d{1,3})[\s-]*(e\d{1,3}(?:\s*e\d{1,3})*)(?:(?:-e?|\s+-\s*e)(\d{1,3})(?=$|[^a-z0-9]))?(?=$|[^a-z0-9])/gi
 const CROSS_RE = /(?:^|[^a-z0-9])(\d{1,2})x(\d{1,3})(?=$|[^a-z0-9])/gi
 // Episodes without SxxEyy, alone or as a range: "Episódio 5", "EP05", else "Naruto - 05".
-const NAMED_EPISODE_RE = /\b(?:e|ep|episodios?|episodes?)\s?(\d{1,3})(?:\s*(?:-|a|to)\s*(\d{1,3}))?(?=$|[^a-z0-9])/i
+const NAMED_EPISODE_RE = /\b(?:e|(?:eps?|episodios?|episodes?)\s?)(\d{1,3})((?:(?:\s*[,&+]\s*|\s+(?:e|and)\s+)\d{1,3})+)?(?:\s*(?:-|a|to)\s*(\d{1,3}))?(?=$|[^a-z0-9])/i
 const DASHED_EPISODE_RE = /\s-\s*(\d{1,3})(?:\s*-\s*(\d{1,3}))?(?=$|[^a-z0-9])/i
 const SEASON_RE = /\bs(\d{1,3})\b|\b(?:season|temporada)(?:\s*|-)(\d{1,3})\b/gi
 // "2nd season", "2ª temporada", "2ª temp"; "2 temporada" unless a number follows.
 const ORDINAL_SEASON_RE = /\b(\d{1,2})(?:\s*(?:[aªº°]|st|nd|rd|th)(?:\s+|-)(?:season|temporada|temp)\b|(?:\s+|-)(?:season|temporada)\b(?!\s*\d))/gi
 // "S01-S10", "season 1-5", "temporadas 1 a 5"
 const SEASON_RANGE_RE = /\b(?:s|seasons?\s*|temporadas?\s*)(\d{1,2})(?:-|\s+(?:to|a)\s+|\s+-\s+(?=s))(?:s|seasons?\s*|temporadas?\s*)?(\d{1,2})\b/gi
-// "1ª, 2ª e 5ª temporadas", "temporadas 1 e 3"
-const SEASON_LIST_RE = /\b\d{1,2}\s*[aªº°]?(?:(?:\s*,\s*|\s+e\s+)\d{1,2}\s*[aªº°]?)+\s+(?:seasons?|temporadas?)\b|\b(?:seasons|temporadas)\s+\d{1,2}(?:(?:\s*,\s*|\s+e\s+)\d{1,2})+\b/gi
+// "1ª, 2ª e 5ª temporadas"
+const ORDINAL_LIST_RE = /\b\d{1,2}\s*[aªº°]?(?:(?:\s*[,&+]\s*|\s+(?:e|and)\s+)\d{1,2}\s*[aªº°]?)+\s+(?:seasons?|temporadas?)\b/gi
+// "temporadas 1 e 3", "S01 e 03"
+const SEASON_LIST_RE = /\b(?:s|(?:seasons?|temporadas?)\s+)\d{1,2}(?:(?:\s*[,&+]\s*|\s+(?:e|and)\s+)s?\d{1,2})+\b/gi
+// "S02 E 03", "Temporada 2 E 03": an episode, unlike the "e" of a list.
+const SPACED_EPISODE_RE = /\b([Ss]\d{1,3}|(?:Season|Temporada|SEASON|TEMPORADA) [1-9]\d?) E (?=0\d|\d{3})|\b([Ss]\d{1,3}) E (?=\d)/g
 // "1ª a 5ª temporada"
 const ORDINAL_RANGE_RE = /\b(\d{1,2})\s*[aªº°]?(?:-|\s+(?:to|a)\s+)(\d{1,2})\s*[aªº°]?\s+(?:seasons?|temporadas?)\b/gi
 // "10 temporadas"
@@ -57,9 +61,13 @@ function stripMeasures(name: string): string {
   ].reduce((rest, re) => rest.replace(re, ' '), name)
 }
 
+function spaced(name: string): string {
+  return normalizeSeparators(stripMeasures(name), true).replace(SPACED_EPISODE_RE, (_, a, b) => `${a ?? b} E`)
+}
+
 function extractSeasonEpisodes(name: string): Array<{ season: number; episode: number }> {
   // Preserve hyphens so S02E03-04 keeps its range boundary while underscores/dots become spaces.
-  const prepared = normalizeSeparators(stripMeasures(name), true)
+  const prepared = spaced(name)
   const found: Array<{ season: number; episode: number }> = []
   SE_CHAIN_RE.lastIndex = 0
   let match: RegExpExecArray | null
@@ -76,6 +84,10 @@ function extractSeasonEpisodes(name: string): Array<{ season: number; episode: n
   return found
 }
 
+function numbersIn(list: string): number[] {
+  return (list.match(/\d+/g) ?? []).map(Number)
+}
+
 // The seasons a name states, and the name without them. Each number is read
 // once, the longest form first, so none is left to pass for an episode.
 function takeSeasons(name: string): { seasons: Set<number>; rest: string } {
@@ -84,8 +96,13 @@ function takeSeasons(name: string): { seasons: Set<number>; rest: string } {
     for (let n = first; n <= last; n++) seasons.add(n)
     return ' '
   }
-  const rest = normalizeSeparators(stripMeasures(name), true)
-    .replace(SEASON_LIST_RE, m => [...m.matchAll(/\d+/g)].reduce((_, n) => add(Number(n[0]), Number(n[0])), ' '))
+  const addEach = (list: string) => {
+    for (const n of numbersIn(list)) seasons.add(n)
+    return ' '
+  }
+  const rest = spaced(name)
+    .replace(ORDINAL_LIST_RE, addEach)
+    .replace(SEASON_LIST_RE, addEach)
     .replace(SEASON_RANGE_RE, (_, a, b) => add(Number(a), Number(b)))
     .replace(ORDINAL_RANGE_RE, (_, a, b) => add(Number(a), Number(b)))
     .replace(SEASON_COUNT_RE, (_, n) => add(1, Number(n)))
@@ -100,11 +117,16 @@ function extractSeasons(name: string): number[] {
   return [...seasons]
 }
 
-function loneEpisodes(name: string): { first: number; last: number; named: boolean } | null {
+// `sure` are the numbers called episodes; the rest up to `last` is only likely.
+function loneEpisodes(name: string): { first: number; last: number; sure: number[] } | null {
   const plain = stripAccents(takeSeasons(name).rest)
   const named = NAMED_EPISODE_RE.exec(plain)
-  const m = named ?? DASHED_EPISODE_RE.exec(plain)
-  return m && { first: Number(m[1]), last: Number(m[2] ?? m[1]), named: named !== null }
+  if (named) {
+    const sure = [Number(named[1]), ...numbersIn(named[2] ?? '')]
+    return { first: sure[0], last: Number(named[3] ?? sure[0]), sure }
+  }
+  const dashed = DASHED_EPISODE_RE.exec(plain)
+  return dashed && { first: Number(dashed[1]), last: Number(dashed[2] ?? dashed[1]), sure: [] }
 }
 
 function packFit(name: string, season: number): LibraryFit {
@@ -126,10 +148,11 @@ export function seasonEpisodeFit(name: string, season: number, episode: number):
     return pairs.some(p => p.episode === episode && (season <= 0 || p.season === season)) ? 'yes' : 'no'
   }
   const lone = loneEpisodes(name)
+  if (lone?.sure.includes(episode)) return seasonFit(name, season)
   if (lone && (episode < lone.first || episode > lone.last)) return 'no'
   // Only a number called an episode is one for sure: a bare number after a dash
   // is likely to be, and a name that states none may be the pack it is in.
-  return lone?.named && lone.first === episode ? seasonFit(name, season) : packFit(name, season)
+  return packFit(name, season)
 }
 
 // Everything that is not the title: replaced by a blank, or by a mark that

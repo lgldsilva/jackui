@@ -382,6 +382,18 @@ describe('names against every season and episode', () => {
     ['Friends (1994) - 1ª, 2ª e 5ª Temporadas', [1, 2, 5], all, 'maybe'],
     ['Friends (1994) - S01 e S03', [1, 3], all, 'maybe'],
     ['Friends (1994) - 10 Temporadas', all, all, 'maybe'],
+    ['Friends (1994) - Temporada 2 E 03.mkv', [2], [3], 'yes'],
+    ['Friends (1994) - 2ª Temporada - Episódios 03 e 04.mkv', [2], [3, 4], 'yes'],
+    ['Friends (1994) - 2ª Temporada - Episódios 03, 05 e 07.mkv', [2], [3, 5, 7], 'yes'],
+    ['Friends (1994) - S01 a S05', [1, 2, 3, 4, 5], all, 'maybe'],
+    ['Friends (1994) - Temporada 1-3 Completa', [1, 2, 3], all, 'maybe'],
+    ...['S01 e S03', 'S01 e 03', 'S01, S03', 'S01+S03', 'Temporada 1 e 3', 'Temporada 1 & 3', 'Temporada 01 e 03',
+      'Temporadas 1 e 3', 'Temporadas 1, 3', 'Season 1 and 3', 'Seasons 1 & 3', '1 e 3 Temporada',
+      '1ª e 3ª Temporadas', '1ª, 3ª Temporadas', '1ª & 3ª Temporada', '1ª Temporada e 3ª Temporada',
+    ].flatMap(list => [list, `${list} Completas`, `${list} - 5.1 Dublado`, `${list} 1080p`])
+      .map((list): [string, number[], number[], LibraryFit] => [`Friends (1994) - ${list}`, [1, 3], all, 'maybe']),
+    ...['TEMPORADA 1 E 3 COMPLETAS', 'TEMPORADAS 01 E 03', '1ª E 3ª TEMPORADAS', 'S01 E S03']
+      .map((list): [string, number[], number[], LibraryFit] => [`FRIENDS (1994) - ${list}`, [1, 3], all, 'maybe']),
   ])('%s', (name, seasons, episodes, held) => {
     const wrong: string[] = []
     for (const season of [0, ...all]) {
