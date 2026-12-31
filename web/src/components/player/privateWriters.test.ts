@@ -13,7 +13,7 @@ const WRITERS = {
     'castCommand', 'castStop', 'favoriteRemoveBatch', 'favoriteSetFolderBatch', 'folderCreate', 'localCacheStart',
   ],
   'says nothing about what the user watched': [
-    'fetchMediaToken', 'resolveArt', 'streamMetadataBatch', 'streamPrefetch', 'streamViewerClose', 'streamViewerOpen',
+    'checkSubtitle', 'fetchMediaToken', 'resolveArt', 'streamMetadataBatch', 'streamPrefetch', 'streamViewerClose', 'streamViewerOpen',
     'usePlaybackIntent.ts',
   ],
 }
