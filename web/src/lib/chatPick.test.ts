@@ -15,6 +15,7 @@ import {
   needsOriginalTitleSearch,
   partitionByChosenMovieYear,
   pickExactCandidate,
+  queryIntentForSearch,
   rankWithChosenIdentity,
   toRankCandidates,
   toTitlesRequest,
@@ -115,6 +116,9 @@ function expectedSeriesCell(homonym: HomonymCell, fileYear: FileYearCell, hasMar
   }
   if (fileYear === 'homonym-year') {
     return homonym === 'later-movie' && hasMarker ? 'yes' : 'maybe'
+  }
+  if (fileYear === 'later-unowned') {
+    return hasMarker ? 'yes' : 'maybe'
   }
   return 'yes'
 }
@@ -558,7 +562,7 @@ describe('chatPick', () => {
       ['series without homonyms | no year', seriesNoHom, 'Ruptura.mkv', 'yes'],
       ['series without homonyms | choice year', seriesNoHom, 'Ruptura.2022.mkv', 'yes'],
       ['series without homonyms | previous year', seriesNoHom, 'Ruptura.2021.mkv', 'maybe'],
-      ['series without homonyms | next year', seriesNoHom, 'Ruptura.2025.mkv', 'yes'],
+      ['series without homonyms | next year', seriesNoHom, 'Ruptura.2025.mkv', 'maybe'],
       ['series without homonyms | earlier year', seriesNoHom, 'Ruptura.2019.mkv', 'maybe'],
       ['series without homonyms | SxxEyy without year', seriesNoHom, 'Ruptura.S02E03.mkv', 'yes'],
       ['series without homonyms | SxxEyy with next year', seriesNoHom, 'Ruptura.S02E03.2025.mkv', 'yes'],
@@ -567,7 +571,7 @@ describe('chatPick', () => {
       ['series with homonyms | no year', seriesWithHom, 'The.Office.mkv', 'maybe'],
       ['series with homonyms | choice year', seriesWithHom, 'The.Office.2005.mkv', 'yes'],
       ['series with homonyms | previous year', seriesWithHom, 'The.Office.2004.mkv', 'maybe'],
-      ['series with homonyms | next year', seriesWithHom, 'The.Office.2006.mkv', 'yes'],
+      ['series with homonyms | next year', seriesWithHom, 'The.Office.2006.mkv', 'maybe'],
       ['series with homonyms | other homonym year', seriesWithHom, 'The.Office.2001.mkv', 'maybe'],
       ['series with homonyms | SxxEyy without year', seriesWithHom, 'The.Office.S01E01.mkv', 'maybe'],
       ['series with homonyms | SxxEyy with choice year', seriesWithHom, 'The.Office.2005.S01E01.mkv', 'yes'],
@@ -636,5 +640,205 @@ describe('chatPick', () => {
         }
       },
     )
+  })
+
+  describe('explicit kind × filtered catalog matrix', () => {
+    const abbeyTv = makeMatch({ tmdbId: 33907, title: 'Downton Abbey', originalTitle: 'Downton Abbey', year: 2010, kind: 'tv' })
+    const abbeyMovie = makeMatch({ tmdbId: 540247, title: 'Downton Abbey', originalTitle: 'Downton Abbey', year: 2019, kind: 'movie' })
+
+    const cases: ReadonlyArray<{
+      label: string
+      userKind: ChatIntent['kind']
+      userYear: number
+      candidates: TmdbMatch[]
+      chosen: TmdbMatch
+      filename: string
+      expected: 'yes' | 'maybe'
+    }> = [
+      { label: 'tv+year, filtered catalog | later movie year no marker', userKind: 'tv', userYear: 2010, candidates: [abbeyTv], chosen: abbeyTv, filename: 'Downton.Abbey.2019.mkv', expected: 'maybe' },
+      { label: 'tv+year, filtered catalog | later year with SxxEyy', userKind: 'tv', userYear: 2010, candidates: [abbeyTv], chosen: abbeyTv, filename: 'Downton.Abbey.S01E01.2019.mkv', expected: 'yes' },
+      { label: 'tv+year, filtered catalog | later year with Temporada', userKind: 'tv', userYear: 2010, candidates: [abbeyTv], chosen: abbeyTv, filename: 'Downton.Abbey.Temporada.1.2019.mkv', expected: 'yes' },
+      { label: 'tv+year, filtered catalog | later year with EP01', userKind: 'tv', userYear: 2010, candidates: [abbeyTv], chosen: abbeyTv, filename: 'Downton.Abbey.EP01.2019.mkv', expected: 'yes' },
+      { label: 'tv+year, filtered catalog | premiere year no marker', userKind: 'tv', userYear: 2010, candidates: [abbeyTv], chosen: abbeyTv, filename: 'Downton.Abbey.2010.mkv', expected: 'yes' },
+      { label: 'tv+year, filtered catalog | no year no marker', userKind: 'tv', userYear: 2010, candidates: [abbeyTv], chosen: abbeyTv, filename: 'Downton.Abbey.mkv', expected: 'yes' },
+      { label: 'tv no year, filtered catalog | later year no marker', userKind: 'tv', userYear: 0, candidates: [abbeyTv], chosen: abbeyTv, filename: 'Downton.Abbey.2019.mkv', expected: 'maybe' },
+      { label: 'tv no year, filtered catalog | later year with SxxEyy', userKind: 'tv', userYear: 0, candidates: [abbeyTv], chosen: abbeyTv, filename: 'Downton.Abbey.S01E01.2019.mkv', expected: 'yes' },
+      { label: 'tv no year, filtered catalog | no year no marker', userKind: 'tv', userYear: 0, candidates: [abbeyTv], chosen: abbeyTv, filename: 'Downton.Abbey.mkv', expected: 'yes' },
+      { label: 'unknown kind, unfiltered catalog | tv chosen | later movie year no marker', userKind: 'unknown', userYear: 0, candidates: [abbeyTv, abbeyMovie], chosen: abbeyTv, filename: 'Downton.Abbey.2019.mkv', expected: 'maybe' },
+      { label: 'unknown kind, unfiltered catalog | tv chosen | later year with SxxEyy', userKind: 'unknown', userYear: 0, candidates: [abbeyTv, abbeyMovie], chosen: abbeyTv, filename: 'Downton.Abbey.S01E01.2019.mkv', expected: 'yes' },
+      { label: 'unknown kind, unfiltered catalog | tv chosen | no year no marker', userKind: 'unknown', userYear: 0, candidates: [abbeyTv, abbeyMovie], chosen: abbeyTv, filename: 'Downton.Abbey.mkv', expected: 'maybe' },
+      { label: 'movie+year, filtered catalog | matching year', userKind: 'movie', userYear: 2019, candidates: [abbeyMovie], chosen: abbeyMovie, filename: 'Downton.Abbey.2019.mkv', expected: 'yes' },
+      { label: 'movie+year, filtered catalog | other year', userKind: 'movie', userYear: 2019, candidates: [abbeyMovie], chosen: abbeyMovie, filename: 'Downton.Abbey.2010.mkv', expected: 'maybe' },
+      { label: 'movie+year, filtered catalog | SxxEyy marker', userKind: 'movie', userYear: 2019, candidates: [abbeyMovie], chosen: abbeyMovie, filename: 'Downton.Abbey.S01E01.2019.mkv', expected: 'maybe' },
+      { label: 'movie+year, filtered catalog | no year no marker', userKind: 'movie', userYear: 2019, candidates: [abbeyMovie], chosen: abbeyMovie, filename: 'Downton.Abbey.mkv', expected: 'yes' },
+      { label: 'unknown kind, unfiltered catalog | movie chosen | no year no marker', userKind: 'unknown', userYear: 0, candidates: [abbeyTv, abbeyMovie], chosen: abbeyMovie, filename: 'Downton.Abbey.mkv', expected: 'maybe' },
+      { label: 'unknown kind, unfiltered catalog | movie chosen | matching year', userKind: 'unknown', userYear: 0, candidates: [abbeyTv, abbeyMovie], chosen: abbeyMovie, filename: 'Downton.Abbey.2019.mkv', expected: 'yes' },
+    ]
+
+    it.each(cases)('$label: $filename -> $expected', ({ userKind, userYear, candidates, chosen, filename, expected }) => {
+      const intent = makeIntent({ action: 'library', title: 'Downton Abbey', aliases: [], year: userYear, kind: userKind })
+      const effective = applyChosenLibraryTitle(intent, chosen)
+      const out = partitionByChosenMovieYear([{ name: filename }], [], effective, chosen, candidates)
+      if (expected === 'yes') {
+        expect(out.items.map((x) => x.name)).toEqual([filename])
+        expect(out.maybe).toEqual([])
+      } else {
+        expect(out.items).toEqual([])
+        expect(out.maybe.map((x) => x.name)).toEqual([filename])
+      }
+    })
+  })
+
+  describe('chosen identity requirement for library confirmation', () => {
+    const hp1 = makeMatch({
+      tmdbId: 671,
+      title: 'Harry Potter e a Pedra Filosofal',
+      originalTitle: "Harry Potter and the Philosopher's Stone",
+      year: 2001,
+      kind: 'movie',
+    })
+    const hp2 = makeMatch({
+      tmdbId: 672,
+      title: 'Harry Potter e a Câmara Secreta',
+      originalTitle: 'Harry Potter and the Chamber of Secrets',
+      year: 2002,
+      kind: 'movie',
+    })
+    const dunaPart2 = makeMatch({
+      tmdbId: 693134,
+      title: 'Duna: Parte Dois',
+      originalTitle: 'Dune: Part Two',
+      year: 2024,
+      kind: 'movie',
+    })
+    const duna2021 = makeMatch({
+      tmdbId: 438631,
+      title: 'Duna',
+      originalTitle: 'Dune',
+      year: 2021,
+      kind: 'movie',
+    })
+
+    it('demotes a file matching only the generic request when a specific franchise entry is chosen', () => {
+      const intent = makeIntent({ action: 'library', title: 'Harry Potter', aliases: [], year: 0, kind: 'unknown' })
+      for (const chosen of [hp1, hp2]) {
+        const effective = applyChosenLibraryTitle(intent, chosen)
+        const out = partitionByChosenMovieYear(
+          [{ name: 'Harry.Potter.1.mkv' }],
+          [],
+          effective,
+          chosen,
+          [hp1, hp2],
+        )
+        expect(out.items).toEqual([])
+        expect(out.maybe.map((x) => x.name)).toEqual(['Harry.Potter.1.mkv'])
+      }
+
+      const effectiveHp2 = applyChosenLibraryTitle(intent, hp2)
+      const hp2Out = partitionByChosenMovieYear(
+        [
+          { name: 'Harry.Potter.e.a.Camara.Secreta.2002.mkv' },
+          { name: 'Harry.Potter.and.the.Chamber.of.Secrets.2002.mkv' },
+          { name: 'Harry.Potter.1.mkv' },
+        ],
+        [],
+        effectiveHp2,
+        hp2,
+        [hp1, hp2],
+      )
+      expect(hp2Out.items.map((x) => x.name)).toEqual([
+        'Harry.Potter.e.a.Camara.Secreta.2002.mkv',
+        'Harry.Potter.and.the.Chamber.of.Secrets.2002.mkv',
+      ])
+      expect(hp2Out.maybe.map((x) => x.name)).toEqual(['Harry.Potter.1.mkv'])
+    })
+
+    it('keeps confirmations when chosen title equals request and when user aliases are recognized variants', () => {
+      const exactRequest = applyChosenLibraryTitle(
+        makeIntent({ action: 'library', title: 'Harry Potter e a Câmara Secreta', aliases: ['Harry Potter'], kind: 'movie' }),
+        hp2,
+      )
+      const exactOut = partitionByChosenMovieYear(
+        [
+          { name: 'Harry.Potter.e.a.Camara.Secreta.2002.mkv' },
+          { name: 'Harry.Potter.1.mkv' },
+        ],
+        [],
+        exactRequest,
+        hp2,
+        [hp2],
+      )
+      expect(exactOut.items.map((x) => x.name)).toEqual(['Harry.Potter.e.a.Camara.Secreta.2002.mkv'])
+      expect(exactOut.maybe.map((x) => x.name)).toEqual(['Harry.Potter.1.mkv'])
+
+      const variantIntent = applyChosenLibraryTitle(
+        makeIntent({ action: 'library', title: 'Duna 2', aliases: ['Dune 2'], kind: 'movie' }),
+        dunaPart2,
+      )
+      const variantOut = partitionByChosenMovieYear(
+        [
+          { name: 'Duna.2.2024.mkv' },
+          { name: 'Dune.2.2024.mkv' },
+          { name: 'Duna.Parte.Dois.2024.mkv' },
+          { name: 'Duna.2024.mkv' },
+        ],
+        [],
+        variantIntent,
+        dunaPart2,
+        [dunaPart2],
+      )
+      expect(variantOut.items.map((x) => x.name)).toEqual([
+        'Duna.2.2024.mkv',
+        'Dune.2.2024.mkv',
+        'Duna.Parte.Dois.2024.mkv',
+      ])
+      expect(variantOut.maybe.map((x) => x.name)).toEqual(['Duna.2024.mkv'])
+    })
+
+    it('demotes files matching only an unrecognized alias and still enforces identity when chosen year is 0', () => {
+      const extraAliasIntent = applyChosenLibraryTitle(
+        makeIntent({ action: 'library', title: 'Duna', aliases: ['Arrakis'], kind: 'movie' }),
+        duna2021,
+      )
+      const aliasOut = partitionByChosenMovieYear(
+        [{ name: 'Arrakis.2021.mkv' }, { name: 'Dune.2021.mkv' }],
+        [],
+        extraAliasIntent,
+        duna2021,
+        [duna2021],
+      )
+      expect(aliasOut.items.map((x) => x.name)).toEqual(['Dune.2021.mkv'])
+      expect(aliasOut.maybe.map((x) => x.name)).toEqual(['Arrakis.2021.mkv'])
+
+      const hp2NoYear = makeMatch({ ...hp2, year: 0 })
+      const noYearOut = partitionByChosenMovieYear(
+        [{ name: 'Harry.Potter.1.mkv' }, { name: 'Harry.Potter.e.a.Camara.Secreta.mkv' }],
+        [],
+        applyChosenLibraryTitle(makeIntent({ action: 'library', title: 'Harry Potter', aliases: [] }), hp2NoYear),
+        hp2NoYear,
+        [hp2NoYear],
+      )
+      expect(noYearOut.items.map((x) => x.name)).toEqual(['Harry.Potter.e.a.Camara.Secreta.mkv'])
+      expect(noYearOut.maybe.map((x) => x.name)).toEqual(['Harry.Potter.1.mkv'])
+    })
+  })
+
+  describe('queryIntentForSearch', () => {
+    it('omits catalog year for series without user year while keeping it for movies and explicit-year series', () => {
+      const bbChosen = makeMatch({ tmdbId: 1396, title: 'Breaking Bad', originalTitle: 'Breaking Bad', year: 2008, kind: 'tv' })
+      const bbApplied = applyChosenTitle(makeIntent({ title: 'Breaking Bad', year: 0, kind: 'unknown' }), bbChosen).intent
+      expect(queryIntentForSearch(bbApplied, 0).year).toBe(0)
+      expect(queryIntentForSearch(bbApplied, 2008).year).toBe(2008)
+
+      const dunaChosen = makeMatch({ tmdbId: 438631, title: 'Duna', originalTitle: 'Dune', year: 2021, kind: 'movie' })
+      const dunaApplied = applyChosenTitle(makeIntent({ title: 'Duna', year: 0, kind: 'unknown' }), dunaChosen).intent
+      expect(queryIntentForSearch(dunaApplied, 0).year).toBe(2021)
+
+      const rupturaChosen = makeMatch({ tmdbId: 95396, title: 'Ruptura', originalTitle: 'Severance', year: 2022, kind: 'tv' })
+      const rupturaApplied = applyChosenTitle(makeIntent({ title: 'Ruptura', year: 0, kind: 'tv' }), rupturaChosen).intent
+      const queryIntent = queryIntentForSearch(rupturaApplied, 0)
+      const emptyRanked = rankWithChosenIdentity([], rupturaApplied, [], toRankCandidates([rupturaChosen]))
+      expect(needsOriginalTitleSearch(emptyRanked, queryIntent, 'Ruptura', 'Severance')).toBe('Severance')
+    })
   })
 })

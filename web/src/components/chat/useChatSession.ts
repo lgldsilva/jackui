@@ -21,6 +21,7 @@ import {
   needsOriginalTitleSearch,
   partitionByChosenMovieYear,
   pickExactCandidate,
+  queryIntentForSearch,
   rankWithChosenIdentity,
   toRankCandidates,
 } from '../../lib/chatPick'
@@ -193,7 +194,8 @@ export function useChatSession({
     resolved: ResolvedTitle,
   ) => {
     const applied = resolved.chosen ? applyChosenTitle(intent, resolved.chosen) : { intent, extraAliases: [] }
-    const query = buildSearchQuery(applied.intent)
+    const queryIntent = queryIntentForSearch(applied.intent, intent.year)
+    const query = buildSearchQuery(queryIntent)
     if (!query) {
       replaceLoading(ctx.loadingId, { id: ctx.loadingId, role: 'assistant', kind: 'unknown' })
       return
@@ -203,7 +205,7 @@ export function useChatSession({
     const firstRaw = await searchTorrents(query, ['all'], 'all', undefined, ctx.controller.signal)
     if (!ctx.stillValid()) return
     let ranked = rankWithChosenIdentity(firstRaw, applied.intent, applied.extraAliases, rankCandidates)
-    const secondQuery = needsOriginalTitleSearch(ranked, applied.intent, query, resolved.chosen?.originalTitle)
+    const secondQuery = needsOriginalTitleSearch(ranked, queryIntent, query, resolved.chosen?.originalTitle)
     let usedSecondQuery: string | undefined
     let secondQueryFailed: string | undefined
     if (secondQuery) {

@@ -130,6 +130,19 @@ export function applyChosenTitle(intent: ChatIntent, chosen: TmdbMatch): Applied
   }
 }
 
+/** Keeps the catalog year out of source search queries for series when the user
+ * did not supply a year (season/episode queries already omit it). Classification
+ * still uses the full chosen intent with the catalog year. */
+export function queryIntentForSearch(
+  appliedIntent: ChatIntent,
+  userYear: number,
+): ChatIntent {
+  if (appliedIntent.kind === 'tv' && userYear <= 0) {
+    return { ...appliedIntent, year: 0 }
+  }
+  return appliedIntent
+}
+
 /** Applies a chosen catalog title for library lookup: keep the user's year except
  * when it equals the chosen series's premiere year, so e.g. a 2025 episode file
  * still matches a show that premiered in 2022. */
@@ -199,10 +212,25 @@ function hasOtherHomonym(
   ))
 }
 
+function chosenIdentityPhrases(
+  intent: Pick<ChatIntent, 'title' | 'aliases'>,
+  chosen: TmdbMatch,
+): string[] {
+  const base = [chosen.title, chosen.originalTitle ?? '']
+  const variants = [intent.title, ...intent.aliases]
+    .filter((p) => titleVariantMatchesCandidate(p, chosen))
+  return dedupeAliases([...base, ...variants], new Set())
+}
+
+function matchesChosenIdentity(name: string, identityPhrases: readonly string[]): boolean {
+  if (identityPhrases.length === 0) return false
+  return identityPhrases.some((p) => phraseMatches(p, name))
+    && onlyTitleWords(name, identityPhrases)
+}
+
 type SeriesYearRules = {
   readonly chosenYear: number
   readonly otherPremieres: readonly number[]
-  readonly movieYears: readonly number[]
   readonly hasMovieHomonym: boolean
 }
 
@@ -238,14 +266,15 @@ function matchesChosenSeriesYear(
       return !rules.hasMovieHomonym || isSeriesFile
     }
     if (years.some((y) => y < rules.chosenYear || rules.otherPremieres.includes(y))) return false
-    return isSeriesFile || !years.some((y) => rules.movieYears.includes(y))
+    return isSeriesFile || years.every((y) => y === rules.chosenYear)
   })
 }
 
-/** Demote library files whose filename contradicts or leaves ambiguous the chosen release:
+/** Demote library files whose filename does not match the chosen title (original
+ * or recognized variant) or contradicts/leaves ambiguous the chosen release:
  * for movies, series markers, any different year, or no year when homonyms are known;
  * for series, any year before the chosen premiere, any other known series homonym's premiere year,
- * any known movie homonym's year without series markers, or no year when homonyms are known
+ * any year different from the premiere without series markers, or no year when homonyms are known
  * (unless it has series markers and no other series homonym). */
 export function partitionByChosenMovieYear<T extends { readonly name: string }>(
   items: readonly T[],
@@ -254,26 +283,26 @@ export function partitionByChosenMovieYear<T extends { readonly name: string }>(
   chosen?: TmdbMatch,
   candidates: readonly TmdbMatch[] = [],
 ): { items: T[]; maybe: T[] } {
-  if (!chosen || chosen.year <= 0 || (chosen.kind !== 'movie' && chosen.kind !== 'tv')) {
+  if (!chosen || (chosen.kind !== 'movie' && chosen.kind !== 'tv')) {
     return { items: [...items], maybe: [...maybe] }
   }
-  const phrases = [intent.title, ...intent.aliases]
+  const allPhrases = [intent.title, ...intent.aliases]
+  const identityPhrases = chosenIdentityPhrases(intent, chosen)
   const rules: SeriesYearRules = {
     chosenYear: chosen.year,
-    otherPremieres: chosen.kind === 'tv' ? otherHomonymYears(chosen, phrases, candidates, 'tv') : [],
-    movieYears: chosen.kind === 'tv' ? otherHomonymYears(chosen, phrases, candidates, 'movie') : [],
-    hasMovieHomonym: chosen.kind === 'tv' && hasOtherHomonym(chosen, phrases, candidates, 'movie'),
+    otherPremieres: chosen.kind === 'tv' ? otherHomonymYears(chosen, allPhrases, candidates, 'tv') : [],
+    hasMovieHomonym: chosen.kind === 'tv' && hasOtherHomonym(chosen, allPhrases, candidates, 'movie'),
   }
-  const anyHomonymForMovie = chosen.kind === 'movie' && hasOtherHomonym(chosen, phrases, candidates)
-  const fits = (name: string) => (
-    chosen.kind === 'tv'
-      ? matchesChosenSeriesYear(name, phrases, rules)
-      : matchesChosenMovieYear(name, chosen.year, phrases, anyHomonymForMovie)
-  )
+  const anyHomonymForMovie = chosen.kind === 'movie' && hasOtherHomonym(chosen, allPhrases, candidates)
+  const fitsYear = (name: string) => {
+    if (chosen.year <= 0) return true
+    if (chosen.kind === 'tv') return matchesChosenSeriesYear(name, identityPhrases, rules)
+    return matchesChosenMovieYear(name, chosen.year, identityPhrases, anyHomonymForMovie)
+  }
   const confirmed: T[] = []
   const demoted: T[] = []
   for (const item of items) {
-    if (fits(item.name)) confirmed.push(item)
+    if (matchesChosenIdentity(item.name, identityPhrases) && fitsYear(item.name)) confirmed.push(item)
     else demoted.push(item)
   }
   return { items: confirmed, maybe: [...maybe, ...demoted] }
