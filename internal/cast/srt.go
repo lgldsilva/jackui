@@ -39,47 +39,58 @@ func ToSRTResult(sub []byte, offset int) (srt []byte, cleared bool) {
 	var out strings.Builder
 	n, cues := 0, 0
 	for _, block := range regexp.MustCompile(`\n[ \t]*\n`).Split(text, -1) {
-		lines := strings.Split(strings.Trim(block, "\n"), "\n")
-		at := timingLine(lines)
-		if at < 0 || at+1 >= len(lines) {
-			continue
-		}
-		m := cueTiming.FindStringSubmatch(lines[at])
-		body := strings.TrimSpace(cueTag.ReplaceAllString(strings.Join(lines[at+1:], "\n"), ""))
-		if body == "" {
-			continue
-		}
-		startMs, okStart := parseSRTClock(m[1])
-		endMs, okEnd := parseSRTClock(m[2])
-		if !okStart || !okEnd || endMs <= startMs {
+		c, ok := parseCue(block)
+		if !ok {
 			continue
 		}
 		cues++
-		start, end := srtClock(m[1]), srtClock(m[2])
-		if offset != 0 {
-			shiftedStart, ok := shiftSRTClock(startMs, int64(offset))
-			if !ok {
-				continue
-			}
-			shiftedEnd, ok := shiftSRTClock(endMs, int64(offset))
-			if !ok || shiftedEnd <= 0 {
-				continue
-			}
-			if shiftedStart < 0 {
-				shiftedStart = 0
-			}
-			if shiftedEnd <= shiftedStart {
-				continue
-			}
-			start, end = formatSRTClock(shiftedStart), formatSRTClock(shiftedEnd)
+		times, ok := c.shifted(int64(offset))
+		if !ok {
+			continue
 		}
 		n++
-		out.WriteString(strconv.Itoa(n) + "\n" + start + " --> " + end + "\n" + body + "\n\n")
+		out.WriteString(strconv.Itoa(n) + "\n" + times + "\n" + c.body + "\n\n")
 	}
 	if n == 0 {
 		return nil, cues > 0
 	}
 	return []byte(out.String()), false
+}
+
+type cue struct {
+	from, to     string // as written in the file
+	fromMs, toMs int64
+	body         string
+}
+
+// parseCue reads one block; ok is false when it is not a cue that can be shown.
+func parseCue(block string) (c cue, ok bool) {
+	lines := strings.Split(strings.Trim(block, "\n"), "\n")
+	at := timingLine(lines)
+	if at < 0 || at+1 >= len(lines) {
+		return cue{}, false
+	}
+	m := cueTiming.FindStringSubmatch(lines[at])
+	c = cue{from: m[1], to: m[2], body: strings.TrimSpace(cueTag.ReplaceAllString(strings.Join(lines[at+1:], "\n"), ""))}
+	var okFrom, okTo bool
+	c.fromMs, okFrom = parseSRTClock(c.from)
+	c.toMs, okTo = parseSRTClock(c.to)
+	return c, c.body != "" && okFrom && okTo && c.toMs > c.fromMs
+}
+
+// shifted is the cue's SRT timing line moved by offset milliseconds; ok is
+// false when nothing of the cue is left after zero.
+func (c cue) shifted(offset int64) (line string, ok bool) {
+	if offset == 0 {
+		return srtClock(c.from) + " --> " + srtClock(c.to), true
+	}
+	from, okFrom := shiftSRTClock(c.fromMs, offset)
+	to, okTo := shiftSRTClock(c.toMs, offset)
+	from = max(from, 0)
+	if !okFrom || !okTo || to <= from {
+		return "", false
+	}
+	return formatSRTClock(from) + " --> " + formatSRTClock(to), true
 }
 
 // timingLine is the cue's timing line: the first or, after an id, the second.
