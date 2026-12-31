@@ -1127,6 +1127,9 @@ describe('names a rule meant for another case used to hide', () => {
     ['The Empress', { season: 1, year: 2022 }, 'The.Empress.2022.S01.COMPLETE.1080p.NF.WEB-DL'],
     ['Ruptura', { season: 2 }, 'Ruptura S02E01 a E10 2ª Temporada Completa 1080p WEB-DL DUAL'],
     ['Ruptura', { season: 2 }, 'Ruptura S02E01–E10 2ª Temporada Completa 1080p WEB-DL DUAL'],
+    ['Ruptura', { season: 2 }, 'Ruptura S02E01– E10 2ª Temporada Completa 1080p WEB-DL DUAL'],
+    ['Ruptura', { season: 2 }, 'Ruptura S02 Completa – 10 de 10 episódios 1080p WEB-DL'],
+    ['Ruptura', { season: 2 }, 'Ruptura S02 Completa — 10 Arquivos 1080p WEB-DL'],
   ] as const)('%s %o takes %s', (title, ask, name) => {
     expect(only({ title, kind: 'tv', ...ask }, name).serve).toHaveLength(1)
   })
@@ -1141,12 +1144,30 @@ describe('names a rule meant for another case used to hide', () => {
 
   it.each([
     ['The Office', 2001, 'The.Office.UK.2001.S01E01.1080p', 'The.Office.US.2005.S01E01.1080p', { season: 1, episode: 1 }],
+    ['The Office', 2001, 'The.Office.UK.2001.S01E01.1080p', 'The.Office.US.S01E01.1080p.BluRay.x264', { season: 1, episode: 1 }],
     ['Cowboy Bebop', 1998, 'Cowboy.Bebop.1998.S01.1080p.BluRay', 'Cowboy.Bebop.2021.S01.1080p.NF.WEB-DL', { season: 1 }],
   ] as const)('%s of %i comes before its remake, whatever the seeds', (title, year, right, wrong, ask) => {
     const out = run({ about: '', intent: { title, year, kind: 'tv', ...ask }, first: '', releases: [
       { name: wrong, verdict: 'serve', seeds: 40, ...TV }, { name: right, verdict: 'serve', seeds: 5, ...TV },
     ] })
     expect(out.serve[0].title).toBe(right)
+  })
+
+  it('prefers a live torrent without the year to a dead one that states it', () => {
+    const out = run({ about: '', intent: { title: 'Ruptura', year: 2022, kind: 'tv', season: 1 }, first: '', releases: [
+      { name: 'Ruptura.2022.S01.1080p.WEB-DL', verdict: 'serve', seeds: 0, ...TV },
+      { name: 'Ruptura.S01.1080p.WEB-DL', verdict: 'serve', seeds: 30, ...TV },
+    ] })
+    expect(out.serve[0].title).toBe('Ruptura.S01.1080p.WEB-DL')
+  })
+
+  it('never doubts the asked year because of an article', () => {
+    const intent: Partial<RankIntent> = { title: 'The Flash', aliases: ['Flash'], year: 1990, kind: 'tv', season: 1, episode: 1 }
+    const out = run({ about: '', intent, first: '', releases: [
+      { name: 'Flash.1990.S01E01.1080p', verdict: 'serve', seeds: 5, ...TV },
+      { name: 'The.Flash.2014.S01E01.1080p', verdict: 'serve', seeds: 40, ...TV },
+    ] })
+    expect(out.serve[0].title).toBe('Flash.1990.S01E01.1080p')
   })
 
   it('takes the year of a later season as it is', () => {

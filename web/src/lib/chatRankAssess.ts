@@ -301,9 +301,13 @@ export function audioAssessment(flags: AudioFlags | undefined, audio: ChatAudio)
   return { verdict: 'uncertain', reason: 'dualDub' }
 }
 
+export type YearFit = 'fine' | 'missing' | 'remake'
+
 // Another year on a first season is likely a remake; later seasons carry their own year.
-export const looksLikeRemake = ({ years, seasons }: Evidence, asked: number) =>
-  asked > 0 && years.length > 0 && !years.includes(asked) && seasons.every(n => n <= 1)
+export function yearFitOf({ years, seasons }: Evidence, asked: number): YearFit {
+  if (asked <= 0 || years.includes(asked) || seasons.some(n => n > 1)) return 'fine'
+  return years.length > 0 ? 'remake' : 'missing'
+}
 
 export function groupCategoryAssessment(members: readonly Assessed[], intent: RankIntent): Assessment {
   const hasTv = members.some(m => isTvCategory(m.result.categoryId))
@@ -334,7 +338,9 @@ export function articleMatchOf(title: string, years: number[], ctx: AskContext):
 export function hasArticleRival(
   item: ArticleMatch,
   others: readonly ArticleMatch[],
+  askedYear: number,
 ): boolean {
+  if (askedYear > 0 && item.years.includes(askedYear)) return false
   // The asked title is the first phrase: a name that is only an alias yields to it.
   const rivals = item.exact.length > 0 ? item.diff.filter(idx => idx === 0) : item.diff
   if (rivals.length === 0 || item.years.length === 0) return false

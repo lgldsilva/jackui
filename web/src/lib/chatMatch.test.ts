@@ -316,6 +316,7 @@ describe('episodes named without SxxEyy', () => {
     ['Friends (1994) - 2ª Temporada - Episódio 03.mkv', 1, 3, 'no'],
     ['Friends (1994) - 2ª Temporada Completa', 0, 2, 'maybe'],
     ['Friends (1994) - 2ª Temporada Completa', 2, 3, 'maybe'],
+    ['Friends S02 Completa – 10 de 10 episódios 1080p', 2, 3, 'maybe'],
     ['Friends (1994) - Temporada 2 - 03.mkv', 2, 3, 'maybe'],
     ['Friends (1994) - Season 2 [1080p]', 0, 2, 'maybe'],
     ['Friends (1994) - 01-12 [1080p]', 0, 3, 'maybe'],
