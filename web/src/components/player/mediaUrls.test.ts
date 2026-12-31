@@ -103,14 +103,6 @@ describe('burnsub routing (auto subtitle + burn_default)', () => {
     })
   }
 
-  it('marks direct and external playback URLs private', () => {
-    const out = urls({ privatePlayback: true })
-    for (const url of [out.streamURL, out.directURL, out.vlcURL]) {
-      expect(new URL(url, location.origin).searchParams.get('incognito')).toBe('1')
-    }
-    expect(urls().streamURL).not.toContain('incognito')
-  })
-
   it('does not convert by filename while the probe is pending', () => {
     const info = torrentInfo()
     info.files[0].path = 'Film 4K HEVC.mkv'

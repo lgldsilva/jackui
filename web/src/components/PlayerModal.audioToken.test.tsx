@@ -240,11 +240,11 @@ it('retries a failed credential while the add is pending and publishes it with t
   expect(view.audio.src).toContain('/' + d + '/0?token=new-token')
 })
 
-it('plays private audio without a token when auth is off', async () => {
+it('plays public audio without a token when auth is off', async () => {
   auth.enabled = false
   issue.mockRejectedValueOnce({ response: { status: 404 } })
   const view = render(modal(a))
   await settle()
   expect(view.queryByRole('button', retry)).toBeNull()
-  expect(view.container.querySelector('audio')?.getAttribute('src')).toBe('/api/stream/' + a + '/0?incognito=1')
+  expect(view.container.querySelector('audio')?.getAttribute('src')).toBe('/api/stream/' + a + '/0')
 })

@@ -84,7 +84,9 @@ func TestPrivateSubtitleCheck(t *testing.T) {
 	}
 }
 
-func TestPrivateSubtitleStreamPlaylist(t *testing.T) {
+// A playlist is a file the user keeps: it must not tell that the title was
+// opened in private.
+func TestPlaylistNeverTellsPrivatePlayback(t *testing.T) {
 	r := gin.New()
 	r.Use(middleware.Incognito())
 	r.GET("/", func(c *gin.Context) {
@@ -92,7 +94,7 @@ func TestPrivateSubtitleStreamPlaylist(t *testing.T) {
 	})
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest("GET", "/?incognito=1&token=media", nil))
-	if !strings.Contains(rec.Body.String(), "incognito=1") || !strings.Contains(rec.Body.String(), "token=media") {
+	if strings.Contains(rec.Body.String(), "incognito") || !strings.Contains(rec.Body.String(), "token=media") {
 		t.Fatal(rec.Body.String())
 	}
 }

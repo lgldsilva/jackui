@@ -36,12 +36,6 @@ export const resolveArtBatch = async (
   }
 }
 
-// Native players cannot send the incognito header on stream requests.
-export function playbackURL(url: string, isPrivate = false) {
-  if (!isPrivate || !url.startsWith('/api/stream/')) return url
-  return url + (url.includes('?') ? '&' : '?') + 'incognito=1'
-}
-
 export const streamFileURL = (hash: string, fileIdx: number, tokenOverride?: string): string => {
   if (isLocalHash(hash)) return localResolvedURL(hash, tokenOverride)
   return withToken(`/api/stream/${hash}/${fileIdx}`, tokenOverride)

@@ -15,7 +15,6 @@ import (
 	"github.com/lgldsilva/jackui/internal/downloads"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 	lh "github.com/lgldsilva/jackui/internal/handlers/local"
-	"github.com/lgldsilva/jackui/internal/middleware"
 	"github.com/lgldsilva/jackui/internal/streamer"
 )
 
@@ -55,7 +54,10 @@ func StreamFileOr(s *streamer.Streamer, store *downloads.Store, missing gin.Hand
 			// NumFiles, not Get: this runs on EVERY Range request and Get builds
 			// the whole per-file snapshot under the anacrolix client lock.
 			if n, ok := s.NumFiles(h); ok && fileIdx >= 0 && fileIdx < n {
-				auto[0].Fetcher.StartTorrent(auto[0].Meta, h, fileIdx, middleware.IsIncognito(c))
+				// Native and external players cannot say whether playback is private,
+				// and a mark in the URL would end up in logs and playlists. So opening a
+				// stream never asks for the check; the player's own status poll does.
+				auto[0].Fetcher.StartTorrent(auto[0].Meta, h, fileIdx, true)
 			}
 		}
 		serveFromStreamer(c, s, h, fileIdx, missing)
@@ -186,8 +188,6 @@ func buildStreamURL(c *gin.Context, h metainfo.Hash, fileIdx int) string {
 	path := fmt.Sprintf("/api/stream/%s/%d", h.HexString(), fileIdx)
 	if v := c.Query("transcode"); v == "h264" || v == "hevc" {
 		path = fmt.Sprintf("/api/stream/transcode/%s/%d?video=%s", h.HexString(), fileIdx, v)
-	} else if middleware.IsIncognito(c) {
-		path += "?incognito=1"
 	}
 
 	base := fmt.Sprintf("%s://%s%s", scheme, host, path)

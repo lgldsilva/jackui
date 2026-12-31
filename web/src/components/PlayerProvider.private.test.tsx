@@ -165,6 +165,16 @@ it.each(['closed', 'after another title'])('is an ordinary title again once open
   await waitFor(() => expect(records().map(r => r.call)).toEqual(expect.arrayContaining(['post /stream/add', 'patch /library/1'])))
 })
 
+// The address reaches server logs, playlists and external players.
+it('going private neither marks nor reloads the media address', async () => {
+  await start(false)
+  const address = (await video()).src
+  act(() => setIncognito(true))
+  await watch(4, 1)
+  expect((await video()).src).toBe(address)
+  expect(document.body.innerHTML).not.toContain('incognito=1')
+})
+
 const FILES = ['s/E01.mp4', 's/E02.mp4']
 const folder = (): PlaylistItem[] => FILES.map((path, id) => {
   const infoHash = buildLocalHash('Videos', path)
@@ -369,7 +379,7 @@ it('holds private audio while another album is pending or fails, until public au
   act(() => { setMediaMode('audio'); player.playSingle(title(HASH), 0) })
   await waitFor(() => expect(document.querySelector('audio')?.src).toContain(HASH))
   const song = document.querySelector('audio')!
-  expect.soft(new URL(song.src).searchParams.get('incognito')).toBe('1')
+  expect.soft(song.src).not.toContain('incognito')
   fireEvent.playing(song)
   song.muted = true
   song.volume = 0.2
@@ -401,7 +411,7 @@ it('holds private audio while another album is pending or fails, until public au
   expect(document.querySelector('audio')).toMatchObject({ muted: false, volume: 0.8 })
 })
 
-it('marks direct playback and automatic subtitle polls private after the switch is off', async () => {
+it('marks automatic subtitle polls, never the address, private after the switch is off', async () => {
   const original = http.defaults.adapter
   if (typeof original !== 'function') throw new Error('missing test adapter')
   http.defaults.adapter = async config => {
@@ -415,7 +425,7 @@ it('marks direct playback and automatic subtitle polls private after the switch 
     act(() => setIncognito(false))
     act(() => player.playSingle(title(HASH), 1))
     await waitFor(() => expect(document.querySelector('video')?.src).toContain(HASH + '/1'))
-    expect.soft(new URL((await video()).src).searchParams.get('incognito')).toBe('1')
+    expect.soft((await video()).src).not.toContain('incognito')
     const poll = () => sent.find(s => s.call === 'get /stream/' + HASH + '/1/subtitles/auto')
     await waitFor(() => expect(poll()).toBeDefined())
     expect(poll()?.incognito).toBe(true)
@@ -424,23 +434,17 @@ it('marks direct playback and automatic subtitle polls private after the switch 
   }
 })
 
-it.each([
-  ['audio', true], ['audio', false], ['video', true], ['video', false],
-] as const)('keeps the direct %s position when enabling incognito (paused=%s)', async (mode, paused) => {
+it.each(['audio', 'video'] as const)('keeps the direct %s playing, on the same address, when enabling incognito', async mode => {
   mount(false)
   act(() => { setMediaMode(mode); player.playSingle(title(HASH), 0) })
   await waitFor(() => expect(document.querySelector(mode)?.src).toContain(HASH))
   const media = document.querySelector(mode)!
+  const address = media.src
   media.currentTime = 30
   fireEvent.playing(media)
   fireEvent.timeUpdate(media)
-  if (paused) fireEvent.pause(media)
-  vi.mocked(media.pause).mockClear()
   act(() => setIncognito(true))
-  expect(new URL(media.src).searchParams.get('incognito')).toBe('1')
-  // Browsers reset the playhead when the new src loads. jsdom doesn't.
-  media.currentTime = 0
-  fireEvent.loadedMetadata(media)
-  expect.soft(media.currentTime).toBe(30)
-  expect(media.pause).toHaveBeenCalledTimes(paused ? 1 : 0)
+  expect(document.querySelector(mode)).toBe(media)
+  expect(media.src).toBe(address)
+  expect(media.currentTime).toBe(30)
 })

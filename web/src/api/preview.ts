@@ -1,5 +1,5 @@
 import api, { withToken } from './http'
-import { parseLocalHash, getLocalViewAsUser, playbackURL } from './client'
+import { parseLocalHash, getLocalViewAsUser } from './client'
 
 // Universal-viewer API (GET /api/preview/*). Every endpoint takes the SAME
 // source identification the rest of the app already uses: a torrent infoHash +
@@ -58,7 +58,7 @@ export function previewEpubChapterURL(infoHash: string, fileIdx: number, name: s
 // previewRawURL — direct bytes of the container/file itself (download links,
 // <img>, PDF iframe). Local pseudo-hashes go to /api/local/file; torrents to
 // /api/stream/:hash/:idx.
-export function previewRawURL(infoHash: string, fileIdx: number, token?: string, privatePlayback = false): string {
+export function previewRawURL(infoHash: string, fileIdx: number, token?: string): string {
   const loc = parseLocalHash(infoHash)
   if (loc) {
     const p = new URLSearchParams({ mount: loc.mount, path: loc.path })
@@ -66,5 +66,5 @@ export function previewRawURL(infoHash: string, fileIdx: number, token?: string,
     if (viewAs) p.set('user', viewAs)
     return withToken(`/api/local/file?${p}`, token)
   }
-  return playbackURL(withToken(`/api/stream/${infoHash}/${fileIdx}`, token), privatePlayback)
+  return withToken(`/api/stream/${infoHash}/${fileIdx}`, token)
 }

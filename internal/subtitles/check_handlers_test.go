@@ -56,10 +56,7 @@ func (p playback) request(t *testing.T, url string, private bool) {
 	t.Helper()
 	method := http.MethodGet
 	if url == p.play && strings.HasPrefix(url, "/stream") {
-		method = http.MethodHead
-		if private {
-			url += "?incognito=1"
-		}
+		method = http.MethodHead // native players send no private mark
 	}
 	req := httptest.NewRequest(method, url, nil)
 	if private && method == http.MethodGet {
@@ -119,7 +116,8 @@ func TestPublicSubtitleDemandWins(t *testing.T) {
 		name                                  string
 		disk, firstPrivate, poll, bothPrivate bool
 	}{
-		{"public first", false, false, false, false},
+		{"public first", true, false, false, false},
+		{"torrent stream alone", false, false, false, true},
 		{"private first", true, true, false, false},
 		{"public poll", false, true, true, false},
 		{"public local poll", true, true, true, false},

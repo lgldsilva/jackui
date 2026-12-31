@@ -15,7 +15,6 @@ import { useScrollLock } from '../lib/useScrollLock'
 import { useSwipe } from '../lib/useSwipe'
 import { useIncognito } from '../lib/incognito'
 import { useHeldPrivacy } from './player/usePrivatePlayback'
-import { usePrivateSource } from './player/usePrivateSource'
 import { useAuth } from '../auth/AuthContext'
 import { detectViewerKind } from './viewer/viewerKind'
 import { previewRawURL } from '../api/preview'
@@ -247,7 +246,7 @@ export default function PlayerModal({
   } = subs
 
   // Download entry points (📁↓ folder, cache-on-server, local, auto-enqueue).
-  const downloads = usePlayerDownloads({ info, result, selectedFile, notifyError, privatePlayback })
+  const downloads = usePlayerDownloads({ info, result, selectedFile, notifyError })
   const {
     playerDownload, setPlayerDownload, setOverrideCategory,
     classifyingCat, effectiveCategory, enqueueNextDownloadRef, handleClassifyCategory,
@@ -430,10 +429,9 @@ export default function PlayerModal({
     else retryPosition.current = 0
     lastMedia.current = mediaKey
   }, [source, mediaKey, keepRetryPosition])
-  const videoUrls = computeMediaUrls({ privatePlayback, preference, info, selectedFile, serverReady, mediaToken, transcodeAudio, forceH264, burnSubTrack, subActive, sidecarIdx, embeddedSub, customSubURL, localEmbeddedVttURL, autoSub: subs.autoSub, burnDefault: subtitleSettings?.burn_default === true, burnFailed, caps, authEnabled, probe, playbackID: intent.id })
+  const videoUrls = computeMediaUrls({ preference, info, selectedFile, serverReady, mediaToken, transcodeAudio, forceH264, burnSubTrack, subActive, sidecarIdx, embeddedSub, customSubURL, localEmbeddedVttURL, autoSub: subs.autoSub, burnDefault: subtitleSettings?.burn_default === true, burnFailed, caps, authEnabled, probe, playbackID: intent.id })
   if (source && videoUrls.isTranscoded && !videoUrls.burnSubFileId && (!intent.id || intent.blocked)) videoUrls.streamURL = ''
   const { streamURL, isTranscoded, burnSubFileId } = videoUrls
-  usePrivateSource(activeMediaRef, { audioMode, audioDirectSrc, streamURL }, progressStore)
   const latestURL = useRef(streamURL)
   latestURL.current = streamURL
   const renewToken = useTokenRenewal(mediaToken, setMediaToken, { mediaKey, url: streamURL, videoRef, retryPosition, progressStore })
@@ -691,12 +689,11 @@ export default function PlayerModal({
         return (
           <Suspense fallback={null}>
             <FilePreviewModal
-              privatePlayback={privatePlayback}
               infoHash={info.infoHash}
               fileIdx={previewFileIdx}
               filePath={info.files[previewFileIdx].path}
               fileSize={info.files[previewFileIdx].size}
-              imageItems={imageFiles.map(f => ({ label: f.path, url: previewRawURL(info.infoHash, f.index, undefined, privatePlayback) }))}
+              imageItems={imageFiles.map(f => ({ label: f.path, url: previewRawURL(info.infoHash, f.index) }))}
               imageStart={imageStart}
               onClose={() => setPreviewFileIdx(null)}
             />

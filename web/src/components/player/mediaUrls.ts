@@ -6,7 +6,6 @@ import {
   StreamProbe,
   TranscodeCapabilities,
   streamFileURL,
-  playbackURL,
   streamHLSMasterURL,
   streamSubtrackURL,
   streamSidecarURL,
@@ -19,7 +18,6 @@ import { startGapNudgeTarget } from './playerHooks'
 import { canPlayNativeHls } from './playerFormat'
 
 export type MediaUrlInput = {
-  privatePlayback?: boolean
   info: TorrentInfo | null
   selectedFile: number
   serverReady: boolean
@@ -188,12 +186,11 @@ export function computeMediaUrls(input: MediaUrlInput) {
   const burnSubFileId = preference !== 'direct' && burnDefault && !burnFailed && sub?.kind === 'external' && sub.auto && info && !isLocalHash(info.infoHash) ? sub.id : null
   const isTranscoded = computeIsTranscoded({ preference, info, selectedFile, transcodeAudio, forceH264, burnSubTrack, burnSubFileId, probe })
 
-  const source = buildStreamURL({
+  const streamURL = buildStreamURL({
     info, selectedFile, serverReady, tokenMissing, isTranscoded, mediaToken, transcodeAudio,
     preference, forceH264, playbackID: input.playbackID,
     burnSubFileId,
   })
-  const streamURL = isTranscoded ? source : playbackURL(source, input.privatePlayback)
   const subtitleVttURL = buildSubtitleVttURL(input, sub, tokenMissing, burnSubFileId)
 
   // Readiness belongs to the torrent in `info`: these URLs are playback
@@ -202,7 +199,7 @@ export function computeMediaUrls(input: MediaUrlInput) {
   let vlcURL = ''
   if (info && selectedFile >= 0 && serverReady) {
     const transcodeParam = forceH264 ? 'h264' : undefined
-    vlcURL = playbackURL(streamPlaylistM3UURL(info.infoHash, selectedFile, transcodeParam), input.privatePlayback)
+    vlcURL = streamPlaylistM3UURL(info.infoHash, selectedFile, transcodeParam)
   }
 
   let iinaURL = ''
@@ -212,7 +209,7 @@ export function computeMediaUrls(input: MediaUrlInput) {
   // "Copiar URL" item — any external app can ingest it.
   let absoluteDirectURL = ''
   if (info && selectedFile >= 0 && serverReady && !tokenMissing) {
-    const directPath = playbackURL(streamFileURL(info.infoHash, selectedFile, mediaToken), input.privatePlayback)
+    const directPath = streamFileURL(info.infoHash, selectedFile, mediaToken)
     absoluteDirectURL = `${globalThis.location?.origin ?? ''}${directPath}`
     iinaURL = `iina://weblink?url=${encodeURIComponent(absoluteDirectURL)}`
     infuseURL = `infuse://x-callback-url/play?url=${encodeURIComponent(absoluteDirectURL)}`
