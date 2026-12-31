@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import { Film, FolderSearch, Search, Tv } from 'lucide-react'
+import { AlertTriangle, Film, FolderSearch, Search, Tv } from 'lucide-react'
 import type { ChatSuggestion } from '../../api/chat'
 import type { TmdbMatch } from '../../api/tmdb'
 import { posterKey } from './types'
@@ -8,6 +8,8 @@ type ChatSuggestCardProps = {
   readonly suggestions: ChatSuggestion[]
   readonly posters: Readonly<Record<string, TmdbMatch | null>>
   readonly canDownloads: boolean
+  readonly catalogUnchecked?: boolean
+  readonly catalogFilteredEmpty?: boolean
   readonly onCheckLibrary: (suggestion: ChatSuggestion) => void
   readonly onSearch: (suggestion: ChatSuggestion) => void
 }
@@ -16,6 +18,8 @@ export default function ChatSuggestCard({
   suggestions,
   posters,
   canDownloads,
+  catalogUnchecked,
+  catalogFilteredEmpty,
   onCheckLibrary,
   onSearch,
 }: ChatSuggestCardProps) {
@@ -24,42 +28,52 @@ export default function ChatSuggestCard({
   return (
     <div className="card space-y-3">
       <h3 className="text-sm font-semibold text-text-primary">{t('chat.suggest.heading')}</h3>
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-        {suggestions.map((item, idx) => (
-          <SuggestTile
-            key={`${item.title}-${item.year}-${idx}`}
-            item={item}
-            poster={posters[posterKey(item)]?.posterUrl || ''}
-            canDownloads={canDownloads}
-            onCheckLibrary={onCheckLibrary}
-            onSearch={onSearch}
-          />
-        ))}
-      </div>
+      {catalogUnchecked && (
+        <p className="flex items-start gap-2 text-xs rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300 px-3 py-2">
+          <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" aria-hidden />
+          <span>{t('chat.suggest.unchecked')}</span>
+        </p>
+      )}
+      {catalogFilteredEmpty && suggestions.length === 0 ? (
+        <p className="text-sm text-text-secondary">{t('chat.suggest.emptyFromCatalog')}</p>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {suggestions.map((item, idx) => (
+            <SuggestTile
+              key={`${item.title}-${item.year}-${idx}`}
+              item={item}
+              match={posters[posterKey(item)] ?? null}
+              canDownloads={canDownloads}
+              onCheckLibrary={onCheckLibrary}
+              onSearch={onSearch}
+            />
+          ))}
+        </div>
+      )}
     </div>
   )
 }
 
 function SuggestTile({
   item,
-  poster,
+  match,
   canDownloads,
   onCheckLibrary,
   onSearch,
 }: {
   readonly item: ChatSuggestion
-  readonly poster: string
+  readonly match: TmdbMatch | null
   readonly canDownloads: boolean
   readonly onCheckLibrary: (s: ChatSuggestion) => void
   readonly onSearch: (s: ChatSuggestion) => void
 }) {
   const { t } = useTranslation()
   const KindIcon = item.kind === 'tv' ? Tv : Film
-  const metaParts = [
-    item.year > 0 ? String(item.year) : '',
-    item.kind === 'tv' ? t('chat.suggest.tv') : '',
-    item.kind === 'movie' ? t('chat.suggest.movie') : '',
-  ].filter(Boolean)
+  const kindLabel = item.kind === 'tv' ? t('chat.suggest.tv') : ''
+  const movieLabel = item.kind === 'movie' ? t('chat.suggest.movie') : ''
+  const metaParts = [item.year > 0 ? String(item.year) : '', kindLabel || movieLabel].filter(Boolean)
+  const poster = match?.posterUrl ?? ''
+  const overview = match?.overview ?? ''
 
   return (
     <article className="rounded-xl border border-default bg-surface-secondary overflow-hidden flex flex-col">
@@ -71,10 +85,13 @@ function SuggestTile({
         )}
       </div>
       <div className="p-3 flex flex-col gap-2 flex-1">
-        <div className="min-w-0">
+        <div className="min-w-0 space-y-1">
           <h4 className="text-sm font-semibold text-text-primary break-words">{item.title}</h4>
           {metaParts.length > 0 && (
             <p className="text-xs text-text-secondary">{metaParts.join(' · ')}</p>
+          )}
+          {overview && (
+            <p className="text-xs text-text-muted line-clamp-3">{overview}</p>
           )}
         </div>
         <div className="mt-auto flex flex-col gap-1.5">

@@ -1,31 +1,47 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { interpretChat, type ChatIntent, type ChatPrevious, type ChatSuggestion } from '../../api/chat'
 import { searchTorrents, type SearchResult } from '../../api/client'
-import { tmdbMatch, type TmdbMatch } from '../../api/tmdb'
 import { fetchManagerFilesPage } from '../downloads/manager/filesApi'
 import {
   appendTurn,
   buildSearchQuery,
   classifyChatError,
+  isAbortError,
   searchLibraryRoundRobin,
   toPreviousIntent,
   type ChatStage,
 } from '../../lib/chat'
-import { rankSearchResults } from '../../lib/chatRank'
+import {
+  MAX_SUGGESTIONS,
+  NOTICE_KEY,
+  NOTICE_VERSION,
+  applyChosenLibraryTitle,
+  applyChosenTitle,
+  isNoticeAccepted,
+  needsOriginalTitleSearch,
+  pickExactCandidate,
+  rankWithChosenIdentity,
+  toRankCandidates,
+} from '../../lib/chatPick'
 import { load, save } from '../../lib/storage'
-import { posterKey, type ChatTurn } from './types'
-
-const NOTICE_KEY = 'chat.noticeAccepted'
+import type { ChatTurn, ResolvedTitle } from './types'
+import { useChatCatalog } from './useChatCatalog'
 
 type UseChatSessionOpts = {
   readonly sessionKey: string
   readonly incognito: boolean
   readonly canDownloads: boolean
-  readonly canPlay: boolean
+  readonly canSearch: boolean
   readonly refreshAuthConfig: () => Promise<void>
 }
 
-type ErrorRetry = Pick<Extract<ChatTurn, { kind: 'error' }>, 'retryText' | 'retryPrevious' | 'retryIntent'>
+type ErrorRetry = Pick<Extract<ChatTurn, { kind: 'error' }>, 'retryText' | 'retryPrevious' | 'retryIntent' | 'retryResolved'>
+type RunContext = {
+  readonly controller: AbortController
+  readonly myClear: number
+  readonly loadingId: number
+  readonly stillValid: () => boolean
+}
 
 function withoutLoading(turns: readonly ChatTurn[]): ChatTurn[] {
   return turns.filter((t) => !(t.role === 'assistant' && t.kind === 'loading'))
@@ -39,16 +55,8 @@ function isTrackableIntent(intent: ChatIntent): boolean {
 
 function intentFromSuggestion(action: 'library' | 'search', s: ChatSuggestion): ChatIntent {
   return {
-    action,
-    title: s.title,
-    aliases: [],
-    year: s.year,
-    kind: s.kind,
-    season: 0,
-    episode: 0,
-    resolution: '',
-    audio: '',
-    suggestions: [],
+    action, title: s.title, aliases: [], year: s.year, kind: s.kind,
+    season: 0, episode: 0, resolution: '', audio: '', suggestions: [],
   }
 }
 
@@ -56,14 +64,14 @@ export function useChatSession({
   sessionKey,
   incognito,
   canDownloads,
-  canPlay,
+  canSearch,
   refreshAuthConfig,
 }: UseChatSessionOpts) {
   const [turns, setTurns] = useState<ChatTurn[]>([])
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const [downloadTarget, setDownloadTarget] = useState<SearchResult | null>(null)
-  const [storedNotice, setStoredNotice] = useState(() => load<boolean>(NOTICE_KEY, false))
+  const [storedNotice, setStoredNotice] = useState(() => isNoticeAccepted(load<unknown>(NOTICE_KEY, null)))
   const [incognitoNotice, setIncognitoNotice] = useState(false)
 
   const previousRef = useRef<ChatPrevious | undefined>(undefined)
@@ -72,22 +80,27 @@ export function useChatSession({
   const clearVersionRef = useRef(0)
   const abortRef = useRef<AbortController | null>(null)
 
+  const catalog = useChatCatalog({ sessionKey, canSearch, clearVersionRef, setTurns })
+
   const cancelInFlight = useCallback(() => {
     runIdRef.current += 1
     abortRef.current?.abort()
     abortRef.current = null
+    catalog.abortSideCalls()
+    catalog.expirePendingPick()
     setBusy(false)
     setTurns(withoutLoading)
-  }, [])
+  }, [catalog.abortSideCalls, catalog.expirePendingPick])
 
   const resetConversation = useCallback(() => {
     clearVersionRef.current += 1
     cancelInFlight()
+    catalog.clearCatalogState()
     previousRef.current = undefined
     setTurns([])
     setDraft('')
     setDownloadTarget(null)
-  }, [cancelInFlight])
+  }, [cancelInFlight, catalog.clearCatalogState])
 
   useEffect(() => {
     resetConversation()
@@ -98,13 +111,14 @@ export function useChatSession({
     clearVersionRef.current += 1
     runIdRef.current += 1
     abortRef.current?.abort()
-  }, [])
+    catalog.abortSideCalls()
+  }, [catalog.abortSideCalls])
 
   const replaceLoading = useCallback((loadingId: number, next: ChatTurn) => {
     setTurns((prev) => prev.map((t) => (t.id === loadingId ? next : t)))
   }, [])
 
-  const beginRun = useCallback((stage: ChatStage, userText?: string) => {
+  const beginRun = useCallback((stage: ChatStage, userText?: string): RunContext => {
     cancelInFlight()
     const controller = new AbortController()
     abortRef.current = controller
@@ -142,25 +156,10 @@ export function useChatSession({
     })
   }, [refreshAuthConfig, replaceLoading])
 
-  const fetchPosters = useCallback((loadingId: number, suggestions: ChatSuggestion[], myClear: number) => {
-    if (!canPlay) return
-    for (const s of suggestions) {
-      void tmdbMatch(posterKey(s))
-        .then((match: TmdbMatch | null) => {
-          if (clearVersionRef.current !== myClear || !match) return
-          setTurns((prev) => prev.map((t) => (
-            t.id === loadingId && t.role === 'assistant' && t.kind === 'suggest'
-              ? { ...t, posters: { ...t.posters, [posterKey(s)]: match } }
-              : t
-          )))
-        })
-        .catch(() => { /* TMDB failure keeps the title-only card */ })
-    }
-  }, [canPlay])
-
   const runLibrary = useCallback(async (
     intent: ChatIntent,
-    ctx: ReturnType<typeof beginRun>,
+    ctx: RunContext,
+    resolved: ResolvedTitle,
   ) => {
     if (!canDownloads) {
       replaceLoading(ctx.loadingId, {
@@ -168,57 +167,107 @@ export function useChatSession({
       })
       return
     }
+    const effective = resolved.chosen ? applyChosenLibraryTitle(intent, resolved.chosen) : intent
     replaceLoading(ctx.loadingId, { id: ctx.loadingId, role: 'assistant', kind: 'loading', stage: 'library' })
-    const found = await searchLibraryRoundRobin(intent, fetchManagerFilesPage, ctx.controller.signal)
+    const found = await searchLibraryRoundRobin(effective, fetchManagerFilesPage, ctx.controller.signal)
     if (!ctx.stillValid()) return
     replaceLoading(ctx.loadingId, {
-      id: ctx.loadingId, role: 'assistant', kind: 'library', intent, items: found.items, maybe: found.maybe, partial: found.partial,
+      id: ctx.loadingId, role: 'assistant', kind: 'library', intent: effective,
+      items: found.items, maybe: found.maybe, partial: found.partial,
+      resolved: resolved.catalogUnchecked ? undefined : resolved,
+      chosen: resolved.chosen, catalogUnchecked: resolved.catalogUnchecked,
     })
-  }, [canDownloads, replaceLoading])
+    if (resolved.chosen) catalog.loadImdbForTurn(ctx.loadingId, resolved.chosen, ctx.myClear)
+  }, [canDownloads, catalog.loadImdbForTurn, replaceLoading])
 
   const runSearch = useCallback(async (
     intent: ChatIntent,
-    ctx: ReturnType<typeof beginRun>,
+    ctx: RunContext,
+    resolved: ResolvedTitle,
   ) => {
-    const query = buildSearchQuery(intent)
+    const applied = resolved.chosen ? applyChosenTitle(intent, resolved.chosen) : { intent, extraAliases: [] }
+    const query = buildSearchQuery(applied.intent)
     if (!query) {
       replaceLoading(ctx.loadingId, { id: ctx.loadingId, role: 'assistant', kind: 'unknown' })
       return
     }
     replaceLoading(ctx.loadingId, { id: ctx.loadingId, role: 'assistant', kind: 'loading', stage: 'search' })
-    const raw = await searchTorrents(query, ['all'], 'all', undefined, ctx.controller.signal)
+    const rankCandidates = toRankCandidates(resolved.candidates)
+    const firstRaw = await searchTorrents(query, ['all'], 'all', undefined, ctx.controller.signal)
     if (!ctx.stillValid()) return
-    // Each release is judged before grouping by infoHash, so no member's evidence is lost.
+    let ranked = rankWithChosenIdentity(firstRaw, applied.intent, applied.extraAliases, rankCandidates)
+    const secondQuery = needsOriginalTitleSearch(ranked, applied.intent, query, resolved.chosen?.originalTitle)
+    let usedSecondQuery: string | undefined
+    if (secondQuery) {
+      const merged = await fetchSecondSearch(secondQuery, firstRaw, ctx.controller.signal)
+      if (!ctx.stillValid()) return
+      if (merged) {
+        usedSecondQuery = secondQuery
+        ranked = rankWithChosenIdentity(merged, applied.intent, applied.extraAliases, rankCandidates)
+      }
+    }
     replaceLoading(ctx.loadingId, {
-      id: ctx.loadingId, role: 'assistant', kind: 'search', intent, query, ranked: rankSearchResults(raw, intent),
+      id: ctx.loadingId, role: 'assistant', kind: 'search', intent: applied.intent,
+      query, ranked, chosen: resolved.chosen,
+      catalogUnchecked: resolved.catalogUnchecked, secondQuery: usedSecondQuery,
     })
-  }, [replaceLoading])
+    if (resolved.chosen) catalog.loadImdbForTurn(ctx.loadingId, resolved.chosen, ctx.myClear)
+  }, [catalog.loadImdbForTurn, replaceLoading])
 
-  const executeIntent = useCallback(async (
+  const resolveCatalog = useCallback(async (
     intent: ChatIntent,
-    ctx: ReturnType<typeof beginRun>,
+    ctx: RunContext,
+  ): Promise<ResolvedTitle | null> => {
+    replaceLoading(ctx.loadingId, { id: ctx.loadingId, role: 'assistant', kind: 'loading', stage: 'catalog' })
+    const looked = await catalog.lookupCatalog(intent, ctx.controller.signal)
+    if (!ctx.stillValid()) return null
+    if (looked.candidates.length === 0) {
+      return { candidates: [], catalogUnchecked: looked.unchecked }
+    }
+    const exact = pickExactCandidate(intent, looked.candidates)
+    if (!exact) {
+      catalog.openPendingPick(ctx.loadingId, ctx.myClear, intent, looked.candidates)
+      return null
+    }
+    return { chosen: exact, candidates: looked.candidates, catalogUnchecked: false }
+  }, [catalog.lookupCatalog, catalog.openPendingPick, replaceLoading])
+
+  const runWithCatalog = useCallback(async (
+    intent: ChatIntent,
+    ctx: RunContext,
+    preset?: ResolvedTitle,
   ) => {
-    if (isTrackableIntent(intent)) previousRef.current = toPreviousIntent(intent)
+    const resolved = preset ?? await resolveCatalog(intent, ctx)
+    if (!resolved) return
+    if (resolved.chosen) {
+      const identity = intent.action === 'search' ? applyChosenTitle(intent, resolved.chosen).intent : intent
+      if (isTrackableIntent(identity)) previousRef.current = toPreviousIntent(identity)
+    }
     if (intent.action === 'library') {
-      await runLibrary(intent, ctx)
+      await runLibrary(intent, ctx, resolved)
       return
     }
-    if (intent.action === 'search') {
-      await runSearch(intent, ctx)
+    await runSearch(intent, ctx, resolved)
+  }, [resolveCatalog, runLibrary, runSearch])
+
+  const executeIntent = useCallback(async (intent: ChatIntent, ctx: RunContext, resolved?: ResolvedTitle) => {
+    if (isTrackableIntent(intent)) previousRef.current = toPreviousIntent(intent)
+    if (intent.action === 'library' || intent.action === 'search') {
+      await runWithCatalog(intent, ctx, resolved)
       return
     }
     if (intent.action === 'suggest' && intent.suggestions.length > 0) {
+      const initial = intent.suggestions.slice(0, MAX_SUGGESTIONS)
       replaceLoading(ctx.loadingId, {
         id: ctx.loadingId, role: 'assistant', kind: 'suggest', intent,
-        suggestions: intent.suggestions, posters: {},
+        suggestions: initial, posters: {},
       })
-      fetchPosters(ctx.loadingId, intent.suggestions, ctx.myClear)
+      catalog.enrichSuggestTurn(ctx.loadingId, initial, ctx.myClear)
       return
     }
     replaceLoading(ctx.loadingId, { id: ctx.loadingId, role: 'assistant', kind: 'unknown' })
-  }, [fetchPosters, replaceLoading, runLibrary, runSearch])
+  }, [catalog.enrichSuggestTurn, replaceLoading, runWithCatalog])
 
-  // A retried question keeps the context it was first asked in.
   const ask = useCallback(async (text: string, previous: typeof previousRef.current) => {
     const ctx = beginRun('interpreting', text)
     let stage: ChatStage = 'interpreting'
@@ -247,21 +296,37 @@ export function useChatSession({
     await ask(text, previousRef.current)
   }, [ask, draft])
 
-  const runDirectAction = useCallback(async (intent: ChatIntent, label?: string) => {
+  const runDirectAction = useCallback(async (intent: ChatIntent, label?: string, resolved?: ResolvedTitle) => {
     const stage: ChatStage = intent.action === 'library' ? 'library' : 'search'
     const ctx = beginRun(stage, label)
     try {
-      await executeIntent(intent, ctx)
+      await executeIntent(intent, ctx, resolved)
     } catch (err) {
-      if (ctx.stillValid()) handleFailure(ctx.loadingId, err, stage, { retryIntent: intent })
+      if (ctx.stillValid()) handleFailure(ctx.loadingId, err, stage, { retryIntent: intent, retryResolved: resolved })
     } finally {
       finishRun(ctx.controller)
     }
   }, [beginRun, executeIntent, finishRun, handleFailure])
 
+  const choosePick = useCallback(async (turnId: number, choiceKey: string) => {
+    const consumed = catalog.consumePendingPick(turnId, choiceKey)
+    if (!consumed) return
+    const stage: ChatStage = consumed.intent.action === 'library' ? 'library' : 'search'
+    const ctx = beginRun(stage)
+    catalog.setFocusTurnId(ctx.loadingId)
+    const resolved = { chosen: consumed.chosen ?? undefined, candidates: consumed.candidates, catalogUnchecked: false }
+    try {
+      await runWithCatalog(consumed.intent, ctx, resolved)
+    } catch (err) {
+      if (ctx.stillValid()) handleFailure(ctx.loadingId, err, stage, { retryIntent: consumed.intent, retryResolved: resolved })
+    } finally {
+      finishRun(ctx.controller)
+    }
+  }, [beginRun, catalog.consumePendingPick, catalog.setFocusTurnId, finishRun, handleFailure, runWithCatalog])
+
   const retryTurn = useCallback((turn: Extract<ChatTurn, { kind: 'error' }>) => {
     if (turn.retryIntent) {
-      void runDirectAction(turn.retryIntent)
+      void runDirectAction(turn.retryIntent, undefined, turn.retryResolved)
       return
     }
     if (turn.retryText) {
@@ -274,7 +339,7 @@ export function useChatSession({
       setIncognitoNotice(true)
       return
     }
-    save(NOTICE_KEY, true)
+    save(NOTICE_KEY, NOTICE_VERSION)
     setStoredNotice(true)
   }, [incognito])
 
@@ -282,7 +347,22 @@ export function useChatSession({
     turns, draft, setDraft, busy,
     noticeAccepted: incognito ? incognitoNotice : storedNotice,
     acceptNotice, downloadTarget, setDownloadTarget,
-    sendDraft, sendExample, runDirectAction, retryTurn, intentFromSuggestion,
+    focusTurnId: catalog.focusTurnId, clearFocusTurn: catalog.clearFocusTurn,
+    sendDraft, sendExample, runDirectAction, choosePick, retryTurn, intentFromSuggestion,
     resetConversation, stop: cancelInFlight,
+  }
+}
+
+async function fetchSecondSearch(
+  query: string,
+  firstRaw: readonly SearchResult[],
+  signal: AbortSignal,
+): Promise<SearchResult[] | null> {
+  try {
+    const secondRaw = await searchTorrents(query, ['all'], 'all', undefined, signal)
+    return [...firstRaw, ...secondRaw]
+  } catch (err) {
+    if (isAbortError(err)) throw err
+    return null
   }
 }

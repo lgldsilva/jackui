@@ -3114,8 +3114,8 @@
     "conversationLabel": "Conversa do chat",
     "notice": {
       "title": "Antes de começar",
-      "body": "O que você escreve aqui é enviado ao provedor de IA para entender seu pedido. Seus arquivos, resultados, magnets e caminhos não saem do JackUI.",
-      "bodyIncognito": "No modo incógnito, a mensagem que você escreve continua sendo enviada ao provedor de IA para entender seu pedido. Seus arquivos e resultados não saem do JackUI.",
+      "body": "O que você escreve aqui é enviado ao provedor de IA para entender seu pedido. O título entendido (não a frase inteira) é enviado ao TMDB para conferir qual filme ou série é. As buscas nas fontes seguem o histórico de buscas atual, e a conversa em si não é salva. Seus arquivos, resultados, magnets e caminhos não saem do JackUI.",
+      "bodyIncognito": "No modo incógnito, a mensagem que você escreve continua sendo enviada ao provedor de IA para entender seu pedido, e o título entendido (não a frase inteira) vai ao TMDB. As buscas nas fontes ficam só no histórico temporário deste modo, e a conversa não é salva. Seus arquivos e resultados não saem do JackUI.",
       "accept": "Entendi, usar o chat"
     },
     "examples": {
@@ -3134,8 +3134,22 @@
     },
     "loading": {
       "interpreting": "Entendendo seu pedido…",
+      "catalog": "Conferindo no catálogo…",
       "library": "Consultando o gerenciador…",
       "search": "Buscando nas fontes…"
+    },
+    "pick": {
+      "heading": "Qual destes?",
+      "announce": "Qual destes? Escolha um título para “{{title}}” ou procure pelo que você escreveu.",
+      "useTyped": "Procurar pelo que escrevi",
+      "optionLabel": "{{title}} ({{year}}), {{kind}}",
+      "optionLabelNoYear": "{{title}}, {{kind}}",
+      "chosenLabel": "Título escolhido",
+      "expiredLabel": "Pergunta expirada",
+      "tmdbRating": "Nota TMDB: {{rating}}",
+      "tmdbOverview": "Sinopse (TMDB)",
+      "openImdb": "Ver no IMDb",
+      "unchecked": "O título não foi conferido no catálogo."
     },
     "library": {
       "heading": "Encontrado no gerenciador para “{{title}}” ({{count}})",
@@ -3154,6 +3168,7 @@
     "search": {
       "heading": "Resultados para “{{query}}”",
       "empty": "Nenhum resultado encontrado nas fontes para “{{query}}”. Tente outro título ou abra a busca completa.",
+      "alsoSearched": "Também buscamos por “{{query}}”.",
       "fullSearch": "Buscar na página completa",
       "noneMatched": "Nada aqui parece ser o que você pediu.",
       "section": {
@@ -3200,7 +3215,9 @@
       }
     },
     "suggest": {
-      "heading": "Sugestões",
+      "heading": "Pode ser um destes",
+      "unchecked": "O catálogo está indisponível agora; as sugestões não foram conferidas.",
+      "emptyFromCatalog": "Não encontramos essas sugestões no catálogo.",
       "movie": "Filme",
       "tv": "Série",
       "haveIt": "Tenho?",

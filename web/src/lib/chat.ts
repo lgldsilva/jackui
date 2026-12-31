@@ -18,7 +18,7 @@ export const MAX_LIBRARY_PAGES = 8
 export const LIBRARY_PAGE_SIZE = 200
 export const LIBRARY_DISPLAY_STEP = 10
 
-export type ChatStage = 'interpreting' | 'library' | 'search'
+export type ChatStage = 'interpreting' | 'catalog' | 'library' | 'search'
 
 export type LibrarySearchPageFetcher = (
   params: { limit: number; cursor?: string; search: string },

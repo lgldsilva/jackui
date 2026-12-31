@@ -4,8 +4,17 @@ import type { ManagerFile } from '../downloads/manager/filesApi'
 import type { ChatErrorInfo, ChatStage } from '../../lib/chat'
 import type { RankedSearch } from '../../lib/chatRank'
 
-// The server reads the year from the query: Dune (1984) is not Dune (2021).
-export const posterKey = (s: ChatSuggestion) => (s.year > 0 ? `${s.title} ${s.year}` : s.title)
+// Kept as a re-export so existing chat components keep a single import site.
+export { suggestionKey as posterKey } from '../../lib/chatPick'
+
+/** What the catalog, or the person, said about the title of a request. */
+export type ResolvedTitle = {
+  readonly chosen?: TmdbMatch
+  readonly candidates: readonly TmdbMatch[]
+  readonly catalogUnchecked: boolean
+}
+
+export type PickStatus = 'open' | 'chosen' | 'expired'
 
 export type ChatTurn =
   | {
@@ -22,11 +31,24 @@ export type ChatTurn =
   | {
       readonly id: number
       readonly role: 'assistant'
+      readonly kind: 'pick'
+      readonly intent: ChatIntent
+      readonly shown: readonly TmdbMatch[]
+      readonly status: PickStatus
+      readonly chosenKey?: string
+    }
+  | {
+      readonly id: number
+      readonly role: 'assistant'
       readonly kind: 'library'
       readonly intent: ChatIntent
       readonly items: ManagerFile[]
       readonly maybe: ManagerFile[]
       readonly partial: boolean
+      readonly resolved?: ResolvedTitle
+      readonly chosen?: TmdbMatch
+      readonly imdbId?: string
+      readonly catalogUnchecked?: boolean
     }
   | {
       readonly id: number
@@ -35,6 +57,10 @@ export type ChatTurn =
       readonly intent: ChatIntent
       readonly query: string
       readonly ranked: RankedSearch
+      readonly chosen?: TmdbMatch
+      readonly imdbId?: string
+      readonly catalogUnchecked?: boolean
+      readonly secondQuery?: string
     }
   | {
       readonly id: number
@@ -43,6 +69,8 @@ export type ChatTurn =
       readonly intent: ChatIntent
       readonly suggestions: ChatSuggestion[]
       readonly posters: Readonly<Record<string, TmdbMatch | null>>
+      readonly catalogUnchecked?: boolean
+      readonly catalogFilteredEmpty?: boolean
     }
   | {
       readonly id: number
@@ -58,6 +86,7 @@ export type ChatTurn =
       readonly retryText?: string
       readonly retryPrevious?: ChatPrevious
       readonly retryIntent?: ChatIntent
+      readonly retryResolved?: ResolvedTitle
     }
 
 export const CHAT_EXAMPLES = [
