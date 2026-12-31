@@ -95,7 +95,11 @@ export function RecentPathsInput({
             aria-expanded={isOpen}
             aria-controls={menuId}
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => setOpen((s) => !s)}
+            onClick={(e) => {
+              // Focus must be in here, or Escape would close the whole dialog.
+              e.currentTarget.focus()
+              setOpen((s) => !s)
+            }}
             onKeyDown={handleKeyDown}
             className="absolute right-3 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-primary"
             title={recentLabel}

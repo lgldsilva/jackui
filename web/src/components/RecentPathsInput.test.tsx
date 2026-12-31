@@ -82,6 +82,17 @@ describe('RecentPathsInput keyboard and accessibility', () => {
     expect(screen.queryByRole('group', { name: 'Recent folders' })).toBeNull()
   })
 
+  it('keeps Escape inside when the menu was opened by the clock from another control', async () => {
+    const user = userEvent.setup()
+    const outerKey = vi.fn()
+    render(<div role="dialog" aria-modal="true" onKeyDown={outerKey}><ControlledField /></div>)
+    screen.getByRole('button', { name: 'outside' }).focus()
+    await user.click(screen.getByRole('button', { name: 'Recent folders' }))
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('group', { name: 'Recent folders' })).toBeNull()
+    expect(outerKey).not.toHaveBeenCalled()
+  })
+
   it('picks a recent path with mouse click', async () => {
     const user = userEvent.setup()
     render(<ControlledField />)

@@ -88,6 +88,27 @@ describe('SelectableFileTree keyboard and ARIA', () => {
     expect(screen.getAllByRole('treeitem')).toHaveLength(4)
   })
 
+  it('ignores the key repeat of a held Enter or Space', () => {
+    render(<ControlledTree files={files} initial={new Set([0])} />)
+    const folder = screen.getAllByRole('treeitem')[0]
+    for (const key of ['Enter', ' ']) {
+      fireEvent.keyDown(folder, { key })
+      const once = folder.getAttribute('aria-checked')
+      fireEvent.keyDown(folder, { key, repeat: true })
+      expect(folder).toHaveAttribute('aria-checked', once)
+    }
+  })
+
+  it('leaves the tree with one Tab', async () => {
+    const user = userEvent.setup()
+    render(<><button type="button">before</button><ControlledTree files={files} /><button type="button">after</button></>)
+    screen.getByRole('button', { name: 'before' }).focus()
+    await user.tab()
+    expect(screen.getAllByRole('treeitem')[0]).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'after' })).toHaveFocus()
+  })
+
   it('labels the folder checkbox and keeps at most one Tab stop in the tree', async () => {
     const user = userEvent.setup()
     const { container } = render(<ControlledTree files={files} />)

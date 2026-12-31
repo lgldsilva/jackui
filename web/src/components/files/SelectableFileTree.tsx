@@ -117,6 +117,7 @@ export function SelectableFileTree({ files, selected, onChange, filter = '' }: S
     // and collapse with ArrowRight/ArrowLeft via keyNavAction.
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault()
+      if (e.repeat) return // a held key would flip the selection back and forth
       if (row.kind === 'dir') onToggleDir(row.node)
       else onToggleFile(row.node.file.index)
       return
