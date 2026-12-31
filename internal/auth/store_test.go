@@ -207,7 +207,7 @@ func TestConsumeRefreshTokenOnce_OnlyOneWins(t *testing.T) {
 	s := newTestStore(t)
 	s.Bootstrap(context.Background(), "admin", "x")
 	u, _ := s.VerifyPassword(context.Background(), "admin", "x")
-	token, _ := s.CreateRefreshToken(context.Background(), u.ID, 1*time.Hour, false, "", "")
+	token, _ := s.CreateRefreshToken(context.Background(), u.ID, SessionOptions{TTL: 1 * time.Hour})
 
 	// First consume removes it and reports the win.
 	ok, err := s.ConsumeRefreshTokenOnce(context.Background(), token)
@@ -230,7 +230,7 @@ func TestRefreshTokenLifecycle(t *testing.T) {
 	s.Bootstrap(context.Background(), "admin", "x")
 	u, _ := s.VerifyPassword(context.Background(), "admin", "x")
 
-	token, err := s.CreateRefreshToken(context.Background(), u.ID, 1*time.Hour, false, "", "")
+	token, err := s.CreateRefreshToken(context.Background(), u.ID, SessionOptions{TTL: 1 * time.Hour})
 	if err != nil {
 		t.Fatalf("CreateRefreshToken: %v", err)
 	}
@@ -263,7 +263,7 @@ func TestRefreshRememberMeFlag(t *testing.T) {
 	s.Bootstrap(context.Background(), "admin", "x")
 	u, _ := s.VerifyPassword(context.Background(), "admin", "x")
 
-	token, _ := s.CreateRefreshToken(context.Background(), u.ID, 30*24*time.Hour, true, "", "")
+	token, _ := s.CreateRefreshToken(context.Background(), u.ID, SessionOptions{TTL: 30 * 24 * time.Hour, Remember: true})
 	_, remember, _ := s.ValidateRefreshToken(context.Background(), token)
 	if !remember {
 		t.Error("remember flag not persisted")
@@ -276,7 +276,7 @@ func TestRefreshExpired(t *testing.T) {
 	u, _ := s.VerifyPassword(context.Background(), "admin", "x")
 
 	// Negative TTL → immediately expired
-	token, _ := s.CreateRefreshToken(context.Background(), u.ID, -1*time.Hour, false, "", "")
+	token, _ := s.CreateRefreshToken(context.Background(), u.ID, SessionOptions{TTL: -1 * time.Hour})
 	if _, _, err := s.ValidateRefreshToken(context.Background(), token); err == nil {
 		t.Error("expected error for expired token")
 	}
@@ -287,8 +287,8 @@ func TestCleanupExpired(t *testing.T) {
 	s.Bootstrap(context.Background(), "admin", "x")
 	u, _ := s.VerifyPassword(context.Background(), "admin", "x")
 
-	s.CreateRefreshToken(context.Background(), u.ID, -1*time.Hour, false, "", "") // expired
-	s.CreateRefreshToken(context.Background(), u.ID, 1*time.Hour, false, "", "")  // valid
+	s.CreateRefreshToken(context.Background(), u.ID, SessionOptions{TTL: -1 * time.Hour}) // expired
+	s.CreateRefreshToken(context.Background(), u.ID, SessionOptions{TTL: 1 * time.Hour})  // valid
 
 	if err := s.CleanupExpired(context.Background()); err != nil {
 		t.Fatalf("Cleanup: %v", err)
@@ -305,7 +305,7 @@ func TestDeleteUserCascadesRefreshTokens(t *testing.T) {
 	s := newTestStore(t)
 	s.Bootstrap(context.Background(), "admin", "x")
 	id, _ := s.CreateUser(context.Background(), "bob", "p", RoleUser)
-	s.CreateRefreshToken(context.Background(), id, 1*time.Hour, false, "", "")
+	s.CreateRefreshToken(context.Background(), id, SessionOptions{TTL: 1 * time.Hour})
 
 	if err := s.DeleteUser(context.Background(), id); err != nil {
 		t.Fatalf("DeleteUser: %v", err)

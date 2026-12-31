@@ -51,6 +51,7 @@ paths:
               schema: { $ref: '#/components/schemas/TokenBundle' }
         '401': { $ref: '#/components/responses/AuthError' }
         '429': { $ref: '#/components/responses/AuthError' }
+        '503': { $ref: '#/components/responses/AuthError' }
 
   /api/auth/refresh:
     post:
@@ -104,6 +105,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/User' }
         '401': { $ref: '#/components/responses/AuthError' }
+        '503': { $ref: '#/components/responses/AuthError' }
 
   /api/auth/me/permissions:
     get:

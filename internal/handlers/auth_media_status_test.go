@@ -27,11 +27,11 @@ import (
 // before the inactive branch runs.
 func seedTwoSessions(t *testing.T, store *auth.Store, user *auth.User) string {
 	t.Helper()
-	plain, err := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, false, "", "")
+	plain, err := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, false, "other", ""); err != nil {
+	if _, err := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour, UserAgent: "other"}); err != nil {
 		t.Fatal(err)
 	}
 	return plain

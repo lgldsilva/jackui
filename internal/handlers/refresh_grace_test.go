@@ -33,7 +33,7 @@ func TestRefresh_ConcurrentSameToken_DoesNotRevoke(t *testing.T) {
 	store := newAuthStore(t)
 	user := createTestUser(t, store, "tabby", "pass")
 	tm := auth.NewTokenManager([]byte("test-secret-key-32-bytes-long!!"), 15*time.Minute)
-	refresh, err := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, false, "", "")
+	refresh, err := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}

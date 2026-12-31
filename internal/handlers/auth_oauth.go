@@ -41,11 +41,12 @@ const (
 
 // GoogleOAuthHandlers bundles the dependencies for the Google login routes.
 type GoogleOAuthHandlers struct {
-	store *auth.Store
-	tm    *auth.TokenManager
-	flow  *auth.OAuthFlowStore
-	opts  auth.GoogleOptions
-	eps   auth.GoogleEndpoints
+	Lockout *auth.Lockout
+	store   *auth.Store
+	tm      *auth.TokenManager
+	flow    *auth.OAuthFlowStore
+	opts    auth.GoogleOptions
+	eps     auth.GoogleEndpoints
 }
 
 // GoogleOAuth wires the handlers. endpoints is normally
@@ -206,54 +207,34 @@ func (h *GoogleOAuthHandlers) Exchange() gin.HandlerFunc {
 			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "exchange code required")
 			return
 		}
-		userID, remember, ok := h.flow.PeekPending(req.Code)
+		userID, remember, ok := h.flow.ClaimPending(req.Code)
 		if !ok {
 			httpshared.RespondErrorMessage(c, http.StatusUnauthorized, "invalid or expired exchange code")
 			return
 		}
+		defer h.flow.ReleasePending(req.Code)
 		user, err := h.store.GetUserByID(c.Request.Context(), userID)
-		if err != nil || user == nil {
+		if errors.Is(err, auth.ErrUserNotFound) {
 			h.flow.ConsumePending(req.Code)
 			httpshared.RespondErrorMessage(c, http.StatusUnauthorized, "invalid login session")
 			return
 		}
-		// Status may have changed between callback and exchange.
+		if err != nil {
+			authUnavailable(c)
+			return
+		}
 		if respondIfInactive(c, user.Status) {
 			h.flow.ConsumePending(req.Code)
 			return
 		}
-		if h.rejectOAuthMFA(c, user, req.Totp) {
+		if respondIfLocked(c, h.Lockout, user.Username) {
 			return
 		}
-		// Single-use: consumed only on the success path — a wrong TOTP code can
-		// be retried while the pending code is still alive.
-		h.flow.ConsumePending(req.Code)
-		resp, err := issueTokens(c.Request.Context(), h.store, h.tm, user, remember, c.Request.UserAgent(), c.ClientIP())
-		if err != nil {
-			httpshared.RespondErrorMessage(c, http.StatusInternalServerError, errTokenSigningFailed)
-			return
+		login := loginHandler{h.store, h.tm, h.Lockout}
+		if login.finish(c, user, loginReq{Totp: req.Totp, Remember: remember}) {
+			h.flow.ConsumePending(req.Code)
 		}
-		writeTokens(c, resp, remember)
 	}
-}
-
-// rejectOAuthMFA challenges MFA accounts (missing/invalid TOTP). The pending
-// exchange code is left intact so the SPA can retry.
-func (h *GoogleOAuthHandlers) rejectOAuthMFA(c *gin.Context, user *auth.User, totp string) bool {
-	if !user.MfaEnabled {
-		return false
-	}
-	if totp == "" {
-		httpshared.RespondErrorMessageFields(c, http.StatusUnauthorized, "MFA code required", gin.H{"mfaRequired": true})
-		return true
-	}
-	secret, _, _ := h.store.GetTOTPSecret(c.Request.Context(), user.ID)
-	// Replay-aware validation (records the matched step), same as the login flow.
-	if !h.store.ValidateTOTPForUser(user.ID, secret, totp) && !h.store.ConsumeBackupCode(c.Request.Context(), user.ID, totp) {
-		httpshared.RespondErrorMessageFields(c, http.StatusUnauthorized, "invalid MFA code", gin.H{"mfaRequired": true})
-		return true
-	}
-	return false
 }
 
 // provision auto-creates an account for a verified Google e-mail. Username is

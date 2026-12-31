@@ -243,6 +243,7 @@ func setupRouter(deps *appDeps) *gin.Engine {
 		// Google OAuth login (opt-in via JACKUI_OAUTH_*). /providers stays public
 		// even when disabled so the SPA can feature-detect the button.
 		oauthHandlers := handlers.GoogleOAuth(deps.authStore, deps.tokenMgr, deps.cfg.Auth.OAuth, deps.cfg.BaseURL, auth.DefaultGoogleEndpoints)
+		oauthHandlers.Lockout = deps.loginLockout
 		pub.GET("/oauth/providers", oauthHandlers.Providers())
 		if oauthHandlers.Ready() {
 			pub.GET("/oauth/google/start", oauthHandlers.Start())

@@ -186,23 +186,20 @@ func TestVerifyMFA_NotEnabled_Extra(t *testing.T) {
 	c.Request = httptest.NewRequest("POST", "/api/auth/login", nil)
 
 	user := &auth.User{MfaEnabled: false}
-	result := verifyMFA(c, nil, nil, user, "")
-	if !result {
-		t.Error("expected true when MFA not enabled")
+	if (loginReq{}).missingMFA(c, user) {
+		t.Error("unexpected MFA challenge when disabled")
 	}
 }
 
 func TestVerifyMFA_Required_Extra(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	store := newAuthStore(t)
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest("POST", "/api/auth/login", nil)
 
 	user := &auth.User{ID: 1, Username: "testuser", MfaEnabled: true}
-	result := verifyMFA(c, store, auth.NewLockout(3, time.Minute), user, "")
-	if result {
-		t.Error("expected false when MFA code is missing")
+	if !(loginReq{}).missingMFA(c, user) {
+		t.Error("expected MFA challenge for missing code")
 	}
 	if w.Code != http.StatusUnauthorized {
 		t.Errorf("status = %d, want 401", w.Code)

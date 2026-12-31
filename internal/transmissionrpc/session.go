@@ -3,6 +3,7 @@ package transmissionrpc
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"time"
 
@@ -40,7 +41,7 @@ func (h *Handler) emit409(c *gin.Context, sid string) {
 // resolveSessionUser authenticates the caller via session-id or Basic Auth.
 // Returns (identity, false) after emitting 409 (handshake needed) — or after
 // answering the request itself with 401 (guest role or non-active account
-// refused) / 429 (locked out by repeated password failures).
+// refused), 429 (locked out) or 503 (authentication unavailable).
 func (h *Handler) resolveSessionUser(c *gin.Context, sessionID string) (rpcIdentity, bool) {
 	if h.authStore == nil {
 		// Auth disabled: local-trusted deployment; the system identity has
@@ -65,7 +66,7 @@ func (h *Handler) resolveSessionUser(c *gin.Context, sessionID string) (rpcIdent
 
 // establishSession verifies the Basic-Auth credentials and, when they belong
 // to an account allowed on the RPC, registers sid for it. Returns false when
-// it already answered the request (401); bad credentials return true so the
+// it already answered the request (401 or 503); bad credentials return true so the
 // caller still emits the 409 handshake the *arr expects.
 //
 // KNOWN LIMITATION: the password alone is enough even when the account has
@@ -75,12 +76,13 @@ func (h *Handler) resolveSessionUser(c *gin.Context, sessionID string) (rpcIdent
 // (see docs/TRANSMISSION_RPC.md).
 func (h *Handler) establishSession(c *gin.Context, sid, user, pass string) bool {
 	u, err := h.authStore.VerifyPassword(c.Request.Context(), user, pass)
-	if err != nil || u == nil {
-		// Count toward the brute-force lockout.
-		if h.lockout != nil {
-			h.lockout.Fail(user)
-		}
+	if errors.Is(err, auth.ErrInvalidCredentials) {
+		h.lockout.Fail(user)
 		return true
+	}
+	if err != nil || u == nil {
+		c.JSON(http.StatusServiceUnavailable, rpcResponse{Result: "authentication temporarily unavailable"})
+		return false
 	}
 	// Guests are read-only UI visitors (the RPC can add/remove downloads), and
 	// pending/disabled accounts may not log in anywhere — mirror handlers.Login.
