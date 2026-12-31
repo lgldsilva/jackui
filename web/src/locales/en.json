@@ -3195,6 +3195,7 @@
         "noEpisode": "No episode in the name",
         "episodePack": "Season pack: it should be inside",
         "episodeUnmarked": "Number not marked as an episode: check the name",
+        "maybeEpisode": "May be only the last episode: check the name",
         "tvContent": "Series or episode, not a movie",
         "tvCategory": "Listed under TV category",
         "movieCategory": "Listed under movie category",

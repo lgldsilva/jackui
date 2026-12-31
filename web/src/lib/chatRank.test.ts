@@ -1354,13 +1354,20 @@ describe('what one name proves is not lost beside another', () => {
     expect(run({ about: '', intent: { title: 'Severance', kind: 'tv', season: 2 }, first: '', releases: [tv(name, 40)] }).serve).toHaveLength(0)
   })
 
+  it.each(['Severance S02 - Cold Harbor 1080p WEB-DL', 'Severance S02 - Derradeiro Capítulo 1080p WEB-DL', 'Severance S02 - 05v2 (1080p) [ABCD1234].mkv', 'Severance S02 ITA ENG 1080p WEB-DL'])('words nobody knows after the season never beat a clear pack: %s', name => {
+    const intent = { title: 'Severance', kind: 'tv' as const, season: 2 }
+    const got = run({ about: '', intent, first: '', releases: [tv(name, 400), tv('Severance.S02.1080p.WEB-DL', 5)] })
+    expect(got.serve[0].title).toBe('Severance.S02.1080p.WEB-DL')
+  })
+
   it.each([
     'Severance S02 - 10 de 10 - A Rainha Negra 1080p WEB-DL', 'Severance S02 - [10 de 10] - Cold Harbor 1080p WEB-DL', 'Severance S02 - 10 de 10 (Cold Harbor)', 'Severance S02 - 10 de 10: Cold Harbor',
     'Severance S02 - 10 de 10 - “Cold Harbor”', 'Severance S02 (10/10) [Cold Harbor]',
-    'Severance S02 - Episódio Final - Cold Harbor 1080p', 'Severance S02 Último Episódio 1080p', 'Severance S02 Season Finale 1080p', 'Severance S02 Cold Harbor [10 de 10]', 'Severance S02 - Cold Harbor 1080p - 10/10',
+    'Severance S02 - Episódio Final - Cold Harbor 1080p', 'Severance S02 Último Episódio 1080p', 'Severance S02 Season Finale 1080p', 'Severance S02 - Ep. Final - Cold Harbor 1080p', 'Severance S02 - Final de Temporada - Cold Harbor', 'Severance S02 - Episódio Final Completo - Cold Harbor', 'Severance S02 Cold Harbor [10 de 10]', 'Severance S02 - Cold Harbor 1080p - 10/10',
   ])('may be the last episode, and is left in doubt: %s', name => {
     const got = run({ about: '', intent: { title: 'Severance', kind: 'tv', season: 2 }, first: '', releases: [tv(name, 40)] })
     expect(got.uncertain).toHaveLength(1)
+    expect(got.uncertain[0].rank.reason).toBe('maybeEpisode')
   })
 
   it.each([

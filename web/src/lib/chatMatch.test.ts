@@ -574,7 +574,7 @@ describe('a second number that looks like a year', () => {
 // Every way of writing seasons 1 to 3, with every dash, every separator and
 // every ending: the pack is never lost, and never offered for another season.
 describe('a pack is never one episode', () => {
-  const heads = ['S02 Completa', 'S01 – S03', 'S02 COMPLETE', 'Temporada 2 Completa', '2ª Temporada Completa', 'Temporadas 1 – 3', 'Temporadas 1 a 3', 'S01-S03', 'Seasons 1-3']
+  const heads = ['S01-03', 'Season 1-3', 'S02 Completa', 'S01 – S03', 'S02 COMPLETE', 'Temporada 2 Completa', '2ª Temporada Completa', 'Temporadas 1 – 3', 'Temporadas 1 a 3', 'S01-S03', 'Seasons 1-3']
   const parts = ['26 Episódios', '26 de 26', '26/26 episódios', '[26 of 26]', '2025', '2 Áudios', '2 Legendas', '4 DVDs', 'Dual Áudio', '5.1', '10 bits', '1080p', 'PTBR', '100%', '18+', '6 canais']
   const tails = parts.flatMap(a => [a, ...parts.filter(b => b !== a).map(b => `${a}|${b}`)])
   it.each(heads.flatMap(head => [' – ', ' - ', ' '].map(by => [head, by])))('%s, joined by "%s"', (head, by) => {
@@ -584,7 +584,7 @@ describe('a pack is never one episode', () => {
   it.each(['S02 - 10 Episódios - 2025 1080p', 'S02 – 100% – 1080p', 'S02 – 18+', 'S02 – 6 canais', 'Season 1-3 – 2 channels', 'S02 – 10 Episódios – 2 Áudios – 2 Legendas', 'Temporadas 1 - 3 de 3', 'Temporadas 1 e 2 – 19 de 19 Episódios'])('says how many, not which: %s', name => {
     expect(seasonEpisodeFit(`Dark ${name}`, 2, 5)).toBe('maybe')
   })
-  it.each(['S02E01-08 de 08', 'S02E01-E08 de 08', 'S02 Completa - Episódios 01 a 08 de 08', 'S02 - Episódios 01-08 de 08', 'S02 Eps 01 – 08 de 08', 'S02 - 01 a 08 de 08', 'S02 - 01-08/08'])('a range keeps its end: %s', name => {
+  it.each(['S02E01-08 de 08', 'S02E01-08 – 10 Episódios', 'S02.E01-08 - 10 eps', 'S02E01-08 – 2 Áudios', 'S02 E01-08 de 08', 'S02.E01-08 de 08', 'S02 - E01-08 de 08', 'S02 Completa E01 a 08 de 08', 'S02E01-08+ Extras', 'S02E01-E08 de 08', 'S02 Completa - Episódios 01 a 08 de 08', 'S02 - Episódios 01-08 de 08', 'S02 Eps 01 – 08 de 08', 'S02 - 01 a 08 de 08', 'S02 - 01-08/08'])('a range keeps its end: %s', name => {
     expect(seasonEpisodeFit(`Dark ${name} 1080p`, 2, 5)).not.toBe('no')
     expect(seasonEpisodeFit(`Dark ${name} 1080p`, 2, 9)).toBe('no')
   })

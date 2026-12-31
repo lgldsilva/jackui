@@ -3195,6 +3195,7 @@
         "noEpisode": "Sem episódio no nome",
         "episodePack": "Pacote da temporada: deve estar nele",
         "episodeUnmarked": "Número sem “episódio” no nome: confira",
+        "maybeEpisode": "Pode ser só o último episódio: confira",
         "tvContent": "Série ou episódio, não filme",
         "tvCategory": "Categoria de TV",
         "movieCategory": "Categoria de filme",

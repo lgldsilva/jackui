@@ -105,7 +105,7 @@ function indexHashesByListing(rows: readonly { result: SearchResult; hash: strin
   return hashed
 }
 
-type MergedEntry = { readonly item: RankedResult; readonly article: ArticleMatch; readonly year: YearFit }
+type MergedEntry = { readonly item: RankedResult; readonly article: ArticleMatch; readonly year: YearFit; readonly named: boolean }
 
 function applyArticleConflicts(entries: readonly MergedEntry[], askedYear: number): MergedEntry[] {
   const validArticles = entries.filter(e => e.item.rank.verdict !== 'other').map(e => e.article)
@@ -188,6 +188,7 @@ function mergeGroup(members: readonly Assessed[], intent: RankIntent, ctx: AskCo
     item,
     article: articleMatchOf(best.result.title, best.evidence.years, ctx),
     year: yearFitOf(groupYears(sorted), intent),
+    named: sorted.every(m => m.evidence.named),
   }
 }
 
@@ -204,7 +205,7 @@ function partOfSeason(sorted: readonly Assessed[], intent: RankIntent): Assessme
   if (!asked) return SERVE
   if (sorted.some(m => m.evidence.part)) return { verdict: 'uncertain', reason: 'episodeRange' }
   if (sorted.some(m => m.assessment.verdict === 'serve' && m.assessment.complete)) return SERVE
-  return sorted.find(m => m.assessment.reason === 'episodeRange' || m.assessment.reason === 'episodeUnmarked')?.assessment ?? SERVE
+  return sorted.find(m => m.assessment.reason === 'episodeRange' || m.assessment.reason === 'episodeUnmarked' || m.assessment.reason === 'maybeEpisode')?.assessment ?? SERVE
 }
 
 const evidenceScore = (m: Assessed) =>
@@ -245,6 +246,7 @@ function compareEntries(first: MergedEntry, second: MergedEntry, intent: RankInt
     || Number(!meetsRequest(a, intent)) - Number(!meetsRequest(b, intent))
     || Number(isTheaterRecording(a)) - Number(isTheaterRecording(b))
     || Number(a.rank.seeds <= 0) - Number(b.rank.seeds <= 0)
+    || Number(first.named) - Number(second.named)
     || Number(first.year === 'missing') - Number(second.year === 'missing')
     || resolutionRank(a) - resolutionRank(b)
     || seedBand(a.rank.seeds) - seedBand(b.rank.seeds)
