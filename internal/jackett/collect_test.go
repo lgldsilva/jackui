@@ -74,3 +74,33 @@ func TestCollectLimitsTheIndexerListToo(t *testing.T) {
 		t.Fatalf("err %v after %v", err, time.Since(start))
 	}
 }
+
+// Jackett's "all" answers nothing when one source is stuck or misconfigured.
+func TestSearchAllSurvivesABrokenSource(t *testing.T) {
+	saved := searchAllLimits
+	searchAllLimits = Limits{Each: 100 * time.Millisecond, Total: time.Second}
+	defer func() { searchAllLimits = saved }()
+	client := jackettWith(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, `{"Results":[{"Title":"Show S01E01"}]}`)
+	})
+	for _, indexers := range [][]string{nil, {"all"}, {"slow", "fast"}} {
+		got, err := client.SearchContext(t.Context(), "Show", "", indexers)
+		if err != nil || len(got) != 1 {
+			t.Fatalf("%v: got %v, %v", indexers, got, err)
+		}
+	}
+}
+
+func TestSearchAllAsksJackettItselfWithoutAList(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/indexers/all/results") {
+			_, _ = fmt.Fprint(w, `{"Results":[{"Title":"Show S01E01"}]}`)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	if got, err := New(srv.URL, "test").Search("Show", "", nil); err != nil || len(got) != 1 {
+		t.Fatalf("got %v, %v", got, err)
+	}
+}

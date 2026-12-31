@@ -188,6 +188,17 @@ func (c *Client) SearchContext(ctx context.Context, query, category string, inde
 }
 
 func (c *Client) searchLive(ctx context.Context, base, apiKey, query, category string, indexers []string) ([]Result, error) {
+	if len(indexers) != 1 || indexers[0] == "" || indexers[0] == "all" {
+		found, err := c.Collect(ctx, query, category, indexers, searchAllLimits)
+		if !errors.Is(err, errNoList) || ctx.Err() != nil {
+			return found, err
+		}
+	}
+	return c.searchDirect(ctx, base, apiKey, query, category, indexers)
+}
+
+// searchDirect makes one request, whatever the number of indexers.
+func (c *Client) searchDirect(ctx context.Context, base, apiKey, query, category string, indexers []string) ([]Result, error) {
 	indexer := "all"
 	if len(indexers) > 0 && indexers[0] != "" && indexers[0] != "all" {
 		indexer = strings.Join(indexers, ",")
