@@ -1187,10 +1187,23 @@ describe('names a rule meant for another case used to hide', () => {
     const out = run({ about: '', intent: { title: 'Friends', kind: 'tv', season: 2 }, first: '', releases: [
       { name: `Friends S02 ${dash} 05 [1080p].mkv`, verdict: 'other', seeds: 40, ...TV },
       { name: 'Friends S02 Completa 1080p', verdict: 'serve', seeds: 5, ...TV },
+      { name: `Friends S02 ${dash} Episódio 10 de 10 [1080p].mkv`, verdict: 'other', seeds: 40, ...TV },
+      { name: `Friends S02 Completa ${dash} 01 a 10 [1080p]`, verdict: 'serve', seeds: 3, ...TV },
       { name: `Friends S01${dash}S10 Complete 1080p`, verdict: 'uncertain', ...TV },
+      { name: `Friends S02 ${dash} 1 a 10 episódios [1080p]`, verdict: 'uncertain', seeds: 40, ...TV },
     ] })
-    expect([out.serve, out.uncertain, out.other].map(list => list.length)).toEqual([1, 1, 1])
-    expect(out.serve[0].title).toBe('Friends S02 Completa 1080p')
+    const titles = (list: readonly { title: string }[]) => list.map(r => r.title).sort()
+    expect(titles(out.serve)).toEqual([`Friends S02 Completa ${dash} 01 a 10 [1080p]`, 'Friends S02 Completa 1080p'].sort())
+    expect(titles(out.uncertain)).toEqual([`Friends S01${dash}S10 Complete 1080p`, `Friends S02 ${dash} 1 a 10 episódios [1080p]`].sort())
+    expect(titles(out.other)).toEqual([`Friends S02 ${dash} 05 [1080p].mkv`, `Friends S02 ${dash} Episódio 10 de 10 [1080p].mkv`].sort())
+  })
+
+  it('prefers the asked premiere when no season was asked', () => {
+    const out = run({ about: '', intent: { title: 'The Office', year: 2001, kind: 'tv' }, first: '', releases: [
+      { name: 'The.Office.US.S01E01.1080p.BluRay.x264', verdict: 'serve', seeds: 40, ...TV },
+      { name: 'The.Office.UK.2001.S01E01.1080p', verdict: 'serve', seeds: 5, ...TV },
+    ] })
+    expect(out.serve[0].title).toBe('The.Office.UK.2001.S01E01.1080p')
   })
 
   it('does not favour later seasons when the whole series was asked', () => {
@@ -1225,5 +1238,55 @@ describe('names a rule meant for another case used to hide', () => {
     ] })
     expect(out.serve.map(r => r.title)).toEqual(['The.Batman.2022.1080p.BluRay.x264'])
     expect(out.uncertain.map(r => r.title)).toEqual(['Batman.1989.1080p.BluRay.x264'])
+  })
+})
+
+describe('every way of writing which episodes a name holds', () => {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const ONE = [
+    (n: number) => pad(n), (n: number) => `${pad(n)} de 12`, (n: number) => `${pad(n)}/12`,
+    (n: number) => `Episódio ${n}`, (n: number) => `Episódio ${pad(n)} de ${pad(n)}`, (n: number) => `Ep. ${pad(n)}`, (n: number) => `E${pad(n)}`,
+  ]
+  const RANGE = [
+    (a: number, b: number) => `${pad(a)} a ${pad(b)}`, (a: number, b: number) => `${pad(a)}-${pad(b)}`, (a: number, b: number) => `${pad(a)} ao ${pad(b)}`,
+    (a: number, b: number) => `${a} a ${b} episódios`, (a: number, b: number) => `${pad(a)}-${pad(b)} Episodes`,
+    (a: number, b: number) => `Episódios ${a} a ${b}`, (a: number, b: number) => `Eps ${pad(a)}-${pad(b)}`,
+    (a: number, b: number) => `E${pad(a)} a E${pad(b)}`, (a: number, b: number) => `E${pad(a)} ao E${pad(b)}`, (a: number, b: number) => `E${pad(a)}-E${pad(b)}`, (a: number, b: number) => `E${pad(a)}-${pad(b)}`,
+  ]
+  const ALL = ['', '10 episódios', '10 de 10 episódios', '10/10', '10 Eps', '10 arquivos', '2 CDs', 'Dual Áudio 5.1', '720p 10bit']
+  const SEASONS = ['S02', '2ª Temporada', 'Temporada 2', 'Season 2']
+  const DASHES = ['-', '–', '—']
+  const section = (name: string, episode: number): RankVerdict | undefined => {
+    const out = run({ about: '', intent: { title: 'Friends', kind: 'tv', season: 2, episode }, first: '', releases: [{ name, verdict: 'serve', categoryId: 5000 }] })
+    return (['serve', 'uncertain', 'other'] as const).find(v => out.total[v] === 1)
+  }
+  const names = (tail: string, whole = '') => SEASONS.flatMap(s => DASHES.map(d => `Friends ${s}${whole} ${d} ${tail} [1080p]`))
+
+  it('one episode is never the season, nor another episode', () => {
+    for (const form of ONE) for (const n of [1, 5, 10]) for (const name of names(form(n))) {
+      expect(section(name, 0), name).toBe('other')
+      expect(section(name, n), name).not.toBe('other')
+      expect(section(name, n + 1), name).toBe('other')
+    }
+  })
+
+  it('a range holds only what is in it, and is the season only when it says so', () => {
+    const check = (name: string, a: number, b: number) => {
+      expect(section(name, 0), name).toBe('uncertain')
+      for (const inside of [a, a + 1, b]) expect(section(name, inside), `${name} E${inside}`).not.toBe('other')
+      for (const outside of [a - 1, b + 1].filter(n => n > 0)) expect(section(name, outside), `${name} E${outside}`).toBe('other')
+    }
+    for (const form of RANGE) {
+      names(form(1, 10)).forEach(name => check(name, 1, 10))
+      names(form(6, 10)).forEach(name => check(name, 6, 10))
+      names(form(1, 10), ' Completa').forEach(name => expect(section(name, 0), name).toBe('serve'))
+    }
+  })
+
+  it('a count is the whole season', () => {
+    for (const tail of ALL) for (const name of names(tail)) {
+      expect(section(name, 0), name).toBe('serve')
+      expect(section(name, 7), name).toBe('uncertain')
+    }
   })
 })

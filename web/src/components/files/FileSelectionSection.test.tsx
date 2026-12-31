@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import i18n from '../../lib/i18n'
 import type { StreamFile } from '../../api/client'
 import { FileSelectionSection } from './FileSelectionSection'
 import '../../test-setup'
@@ -24,8 +25,13 @@ describe('FileSelectionSection list view', () => {
     render(<FileSelectionSection files={files} selected={new Set()} onChange={onChange} />)
 
     expect(screen.getAllByRole('checkbox')).toHaveLength(100)
-    await userEvent.click(screen.getByRole('button', { name: /4900/ }))
+    await userEvent.click(screen.getByRole('button', {
+      name: i18n.t('downloads.fileTree.showMore', { count: 4900, total: 5000 }),
+    }))
     expect(screen.getAllByRole('checkbox')).toHaveLength(200)
+    expect(screen.getByRole('button', {
+      name: i18n.t('downloads.fileTree.showMore', { count: 4800, total: 5000 }),
+    })).toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('button', { name: /^(All|Todos)$/ }))
     expect((onChange.mock.calls[0][0] as Set<number>).size).toBe(5000)
