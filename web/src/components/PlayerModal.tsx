@@ -106,7 +106,7 @@ export default function PlayerModal({
   const { notifyError } = useToast()
   const [info, setInfo] = useState<TorrentInfo | null>(null)
   const [loading, setLoading] = useState(false)
-  const [streamError, setError] = useState('')
+  const [streamError, setStreamError] = useState('')
   // blessed (iOS): the user ALREADY started playback in this session via a gesture (tap
   // on "Play"). Apple then allows programmatic load()/play() for the
   // following tracks ("once the user has started playing the first media element").
@@ -279,7 +279,7 @@ export default function PlayerModal({
     // preview from the previous file would otherwise stay pinned. Dismiss it.
     hoverThumb.hide()
     setLoading(true)
-    setError('')
+    setStreamError('')
     if (!warmHold) {
       setInfo(null)
       setSelectedFile(-1)
@@ -347,7 +347,7 @@ export default function PlayerModal({
   // re-send, 2s poll, viewer lease. handlePlaybackStarted marks iOS "blessed".
   const { handlePlaybackStarted, retrySession, tokenError } = useStreamSession({
     result, privatePlayback: openingPrivate, audioMode, initialFileIndex, fileGeneration, authEnabled, t, info, selectedFile, caps, blessed,
-    setLoading, setError, setInfo, setSelectedFile, setServerReady, setMediaToken,
+    setLoading, setError: setStreamError, setInfo, setSelectedFile, setServerReady, setMediaToken,
     setSubEnabled, setCaps, setBlessed, resetForNewResult,
     resetForFile: index => resetForFile(index, passive),
   })
@@ -387,7 +387,7 @@ export default function PlayerModal({
   const [copyFailure, setCopyFailure] = useState('')
   const retryCopy = copyFailure === mediaKey && forceH264
   const source = mediaKey && [mediaKey, preference, retryCopy].join(':')
-  const automatic = fileOrigin && fileOrigin.result === result ? fileOrigin.passive : passive
+  const automatic = fileOrigin?.result === result ? fileOrigin.passive : passive
   const hls = computeIsTranscoded({ info, selectedFile, preference, transcodeAudio, forceH264, burnSubTrack, probe })
   const intent = usePlaybackIntent(source, authEnabled, hls, videoError, !automatic && !retryCopy)
   const playbackFailed = videoError || intent.blocked

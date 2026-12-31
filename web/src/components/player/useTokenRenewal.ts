@@ -43,7 +43,7 @@ export function useTokenRenewal(mediaToken: string, setMediaToken: (token: strin
   // A canplay from the old URL must never consume the new URL's seek.
   useLayoutEffect(() => {
     const seek = nextSeek.current
-    if (seek && seek.token === mediaToken && retryPosition) retryPosition.current = seek.position
+    if (seek?.token === mediaToken && retryPosition) retryPosition.current = seek.position
     nextSeek.current = undefined
   }, [mediaToken, mediaKey, retryPosition])
 

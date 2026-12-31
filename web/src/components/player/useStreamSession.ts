@@ -95,7 +95,7 @@ function loadStream(deps: Session, opening: Opening, result: SearchResult) {
 }
 
 function loadCapabilities({ caps, setSubEnabled, setCaps }: Session, opening: Opening) {
-  subtitlesEnabled().catch(() => false).then(enabled => {
+  void subtitlesEnabled().catch(() => false).then(enabled => {
     if (!opening.cancelled) setSubEnabled(enabled)
   })
   if (caps) return
@@ -135,7 +135,7 @@ function useSessionToken(deps: Session, key: string | null, addAttempt: number, 
   const { authEnabled, setMediaToken } = deps
   const videoGeneration = deps.audioMode ? null : deps.fileGeneration ?? 0
   const [failed, setFailed] = useState(false)
-  const [attempt, retry] = useState(0)
+  const [attempt, setAttempt] = useState(0)
   const pending = useRef<string | null>(null)
   const hold = useRef(warmHold)
   hold.current = warmHold
@@ -167,7 +167,7 @@ function useSessionToken(deps: Session, key: string | null, addAttempt: number, 
   const retryToken = () => {
     // The click can remount a video before the fetch effect gets a turn.
     if (pending.current === null) publish('')
-    retry(n => n + 1)
+    setAttempt(n => n + 1)
   }
   return { showToken, failed, retryToken }
 }
