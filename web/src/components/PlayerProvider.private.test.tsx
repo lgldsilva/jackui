@@ -280,3 +280,71 @@ it('preserves the public playlist when switching files in the same private torre
   act(() => player.close())
   expect(localStorage.getItem(key)).toBe('previous public list')
 })
+
+it('keeps private mute and volume in memory across files and audio/video without touching public settings', async () => {
+  const mutedKey = 'jackui:player.muted'
+  const volumeKey = 'jackui:player.volume'
+  localStorage.setItem(mutedKey, 'false')
+  localStorage.setItem(volumeKey, '0.8')
+  const writes = vi.spyOn(Storage.prototype, 'setItem')
+  const removals = vi.spyOn(Storage.prototype, 'removeItem')
+  const audio = async () => {
+    await waitFor(() => expect(document.querySelector('audio')?.getAttribute('src')).toBeTruthy(), { timeout: 10_000 })
+    return document.querySelector('audio')!
+  }
+  try {
+    mount(true)
+    await open()
+    const firstVideo = await video()
+    expect(firstVideo.muted).toBe(false)
+    expect(firstVideo.volume).toBe(0.8)
+
+    firstVideo.muted = true
+    firstVideo.volume = 0.2
+    fireEvent.volumeChange(firstVideo)
+    fireEvent(firstVideo, new Event('loadstart'))
+    expect(firstVideo.muted).toBe(true)
+    expect(firstVideo.volume).toBe(0.2)
+
+    act(() => player.playSingle(title(HASH), 1))
+    const nextVideo = await video()
+    fireEvent(nextVideo, new Event('loadstart'))
+    expect(nextVideo.muted).toBe(true)
+    expect(nextVideo.volume).toBe(0.2)
+
+    act(() => setMediaMode('audio'))
+    const firstSong = await audio()
+    expect(firstSong.muted).toBe(true)
+    expect(firstSong.volume).toBe(0.2)
+
+    const firstSrc = firstSong.getAttribute('src')
+    act(() => player.playSingle(title(HASH), 0))
+    await waitFor(() => expect(document.querySelector('audio')?.getAttribute('src')).not.toBe(firstSrc), { timeout: 10_000 })
+    const secondSong = await audio()
+    fireEvent(secondSong, new Event('loadstart'))
+    expect(secondSong.muted).toBe(true)
+    expect(secondSong.volume).toBe(0.2)
+
+    secondSong.volume = 0.35
+    fireEvent.volumeChange(secondSong)
+    act(() => setMediaMode('video'))
+    const backToVideo = await video()
+    expect(backToVideo.muted).toBe(true)
+    expect(backToVideo.volume).toBe(0.35)
+
+    const audioChanges = [...writes.mock.calls, ...removals.mock.calls]
+      .filter(([key]) => key === mutedKey || key === volumeKey)
+    expect(audioChanges).toEqual([])
+    expect(localStorage.getItem(mutedKey)).toBe('false')
+    expect(localStorage.getItem(volumeKey)).toBe('0.8')
+
+    act(() => setIncognito(false))
+    await open(OTHER)
+    const publicVideo = await video()
+    expect(publicVideo.muted).toBe(false)
+    expect(publicVideo.volume).toBe(0.8)
+  } finally {
+    writes.mockRestore()
+    removals.mockRestore()
+  }
+})

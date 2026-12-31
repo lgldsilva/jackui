@@ -2,8 +2,35 @@ import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { load, save } from '../../lib/storage'
 import { changePreference, usePlaybackPreference, type PlaybackPreference } from './playbackPreference'
 
+export type AudioState = { muted: boolean; volume: number }
+export type AudioSession = { value: AudioState; set: (next: AudioState) => void }
 type Mode = { value: PlaybackPreference; change: (next: PlaybackPreference) => void }
 export const PrivateSettings = createContext<Mode | null>(null)
+export const PrivateAudio = createContext<AudioSession | null>(null)
+
+export const MUTED_KEY = 'player.muted'
+export const VOLUME_KEY = 'player.volume'
+
+// clampVolume keeps a stored value inside the HTMLMediaElement contract [0,1] —
+// a corrupted/hand-edited entry must not throw when assigned.
+export function clampVolume(v: unknown): number {
+  // Only a real number counts: coercing would turn null/'' into 0, i.e. silence
+  // from a corrupted entry — the default has to be full volume, not mute.
+  if (typeof v !== 'number' || !Number.isFinite(v)) return 1
+  return Math.min(1, Math.max(0, v))
+}
+
+export function readPersistedAudio(): AudioState {
+  return {
+    muted: load<boolean>(MUTED_KEY, false) === true,
+    volume: clampVolume(load<number>(VOLUME_KEY, 1)),
+  }
+}
+
+export function writePersistedAudio(muted: boolean, volume: number): void {
+  save(MUTED_KEY, muted)
+  save(VOLUME_KEY, clampVolume(volume))
+}
 
 // Keep private changes in memory and discard them before another public title
 // can persist them, even when React reuses the same player between titles.
@@ -46,6 +73,11 @@ export function useSpeed(isPrivate: boolean) {
     const speed = Number.parseFloat(localStorage.getItem('jackui.playbackSpeed') || '1')
     return Number.isFinite(speed) && speed > 0 ? speed : 1
   })
+}
+
+export function usePrivateAudio(isPrivate: boolean): AudioSession | null {
+  const [value, set] = useSessionValue(isPrivate, readPersistedAudio)
+  return useMemo(() => isPrivate ? { value, set } : null, [isPrivate, value, set])
 }
 
 export function usePlaybackSettings(isPrivate: boolean) {

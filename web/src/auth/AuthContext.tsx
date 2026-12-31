@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { InternalAxiosRequestConfig } from 'axios'
 import api, { passkeyAuthenticate, oauthExchange, clearMediaToken } from '../api/client'
 import { authTransition } from '../api/http'
-import { load, save, remove } from '../lib/storage'
+import { load, save, remove, storageKey } from '../lib/storage'
 import { getSWRSessionGeneration, invalidateSWR } from '../lib/swrCache'
 import { isIncognito, resetIncognitoFlag, clearIncognitoData } from '../lib/incognito'
 import { setRevealHidden } from '../lib/reveal'
@@ -532,7 +532,32 @@ function forgetDownloadPrefs() {
 function claimDownloadPrefs(user: AuthUser) {
   if (load<number | null>('downloadPrefs.owner', null) === user.id) return
   forgetDownloadPrefs()
+  scrubSubtitleMetadata()
   save('downloadPrefs.owner', user.id)
+}
+
+function stripSubtitlePicked(key: string) {
+  try {
+    const raw = localStorage.getItem(key)
+    if (!raw) return
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !('picked' in parsed)) return
+    const rest = { ...(parsed as Record<string, unknown>) }
+    delete rest.picked
+    localStorage.setItem(key, JSON.stringify(rest))
+  } catch { /* skip malformed entry */ }
+}
+
+function scrubSubtitleMetadata() {
+  try {
+    const prefix = storageKey('sub.')
+    const keys: string[] = []
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i)
+      if (k?.startsWith(prefix)) keys.push(k)
+    }
+    for (const k of keys) stripSubtitlePicked(k)
+  } catch { /* storage unavailable */ }
 }
 
 function clearTokens() {
@@ -567,6 +592,8 @@ function clearTokens() {
 //   - 'downloads.completedFilter' — DownloadsPage completion filter.
 //   - 'lastSavePath' / 'recentSavePaths' / 'lastClientId' — folders and client of
 //     the last download (DownloadModal, AddTorrentModal): they name private paths.
+//   - 'sub.*.picked' — readable subtitle names/releases are stripped while the
+//     identifiers and timing offset remain.
 export function purgeUserScopedUiKeys() {
   forgetDownloadPrefs()
   remove('pinnedSearches')
@@ -574,4 +601,5 @@ export function purgeUserScopedUiKeys() {
   remove('library.filter')
   remove('downloads.completedFilter')
   remove('chat.noticeAccepted')
+  scrubSubtitleMetadata()
 }

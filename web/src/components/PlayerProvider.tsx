@@ -23,6 +23,7 @@ import {
 } from './player/providerHelpers'
 import { PLAY_HINT_PARAMS } from '../lib/cardNav'
 import { playbackKey, usePrivateList, usePrivatePlayback } from './player/usePrivatePlayback'
+import { PrivateAudio, usePrivateAudio } from './player/playerSettings'
 
 // Re-exported so the provider module keeps its original public surface.
 export { parsePositiveInt, parsePositiveFloat, parseFileIndex } from './player/providerHelpers'
@@ -96,6 +97,7 @@ export function usePlayer(): PlayerAPI {
 export default function PlayerProvider({ children }: { readonly children: ReactNode }) {
   const [current, setCurrent] = useState<{ passive?: boolean; result: SearchResult; fileIdx?: number; initialSeek?: number } | null>(null)
   const privatePlayback = usePrivatePlayback(playbackKey(current?.result), current?.passive)
+  const privateAudio = usePrivateAudio(!!current && privatePlayback)
   const [playlist, setPlaylist] = useState<PlaylistState | null>(null)
   const privateList = usePrivateList(playlist?.items ?? null, privatePlayback)
   const [repeat, setRepeat] = useState<RepeatMode>('none')
@@ -507,6 +509,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
       {current && (
         <ErrorBoundary title={i18n.t('player.loadErrorTitle')} onReset={close}>
         <Suspense fallback={null}>
+        <PrivateAudio.Provider value={privateAudio}>
         <PlayerModal
           key={currentKind === 'audio' ? 'audio' : 'video'}
           result={current.result}
@@ -533,6 +536,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
           onHome={close}
           onProgress={handleProgress}
         />
+        </PrivateAudio.Provider>
         </Suspense>
         </ErrorBoundary>
       )}

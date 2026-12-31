@@ -49,10 +49,53 @@ func TestCheckAmbiguousEpisodeVetoesMetadata(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"Anime.pt.srt", "Anime.5.1x264.srt"} {
+	for _, name := range []string{"Anime.pt.srt", "Anime.5.1x264.srt", "Anime.1920x1080.srt", "Anime.x264.srt", "Anime Season 2 E.srt", "Anime.2024.srt"} {
 		target := CheckTarget{Video: "Anime.S02E01.mkv", FileName: name, Season: 1, Episode: 13}
 		if got := Check(text, target); got.Video != "other" {
 			t.Errorf("absent episode %q got %q, want other", name, got.Video)
+		}
+	}
+}
+
+func TestCheckCommonEpisodeSpellings(t *testing.T) {
+	text := vttFromCues("Olá!")
+	spellings := []string{
+		"S02E01",
+		"s2e1",
+		"S02 E01",
+		"S02 E 01",
+		"S02.E01",
+		"S02.E.01",
+		"S02-E01",
+		"2x01",
+		"2 x 01",
+		"T02E01",
+		"Season 2 Episode 1",
+		"Temporada 2 Episódio 1",
+		"2ª Temporada Episódio 1",
+	}
+	for _, spelling := range spellings {
+		name := "Anime " + spelling + ".pt.srt"
+		t.Run(spelling, func(t *testing.T) {
+			mark := episodeOf(name)
+			if !mark.ambiguous && (mark.season != 2 || mark.episode != 1) {
+				t.Fatalf("episodeOf(%q) = %+v, want {2 1 false} or ambiguous", name, mark)
+			}
+			targets := []CheckTarget{
+				{Video: "Anime.S02E01.mkv", FileName: name, Season: 1, Episode: 13},
+				{Video: "Anime.S02E01.mkv", Release: name, Season: 1, Episode: 13},
+				{Video: "Anime " + spelling + ".mkv", FileName: "Anime.S02E01.pt.srt", Season: 1, Episode: 13},
+			}
+			for _, target := range targets {
+				if got := Check(text, target); got.Video != unknown {
+					t.Errorf("target=%+v got %q, want unknown", target, got.Video)
+				}
+			}
+		})
+	}
+	for _, name := range []string{"Anime.1920x1080.srt", "Anime.x264.srt", "Anime.5.1x264.srt", "Anime Season 2 E.srt", "Anime.2024.srt"} {
+		if mark := episodeOf(name); mark.episode != 0 || mark.ambiguous {
+			t.Errorf("negative control episodeOf(%q) = %+v, want absent", name, mark)
 		}
 	}
 }

@@ -125,8 +125,17 @@ func (t CheckTarget) hasConsistentEpisodeMismatch(video episodeMarker) bool {
 	return mismatch
 }
 
-var episodeMark = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:[st]([0-9]{1,3})[ ._-]*e([0-9]{1,4})|([0-9]{1,2})x([0-9]{2,3}))`)
+var episodeMark = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:[st]([0-9]{1,3})[ ._-]*e[ ._-]*([0-9]{1,4})|([0-9]{1,2})[ ._-]*x[ ._-]*([0-9]{2,3})|(?:season|temporada)[ ._-]*([0-9]{1,3})[ ._-]+(?:episode|epis[oóÓ]dio|ep\.?)[ ._-]*([0-9]{1,4})|([0-9]{1,3})[ªaºo]?[ ._-]*temporada[ ._-]+(?:epis[oóÓ]dio|ep\.?)[ ._-]*([0-9]{1,4}))`)
 var continuation = regexp.MustCompile(`(?i)^(?:[a-z0-9]|[^a-z0-9]+(?:and |to |até |a |e |y )?e?[0-9]{1,3}(?:[^a-z0-9]|$))`)
+
+func episodePair(match []int) (seasonIdx, epIdx int, isX bool) {
+	for i := 2; i+1 < len(match); i += 4 {
+		if match[i] >= 0 {
+			return i, i + 2, i == 6
+		}
+	}
+	return -1, -1, false
+}
 
 func episodeOf(name string) episodeMarker {
 	name = path.Base(strings.ReplaceAll(name, "\\", "/"))
@@ -138,15 +147,17 @@ func episodeOf(name string) episodeMarker {
 	if continuation.MatchString(name[m[1]:]) {
 		return episodeMarker{ambiguous: true}
 	}
-	pair := m[2:6]
-	if pair[0] < 0 {
-		pair = m[6:]
-		codec := name[pair[2]:pair[3]]
+	seasonIdx, epIdx, isX := episodePair(m)
+	if seasonIdx < 0 {
+		return episodeMarker{}
+	}
+	if isX {
+		codec := name[m[epIdx]:m[epIdx+1]]
 		if codec == "264" || codec == "265" {
 			return episodeMarker{}
 		}
 	}
-	season, _ := strconv.Atoi(name[pair[0]:pair[1]])
-	episode, _ := strconv.Atoi(name[pair[2]:pair[3]])
+	season, _ := strconv.Atoi(name[m[seasonIdx]:m[seasonIdx+1]])
+	episode, _ := strconv.Atoi(name[m[epIdx]:m[epIdx+1]])
 	return episodeMarker{season: season, episode: episode}
 }
