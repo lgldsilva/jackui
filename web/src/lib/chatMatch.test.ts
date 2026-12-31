@@ -569,3 +569,35 @@ describe('a second number that looks like a year', () => {
     expect(libraryFit(name, { title, aliases: [], year, season: 0, episode: 0 })).toBe(fit)
   })
 })
+
+// Every way of writing seasons 1 to 3, with every dash, every separator and
+// every ending: the pack is never lost, and never offered for another season.
+describe('packs of several seasons', () => {
+  const FORMS = [
+    'Temporadas 1 a 3', 'Temporadas 1-3', 'Temporadas 1 - 3', 'Temporadas 1 ao 3', 'Temporadas 1 até 3', 'Temporadas 01 a 03', 'Temporada 1 a 3', 'Temporada 1-3', 'Temporada 1 até 3',
+    'Seasons 1-3', 'Seasons 1 - 3', 'Seasons 1 to 3', 'Season 1-3', 'Season 1 to 3', 'S01-S03', 'S01 - S03', 'S01-03', 'S01 a S03', 'S01 até S03', 'S01 ao 03', 'S01 to S03',
+    '1ª a 3ª Temporada', '1ª a 3ª Temporadas', '1ª à 3ª Temporadas', '1ª - 3ª Temporadas', '1ª-3ª Temporada', '1ª até 3ª Temporada', '1st to 3rd Season', '3 Temporadas', '3 Seasons',
+    'Temporadas 1, 2 e 3', 'Temporadas 1, 2, 3', 'Temporada 1, 2 e 3', 'Season 1, 2 & 3', 'Season 1 & 2 & 3', 'Seasons 1 & 2 & 3', 'Season 1 + 2 + 3', 'Seasons 1, 2 and 3', 'Temporada 1 e 2 e 3',
+    '1ª, 2ª e 3ª Temporadas', '1ª, 2ª & 3ª Temporadas', 'S01, S02 e S03', 'S01+S02+S03', 'S01 & S02 & S03', 'S01 e 02 e 03', 'Temporadas 1 a 2 e 3',
+  ]
+  const ENDINGS = ['', ' Completas', ' - 72 Episódios', ' - 72 eps', ' (72 Episódios)', ' 72 Episodes', ' - Dual Áudio 5.1', ' - 3 DVDs']
+
+  const DASHES = ['-', '–', '—']
+  const names = (form: string) => ['', '- '].flatMap(lead => ENDINGS.map(ending => `Friends ${lead}${form}${ending} 1080p`))
+    .flatMap(name => DASHES.map(dash => name.replaceAll('-', dash)))
+    .flatMap(name => [' ', '.', '_'].map(space => name.replaceAll(' ', space)))
+  const fits = (name: string, seasons: number[]) => seasons.flatMap(season => [0, 3, 20].map(episode => (
+    libraryFit(name, { title: 'Friends', year: 0, season, episode })
+  )))
+
+  it.each(FORMS)('%s', form => {
+    expect(names(form).filter(name => fits(name, [1, 2, 3]).includes('no')), 'lost').toEqual([])
+    expect(names(form).filter(name => fits(name, [4, 7]).some(fit => fit !== 'no')), 'offered').toEqual([])
+  })
+
+  it.each(['S04 - 1ª Parte', 'S04 - Parte 1', 'S04 1ª Parte', '4ª Temporada - 2ª Parte', 'S04 - 1st Part', 'S04 - 1º Volume'])('a part is no episode: %s', form => {
+    for (const dash of DASHES) for (const episode of [0, 3, 9]) {
+      expect(libraryFit(`Stranger Things ${form} 1080p`.replaceAll('-', dash), { title: 'Stranger Things', year: 0, season: 4, episode })).not.toBe('no')
+    }
+  })
+})

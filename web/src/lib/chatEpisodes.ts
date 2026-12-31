@@ -7,6 +7,7 @@ export const DIMENSION_RE = /(?:^|[^a-z0-9])\d{3,4}[x×]\d{3,4}p?(?=$|[^a-z0-9])
 export const INT_UNIT_RE = /(?:^|[^a-z0-9])\d+[._\s-]*(?:kbps|mbps|kbit|mbit|khz|hz|bits?|fps|gib|mib|kib|tib|gb|mb|kb|tb|ch)(?=$|[^a-z0-9])/gi
 export const DEC_UNIT_RE = /(?:^|[^a-z0-9])\d{1,3}[.,]\d{1,3}[._\s-]*(?:fps|gib|mib|kib|tib|gb|mb|kb|tb)(?=$|[^a-z0-9])/gi
 const RESOLUTION_RE = /(?:^|[^a-z0-9])(?:\d{3,4}[pi]|4k|8k|hdr10\+?)(?=$|[^a-z0-9])/gi
+const DISC_FORMAT_RE = /(?:^|[^a-z0-9])dvd-?[59](?=$|[^a-z0-9])/gi
 const CODEC_RE = /(?:^|[^a-z0-9])(?:[hx][._\s-]?26[45]|mpeg[._\s-]?[24]|(?:e[._\s-]?)?ac[._\s-]?3|dts[._\s-]?(?:x|hd(?:[._\s-]?ma)?)|av1|vp9|hevc|avc|xvid|divx)(?=$|[^a-z0-9])/gi
 const AUDIO_CODEC_CH_RE = /(?:^|[^a-z0-9])(?:aac|ac3|eac3|ddp?|dd\+|dts|truehd|atmos|flac|opus|lpcm|pcm)[._\s-]*[1-9](?:[._\s-]\d)?(?:[._\s-]\d)?(?:ch)?(?=$|[^a-z0-9])/gi
 // Runs before the integer units, which would eat the "0ch" and leave a title number.
@@ -16,15 +17,23 @@ const AUDIO_CH_RE = /(?:^|[^a-z0-9])[1-9]\.\d(?:\.\d)?(?:ch)?(?=$|[^a-z0-9])/gi
 const BARE_LAYOUT_RE = /(?:^|[^a-z0-9])[1-9]\.[01](?:\.[246])?(?=$|[^a-z0-9])/gi
 // "6 episódios", "2 OVAs": how many, not which. A number after the word, as in
 // "Temporada 2 Episódios 3 e 4", means the one before it is no count.
-const COUNT_RE = /(?:^|[^a-z0-9])\d{1,3}[._\s]*(?:epis[oó]dios|episodes|eps|especiais|specials|ovas|filmes|movies|discos|discs|cds|dvds|arquivos|files|[aá]udios|idiomas|legendas)(?=$|[^a-z0-9])(?![._\s-]*\d)/gi
+const COUNTED = 'epis[oó]dios|episodes|eps|especiais|specials|ovas|filmes|movies|discos|discs|cds|dvds|arquivos|files|[aá]udios|idiomas|legendas'
+const COUNT_RE = new RegExp(String.raw`(?:^|[^a-z0-9])\d{1,3}[._\s]*(?:${COUNTED})(?=$|[^a-z0-9])(?![._\s-]*\d)`, 'gi')
 // "10 de 10 episódios", "10/10": all of them. "05/12" is still the fifth, and
 // "Episódio 10 de 10" the tenth.
 const FULL_COUNT_RE = /(?:^|[^a-z0-9])((?:epis[oó]dio|episode|ep?)[._\s]*)?(\d{1,3})[._\s]?(?:de|of|\/)[._\s]?\2(?:[._\s](?:epis[oó]dios|episodes|eps))?(?=$|[^a-z0-9])/gi
 // "1 a 10 episódios": which ones, so they are rewritten the way ranges are read.
 const COUNTED_RANGE_RE = /(^|[^a-z0-9])(\d{1,3})(?:[._\s]?-[._\s]?|[._\s](?:ao?|to|at[eé])[._\s])(\d{1,3})[._\s]*(?:epis[oó]dios|episodes|eps)(?=$|[^a-z0-9])/gi
 // What comes before a number that is still a season: "Temporada |2", "S01-|10",
-// "Temporadas 1 a |10". In "S02 - |1 - 10 episódios" the number is an episode.
-const SEASON_BEFORE_RE = /(?:^|[^a-z0-9])(?:(?:seasons|temporadas)[._\s]*(?:\d{1,2}[._\s]*(?:[-,&e]|ao?|to|at[eé])[._\s]*)*|(?:(?:season|temporada)[._\s]*|s)(?:\d{1,2}(?:-|[._\s](?:e|ao?|to|at[eé])[._\s]))?)$/i
+// "temporadas 1,|2". In "S02 - |1 - 10 episódios" the number is an episode.
+const SEASON_BEFORE_RE = /(?:^|[^a-z0-9])(?:(?:season|temporada)s?[._\s]*(?:\d{1,2}[,-])*|s(?:\d{1,2}(?:-|[._\s]{0,3}[&+][._\s]{0,3}|[._\s](?:e|and|ao?|to|at[eé])[._\s]))*)$/i
+
+// Several seasons, however they are listed: "1 a 3", "1ª - 3ª", "1, 2 & 3".
+const SEASON_NUMBER = String.raw`\d{1,2}(?:[._\s]?(?:[aªº°]|st|nd|rd|th)(?![a-z0-9]))?`
+const SEASON_JOIN = String.raw`(?:[._\s]{0,3}[-,&+][._\s]{0,3}|[._\s]{1,3}(?:e|and|ao?|à|to|at[eé])[._\s]{1,3})`
+const SEASON_NUMBERS = `(${SEASON_NUMBER}(?:${SEASON_JOIN}${SEASON_NUMBER}){1,30})`
+const SEASONS_AFTER_WORD_RE = new RegExp(String.raw`(^|[^a-z0-9])((?:season|temporada)s?)[._\s]{0,3}${SEASON_NUMBERS}(?![a-z0-9ªº°]|[._\s]{0,3}(?:${COUNTED}))`, 'gi')
+const SEASONS_BEFORE_WORD_RE = new RegExp(String.raw`(^|[^a-z0-9])${SEASON_NUMBERS}[._\s]{1,3}((?:season|temporada)s?|temps?)(?![a-z0-9])`, 'gi')
 const SE_TOKEN_RE = /(?:^|[^a-z0-9])(?:[st]\d{1,3}(?:[._\s-]*e\d{1,3})+(?:-\s*e?\d{1,3})?|s\d{1,3}|\d{1,2}x\d{1,3})(?=$|[^a-z0-9])/gi
 
 // The expressions below read what plainNumbers() returns: single spaces, and a
@@ -34,12 +43,12 @@ const SE_CHAIN_RE = /(?:^|[^a-z0-9])[st](\d{1,3})[ -]*(e\d{1,3}(?:[ ,]?e\d{1,3})
 const CROSS_RE = /(?:^|[^a-z0-9])(\d{1,2})x(\d{1,3})(?=$|[^a-z0-9])/gi
 // Episodes without SxxEyy, alone or as a range: "Episódio 5", "EP05", else "Naruto - 05".
 const NAMED_EPISODE_RE = /\b(?:e|(?:eps?|episod(?:io|e)s?) ?)(\d{1,3})((?:,(?:e|(?:eps?|episod(?:io|e)s?) ?)?\d{1,3})*)(?: ?(?:-|ao?|to|ate) ?(?:e|(?:eps?|episod(?:io|e)s?) ?)?(\d{1,3}))?(?![a-z0-9])/i
-const DASHED_EPISODE_RE = / - ?(\d{1,3})(?:(?: ?- ?| (?:ao?|to|ate) )(\d{1,3}))?(?![a-z0-9])/i
+const DASHED_EPISODE_RE = / - ?(\d{1,3})(?:(?: ?- ?| (?:ao?|to|ate) )(\d{1,3}))?(?![a-z0-9ªº°])/i
 const SEASON_RE = /\bs(\d{1,3})\b|\b(?:season|temporada)[ -]?(\d{1,3})\b/gi
 // "2nd season", "2ª temporada", "2ª temp"; "2 temporada" unless a number follows.
 const ORDINAL_SEASON_RE = /\b(\d{1,2})(?: ?(?:[aªº°]|st|nd|rd|th)[ -](?:season|temporada|temp)\b|[ -](?:season|temporada)\b(?! ?\d))/gi
 // "S01-S10", "season 1-5", "temporadas 1 a 5"
-const SEASON_RANGE_RE = /\b(?:s|(?:season|temporada)s? ?)(\d{1,2})(?:-| (?:to|a) | - (?=s))(?:s|(?:season|temporada)s? ?)?(\d{1,2})\b/gi
+const SEASON_RANGE_RE = /\b(?:s|(?:season|temporada)s? ?)(\d{1,2})(?:-| (?:to|ao?|at[eé]) | - (?=s))(?:s|(?:season|temporada)s? ?)?(\d{1,2})\b/gi
 // "1ª, 2ª e 5ª temporadas"
 const ORDINAL_LIST_RE = /\b\d{1,2}(?: ?[aªº°])?(?:,\d{1,2}(?: ?[aªº°])?)+ (?:season|temporada)s?\b/gi
 // "temporadas 1 e 3", "S01 e 03"
@@ -80,7 +89,7 @@ function spaceOpening(name: string): string {
 function stripMeasures(name: string): string {
   return [
     DIMENSION_RE, CH_LAYOUT_RE, BARE_LAYOUT_RE, DEC_UNIT_RE, INT_UNIT_RE, RESOLUTION_RE,
-    CODEC_RE, AUDIO_CODEC_CH_RE,
+    CODEC_RE, AUDIO_CODEC_CH_RE, DISC_FORMAT_RE,
   ].reduce((rest, re) => rest.replace(re, ' '), spaceOpening(name))
     // "Temporada 2 - 24 Episódios" is a season and how many it has.
     .replace(COUNTED_RANGE_RE, (all: string, before: string, first: string, last: string, at: number, text: string) => {
@@ -92,14 +101,43 @@ function stripMeasures(name: string): string {
     .replace(COUNT_RE, ' ').replace(COUNT_RE, ' ')
 }
 
+// "1 a 3" to "1-3" and "1, 2 e 3" to "1,2,3"; null when they are not seasons,
+// as the episode of "Temporada 2 - 03" and of "Temporada 2 E 03".
+function listSeasons(text: string, many: boolean): string | null {
+  const items = [...text.matchAll(/(\d{1,2})[._\s]?([ªº°]|(?:a|st|nd|rd|th)(?![a-z0-9]))?/gi)]
+  const numbers = items.map(m => Number(m[1]))
+  const joins = items.slice(1).map((m, i) => text.slice(items[i].index + items[i][1].length, m.index))
+  if (numbers.some((n, i) => i > 0 && n <= numbers[i - 1])) return null
+  if (!many && joins.some((join, i) => /^[._\s]+E[._\s]+$/i.test(join) && items[i + 1][1].startsWith('0') && !items[i][1].startsWith('0'))) return null
+  if (joins.some(join => /[._\s]-|-[._\s]/.test(join)) && (items.length > 2 || !(many || items.every(m => m[2])))) return null
+  const ranges = joins.map(join => /-|(?:ao?|à|to|at[eé])[._\s]+$/i.test(join))
+  if (ranges.length === 1 && ranges[0]) return `${numbers[0]}-${numbers[1]}`
+  return numbers.flatMap((n, i) => (ranges[i - 1]
+    ? Array.from({ length: n - numbers[i - 1] }, (_, k) => String(numbers[i - 1] + k + 1))
+    : [`${n}${items[i][2] ? 'ª' : ''}`])).join(',')
+}
+
+// Seasons first and in a single form, before any number is read as an episode.
+function spellSeasons(name: string): string {
+  return name
+    .replace(SEASONS_AFTER_WORD_RE, (all: string, before: string, word: string, text: string) => {
+      const list = listSeasons(text, /s$/i.test(word))
+      return list ? `${before}${word} ${list.replaceAll('ª', '')} ` : all
+    })
+    .replace(SEASONS_BEFORE_WORD_RE, (all: string, before: string, text: string, word: string) => {
+      const list = listSeasons(text, false)
+      return list ? `${before}${list} ${word}` : all
+    })
+}
+
 const oneSpace = (text: string) => text.replace(/\s+/g, ' ')
 
 function plainNumbers(name: string): string {
-  return oneSpace(normalizeSeparators(stripMeasures(name.replace(/[–—]/g, '-')), true))
+  return oneSpace(normalizeSeparators(stripMeasures(spellSeasons(name.replace(/[–—]/g, '-'))), true))
     .replace(SPACED_EPISODE_RE, (_, a, b) => `${a ?? b} E`)
     .replace(/ ?[,&+] ?/g, ',')
-    // "Temporadas 1 - 10": more than one, so the 10 is no episode.
-    .replace(/\b((?:seasons|temporadas) \d{1,2}) - (?=\d{1,2}(?!\d))/gi, '$1-')
+    // "S04 - 1ª Parte": the part is no episode.
+    .replace(/(\d{1,2}) ?(?:[aªº°]|st|nd|rd|th) (parte?|volume|metade|half)(?![a-z0-9])/gi, '$2 $1')
     .replace(/ (?:e|and) (?=[se]?\d|ep)/gi, ',')
 }
 
