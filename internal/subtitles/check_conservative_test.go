@@ -152,3 +152,27 @@ func TestCheckSeasonListProvesNoEpisode(t *testing.T) {
 		}
 	}
 }
+
+// The absolute number and the one within the season name the same episode.
+func TestCheckTwoNumberingsProveNothing(t *testing.T) {
+	text := vttFromCues("Olá!")
+	seasons := []string{"Temporada 2 E 01", "Temporada 2 - 01", "2ª Temporada E 01", "Temporada 2 E 01v2", "2nd Season - 01v2", "Temporada 2 E01", "S02E01"}
+	for _, season := range seasons {
+		for _, name := range []string{"Anime - S01E13 (" + season + ").pt.srt", "Anime - " + season + " (S01E13).pt.srt"} {
+			for _, target := range []CheckTarget{
+				{Video: "Anime.S02E01.mkv", FileName: name, Release: "Anime WEB-DL", Season: 1, Episode: 13},
+				{Video: "Anime.S02E01.mkv", Release: name, Season: 1, Episode: 13},
+			} {
+				if got := Check(text, target); got.Video != unknown {
+					t.Errorf("%q got %q, want unknown", name, got.Video)
+				}
+			}
+		}
+	}
+	if mark := episodeOf("Anime - Temporada 2 E 01v2.pt.srt"); !mark.ambiguous {
+		t.Errorf("a revised release got %+v, want ambiguous", mark)
+	}
+	if mark := episodeOf("Serie Temporada 2 S02E05.pt.srt"); mark != (episodeMarker{season: 2, episode: 5}) {
+		t.Errorf("season in words beside a full mark got %+v, want S02E05", mark)
+	}
+}

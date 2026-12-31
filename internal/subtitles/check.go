@@ -129,7 +129,7 @@ var episodeMark = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:[st]([0-9]{1,3})[ ._
 
 // A season written in words beside another number: an episode in a spelling
 // not read above, or a list of seasons. Either way it proves nothing.
-var looseSeason = regexp.MustCompile(`(?i)(?:(?:seasons?|temporadas?|temp\.?)[ ._-]*[0-9]{1,3}|[0-9]{1,3}(?:[ªaºo]|st|nd|rd|th)?[ ._-]*(?:season|temporada|temp\.?))[^a-z0-9][^0-9]{0,12}[0-9]{1,3}(?:[^a-z0-9]|$)`)
+var looseSeason = regexp.MustCompile(`(?i)(?:(?:seasons?|temporadas?|temp\.?)[ ._-]*[0-9]{1,3}|[0-9]{1,3}(?:[ªaºo]|st|nd|rd|th)?[ ._-]*(?:season|temporada|temp\.?))[^a-z0-9][^0-9]{0,12}[0-9]{1,3}(?:v[0-9])?(?:[^a-z0-9]|$)`)
 
 var continuation = regexp.MustCompile(`(?i)^(?:[a-z0-9]|[^a-z0-9]+(?:and |to |até |a |e |y )?e?[0-9]{1,3}(?:[^a-z0-9]|$))`)
 
@@ -159,9 +159,9 @@ func parseEpisodeMark(name string, m []int) (episodeMarker, bool) {
 
 func episodeOf(name string) episodeMarker {
 	name = path.Base(strings.ReplaceAll(name, "\\", "/"))
-	loose := looseSeason.MatchString(name)
 	var found episodeMarker
 	seen := false
+	unread := ""
 	for {
 		m := episodeMark.FindStringSubmatchIndex(name)
 		if m == nil {
@@ -174,9 +174,10 @@ func episodeOf(name string) episodeMarker {
 		if valid {
 			found, seen = mark, true
 		}
+		unread += name[:m[0]] + "|"
 		name = name[m[1]:]
 	}
-	if seen && continuation.MatchString(name) || !seen && loose {
+	if seen && continuation.MatchString(name) || looseSeason.MatchString(unread+name) {
 		return episodeMarker{ambiguous: true}
 	}
 	return found
