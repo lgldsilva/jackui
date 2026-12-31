@@ -349,6 +349,7 @@ export default function PlayerModal({
     result, privatePlayback: openingPrivate, audioMode, initialFileIndex, fileGeneration, authEnabled, t, info, selectedFile, caps, blessed,
     setLoading, setError, setInfo, setSelectedFile, setServerReady, setMediaToken,
     setSubEnabled, setCaps, setBlessed, resetForNewResult,
+    resetForFile: index => resetForFile(index, passive),
   })
 
   const error = streamError || tokenError
@@ -471,16 +472,6 @@ export default function PlayerModal({
     setTranscodeAudio, setForceH264, setTranscodeFallbackAttempted,
     setVideoError, setLastErrorDiag,
   })
-
-  // Apply a changed initialFileIndex when the player is ALREADY open for the
-  // same torrent (e.g. the user picks a different file in the contents modal).
-  useEffect(() => {
-    if (initialFileIndex === undefined || initialFileIndex < 0) return
-    if (!info || initialFileIndex >= info.files.length) return
-    if (initialFileIndex === selectedFile) return
-    resetForFile(initialFileIndex, passive)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialFileIndex])
 
   // Mirror the playing file up to the provider (keeps ?f= in sync).
   useEffect(() => {

@@ -330,9 +330,11 @@ async function failFilmRenewal(privatePlayback = true) {
 it('retries a single film with a new token before attaching the source and restores 2400s', async () => {
   const view = await failFilmRenewal()
   const finish = holdToken()
+  const attach = vi.spyOn(HTMLVideoElement.prototype, 'setAttribute')
   fireEvent.click(view.getByRole('button', retryButton))
   await settle()
   expect(view.container.querySelector('video[src]')).toBeNull()
+  expect(attach).not.toHaveBeenCalledWith('src', expect.stringContaining('token='))
   expect(issue).toHaveBeenCalledTimes(3)
   await finish('fresh-film')
   const retry = view.container.querySelector('video')!

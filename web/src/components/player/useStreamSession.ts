@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   SearchResult,
   TorrentInfo,
@@ -25,16 +25,12 @@ let cachedTranscodeCaps: TranscodeCapabilities | null | undefined
 
 type Setter<T> = React.Dispatch<React.SetStateAction<T>>
 
-// Owns the streaming session lifecycle: media-token fetch, the authoritative
-// streamAdd (+ metadata-cache preview) on open, the Cinema↔Music re-send, the
-// 2s progress poll, and the viewer lease. Cross-cutting state resets for a new
-// result live in `resetForNewResult` (called with the warm-hold flag) so this
-// hook doesn't need to thread every setter the reset touches.
-export function useStreamSession(deps: {
+type Session = {
   result: SearchResult | null
   privatePlayback: boolean
   audioMode: boolean
   initialFileIndex?: number
+  resetForFile?: (index: number) => void
   fileGeneration?: number
   authEnabled?: boolean
   t: TFn
@@ -52,243 +48,246 @@ export function useStreamSession(deps: {
   setCaps: Setter<TranscodeCapabilities | null>
   setBlessed: Setter<boolean>
   resetForNewResult: (warmHold: boolean) => void
-}) {
-  const {
-    result, privatePlayback, audioMode, initialFileIndex, t, info, selectedFile, caps, blessed,
-    setLoading, setError, setInfo, setSelectedFile, setServerReady, setMediaToken,
-    setSubEnabled, setCaps, setBlessed, resetForNewResult,
-  } = deps
+}
 
-  // streamAddDoneRef: has the (authoritative) streamAdd already resolved? Prevents the
-  // metadata-cache preview from overwriting the authoritative result in the race.
-  const streamAddDoneRef = useRef(false)
-  // everReadyRef: flips true as soon as the player has shown content (info +
-  // file) at least once in this instance. Enables the "warm hold" on music track
-  // switch (see the [result] effect) and suppresses the start overlay.
-  const everReadyRef = useRef(false)
-  const prevAudioModeRef = useRef(audioMode)
-  const privateRef = useRef(privatePlayback)
-  privateRef.current = privatePlayback
-  // Staleness guard for the progress poll (mirrors DownloadsPage's loadSeqRef):
-  // the hash the current poll belongs to. An in-flight streamInfo tick from the
-  // PREVIOUS track resolves after the switch — without the guard it would stomp
-  // the new track's `info`. Bumped in the streamAdd effect (target known at
-  // switch time) and again by the poll effect itself.
-  const pollHashRef = useRef('')
-  // Hash whose authoritative streamAdd failed: the torrent isn't active on the
-  // server, so /stream/info can only 404 — the progress poll stays off for it
-  // even when the metadata-cache preview already filled `info`.
-  // A torrent URL can fail before its hash is known (''). Only null means no failure.
-  const [addFailedHash, setAddFailedHash] = useState<string | null>(null)
-  // Hash holding the active viewer lease. Set ONLY by the authoritative
-  // streamAdd resolution — never by the metadata-cache preview, which fills
-  // `info` before the torrent is active on the server: AcquireViewerFor
-  // silently no-ops for an unknown hash, so that early acquire would leave no
-  // lease at all and nothing to release when the player closes (BUG C).
-  const [leaseHash, setLeaseHash] = useState('')
+type Opening = {
+  file?: number
+  cancelled: boolean
+  phase: 'waiting' | 'preview' | 'ready'
+  showToken: () => void
+  setLeaseHash: Setter<string>
+  setAddFailedHash: Setter<string | null>
+}
 
-  // Duration isn't known until the video loads. Give each video the full server TTL.
-  const [tokenFailed, setTokenFailed] = useState(false)
-  // Request a new credential on retry without changing the file identity or seek.
-  const [tokenAttempt, setTokenAttempt] = useState(0)
-  const [addAttempt, setAddAttempt] = useState(0)
-  const retrySession = () => {
-    const retryAdd = addFailedHash !== null
-    if (retryAdd) setAddAttempt(n => n + 1)
-    // The page may have been left open on the error until the token expired.
-    if (!retryAdd || tokenFailed || mediaTokenRenewalPending()) {
-      setMediaToken('')
-      setTokenAttempt(n => n + 1)
-    }
+// The first preview or authoritative add replaces the entire displayed item.
+// A preview stops the outgoing audio and releases its lease. Only a completed
+// add can take a new lease and enable a torrent URL.
+function showItem(deps: Session, opening: Opening, info: TorrentInfo, ready: boolean) {
+  opening.phase = ready ? 'ready' : 'preview'
+  opening.showToken()
+  deps.setInfo(info)
+  deps.setSelectedFile(chooseInitialFile(info, opening.file))
+  deps.setServerReady(ready)
+  opening.setLeaseHash(ready ? info.infoHash : '')
+}
+
+function loadStream(deps: Session, opening: Opening, result: SearchResult) {
+  const { privatePlayback, audioMode, setLoading, setError, t } = deps
+  const hash = result.infoHash
+  if (hash) {
+    streamMetadata(hash, privatePlayback).then(cached => {
+      if (!opening.cancelled && cached && opening.phase !== 'ready') showItem(deps, opening, cached, false)
+    }).catch(() => {}) // Preview only. The add is authoritative.
   }
-  const videoGeneration = audioMode ? null : deps.fileGeneration ?? 0
+
+  streamAdd(pickTorrentSource(result), audioMode ? 'audio' : 'video', hash, privatePlayback)
+    .then(info => {
+      // An abandoned add still needs a release to arm the server grace timer.
+      if (opening.cancelled) return releaseAbandoned(info.infoHash)
+      showItem(deps, opening, info, true)
+    })
+    .catch(err => {
+      if (opening.cancelled) return
+      opening.setAddFailedHash((hash ?? '').toLowerCase())
+      setError(err?.response?.data?.error || err.message || t('player.modal.streamStartFailed'))
+    })
+    .finally(() => { if (!opening.cancelled) setLoading(false) })
+}
+
+function loadCapabilities({ caps, setSubEnabled, setCaps }: Session, opening: Opening) {
+  subtitlesEnabled().catch(() => false).then(enabled => {
+    if (!opening.cancelled) setSubEnabled(enabled)
+  })
+  if (caps) return
+  if (cachedTranscodeCaps !== undefined) {
+    setCaps(cachedTranscodeCaps)
+    return
+  }
+  transcodeCapabilities()
+    .then(value => {
+      cachedTranscodeCaps = value
+      if (!opening.cancelled) setCaps(value)
+    })
+    .catch(() => { if (!opening.cancelled) setCaps(null) })
+}
+
+function openingFile(deps: Session, failedHash: string | null) {
+  const hash = deps.result?.infoHash?.toLowerCase()
+  if (hash && hash === failedHash && hash === deps.info?.infoHash.toLowerCase() && deps.selectedFile >= 0) {
+    return deps.selectedFile
+  }
+  return deps.initialFileIndex
+}
+
+function useTokenPublisher(setMediaToken: Setter<string>, videoGeneration: number | null) {
+  const published = useRef<string>()
+  const publish = useCallback((token: string) => {
+    if (videoGeneration !== null || token !== published.current) setMediaToken(token)
+    published.current = token
+  }, [setMediaToken, videoGeneration])
+  return { publish, published }
+}
+
+// During a warm hold only the pending slot receives the new credential.
+// If info arrives first, publish an empty token until the request finishes.
+// A retry of just the credential keeps the opening (and its lease) intact.
+function useSessionToken(deps: Session, key: string | null, addAttempt: number, warmHold: boolean) {
+  const { authEnabled, setMediaToken } = deps
+  const videoGeneration = deps.audioMode ? null : deps.fileGeneration ?? 0
+  const [failed, setFailed] = useState(false)
+  const [attempt, retry] = useState(0)
+  const pending = useRef<string | null>(null)
+  const hold = useRef(warmHold)
+  hold.current = warmHold
   useEffect(() => {
-    if (!result) return
+    pending.current = hold.current ? '' : null
+  }, [key, addAttempt])
+
+  const { publish, published } = useTokenPublisher(setMediaToken, videoGeneration)
+  useEffect(() => {
+    if (key === null) return
     let cancelled = false
-    setTokenFailed(false)
+    setFailed(false)
     const fresh = videoGeneration !== null
-    if (fresh || mediaTokenRenewalPending()) setMediaToken('')
-    fetchMediaToken({ fresh })
-      .then(token => {
-        if (cancelled) return
-        setMediaToken(token)
-        if (fresh && deps.authEnabled && !token) setTokenFailed(true)
-      })
-      .catch(() => { if (!cancelled) setTokenFailed(true) })
+    if (pending.current !== null) pending.current = ''
+    else if (fresh || published.current || mediaTokenRenewalPending()) publish('')
+    fetchMediaToken({ fresh }).then(token => {
+      if (cancelled) return
+      if (pending.current !== null) pending.current = token
+      else publish(token)
+      if (authEnabled && !token) setFailed(true)
+    }).catch(() => { if (!cancelled) setFailed(true) })
     return () => { cancelled = true }
-  }, [result?.infoHash, videoGeneration, tokenAttempt, deps.authEnabled])
+  }, [key, videoGeneration, addAttempt, attempt, authEnabled, publish, published])
 
-  // Add the torrent when modal opens
+  const showToken = () => {
+    if (pending.current !== null) publish(pending.current)
+    pending.current = null
+  }
+  const retryToken = () => {
+    // The click can remount a video before the fetch effect gets a turn.
+    if (pending.current === null) publish('')
+    retry(n => n + 1)
+  }
+  return { showToken, failed, retryToken }
+}
+
+// An index supplied by the provider belongs to the requested item. While
+// waiting for its first info, the displayed file list may still be A's.
+function selectRequestedFile(deps: Session, opening?: Opening) {
+  const { initialFileIndex: index, info, selectedFile } = deps
+  if (!opening || index === undefined || index < 0) return
+  if (opening.phase !== 'ready') opening.file = index
+  if (opening.phase === 'waiting' || !info || index >= info.files.length || index === selectedFile) return
+  deps.resetForFile?.(index)
+}
+
+function useOpening(deps: Session, key: string | null, showToken: () => void, state: OpeningState) {
+  const { addAttempt, pollHash } = state
+  const opening = useRef<Opening>()
+  // Sample selection, privacy and reset callbacks at open time. Changes to
+  // them within a torrent must not start another add.
+  const latest = useRef({ deps, state, showToken })
+  latest.current = { deps, state, showToken }
   useEffect(() => {
+    const { deps, state, showToken } = latest.current
+    const { result } = deps
     if (!result || !pickTorrentSource(result)) return
-
-    // Guard against a slow streamAdd from the PREVIOUS result resolving after
-    // we've switched to a new one — without it the old torrent's file list +
-    // thumbnails clobber the new video. Flipped by the cleanup below.
-    let cancelled = false
-
-    // warmHold: on a MUSIC track switch with the player already populated, do NOT
-    // unmount the UI (cover/seekbar/transport) nor cut the current audio — hold the
-    // old `info`/`selectedFile`/`serverReady` (streamURL derives from `info`, so
-    // the <video> stays on the current track) until the new one's streamMetadata/streamAdd
-    // resolves; then the switch is atomic. Without this the screen "flashed" (the
-    // "Connecting to swarm" overlay) on every track. AUDIO-only scope (video keeps the full
-    // reset, no regression); cold start (1st track) also resets normally.
-    const warmHold = everReadyRef.current && audioMode
-    streamAddDoneRef.current = false
-    const resultHash = (result.infoHash ?? '').toLowerCase()
-    const retrying = addFailedHash === resultHash
-    const sameInfo = !!info && !!resultHash && info.infoHash.toLowerCase() === resultHash
-    const openingFile = retrying && sameInfo && selectedFile >= 0 ? selectedFile : initialFileIndex
-    setAddFailedHash(null)
-    // A full reset tears the outgoing player down NOW, so its lease goes with
-    // it. A warm hold keeps the outgoing torrent playing with its lease until
-    // something moves the UI onto the new torrent: the metadata preview (see
-    // below), or the add's own resolution acquiring the new lease.
-    if (!warmHold) setLeaseHash('')
-
-    resetForNewResult(warmHold)
-    // Invalidate any in-flight progress poll from the previous hash right away —
-    // this effect runs before the poll effect below re-arms for the new hash.
-    pollHashRef.current = result.infoHash ?? ''
-
-    // Try the cached metadata first — if the server has seen this hash before,
-    // the file list + name appear instantly. streamAdd still kicks off in
-    // parallel to actually load the torrent client (required for playback).
-    if (result.infoHash) {
-      streamMetadata(result.infoHash, privateRef.current).then(cached => {
-        // streamAddDoneRef (not `info`): under warm hold the old `info` is still
-        // set, so the cache preview MUST be able to overwrite it; it just can't
-        // stomp on the authoritative streamAdd if that one already resolved.
-        if (cancelled || !cached || streamAddDoneRef.current) return
-        setInfo(cached)
-        setSelectedFile(chooseInitialFile(cached, openingFile))
-        // Readiness belongs to the torrent in `info`: the preview replaced it
-        // with one whose add has not resolved, so nothing may play it before
-        // the authoritative add does — that is also what takes its lease. On a
-        // full reset it is already false (no-op here).
-        setServerReady(false)
-        // The preview moves the UI onto the new torrent and, through serverReady,
-        // empties the <audio> URL, which stops the outgoing track (see
-        // SimpleAudioPlayer). Nobody plays it any more, so its lease goes now,
-        // whatever the add's outcome and order. On a full reset it was already
-        // released at the switch (no-op here).
-        if (warmHold) setLeaseHash('')
-      }).catch(() => {}) // cache probe only — streamAdd below is authoritative
+    const current: Opening = {
+      cancelled: false, phase: 'waiting', showToken,
+      file: openingFile(deps, state.addFailedHash),
+      setLeaseHash: state.setLeaseHash, setAddFailedHash: state.setAddFailedHash,
     }
+    opening.current = current
+    state.setAddFailedHash(null)
+    if (!state.warmHold) state.setLeaseHash('')
+    deps.resetForNewResult(state.warmHold)
+    pollHash.current = result.infoHash ?? ''
+    loadStream(deps, current, result)
+    loadCapabilities(deps, current)
+    return () => { current.cancelled = true }
+  }, [key, addAttempt, pollHash])
+  useEffect(() => {
+    selectRequestedFile(latest.current.deps, opening.current)
+  }, [deps.initialFileIndex])
+  return opening
+}
 
-    streamAdd(pickTorrentSource(result), audioMode ? 'audio' : 'video', result.infoHash, privateRef.current)
-      .then(t => {
-        // The player left while the add was in flight: the torrent became
-        // active with no lease ever taken — take+release one to arm the
-        // backend's grace timer instead of waiting for the idle reaper.
-        if (cancelled) { releaseAbandoned(t.infoHash); return }
-        streamAddDoneRef.current = true
-        setInfo(t)
-        setSelectedFile(chooseInitialFile(t, openingFile))
-        // Streamer now has the torrent active — unblock <video src>.
-        setServerReady(true)
-        // Only now is the torrent active, so only now can the viewer lease stick.
-        setLeaseHash(t.infoHash)
+type OpeningState = Pick<Opening, 'setLeaseHash' | 'setAddFailedHash'> & {
+  warmHold: boolean
+  addAttempt: number
+  addFailedHash: string | null
+  pollHash: React.MutableRefObject<string>
+}
+
+// Cinema ↔ Music on the same torrent: resend kind without resetting playback.
+// A failed re-send must leave the lease of the current player intact.
+function useStreamKind(deps: Session, opening: React.MutableRefObject<Opening | undefined>) {
+  const { result, audioMode, initialFileIndex, setInfo, setSelectedFile, setError, t, privatePlayback } = deps
+  const displayedHash = deps.info?.infoHash
+  const previous = useRef(audioMode)
+  useEffect(() => {
+    const changed = previous.current !== audioMode
+    previous.current = audioMode
+    const current = opening.current
+    if (!changed || !result?.infoHash || !current || result.infoHash !== displayedHash) return
+    let cancelled = false
+    streamAdd(pickTorrentSource(result), audioMode ? 'audio' : 'video', result.infoHash, privatePlayback)
+      .then(info => {
+        if (cancelled || current.cancelled) return
+        current.phase = 'ready'
+        current.showToken()
+        setInfo(info)
+        setSelectedFile(cur => (cur >= 0 ? cur : chooseInitialFile(info, initialFileIndex)))
+        current.setLeaseHash(info.infoHash)
       })
       .catch(err => {
-        if (cancelled) return
-        setAddFailedHash((result.infoHash ?? '').toLowerCase())
-        // The lease is not touched here: under a warm hold the outgoing torrent
-        // keeps playing with its lease unless its preview already moved the UI (that
-        // release happened in the preview); a full reset released it at the switch.
-        setError(err?.response?.data?.error || err.message || t('player.modal.streamStartFailed'))
-      })
-      .finally(() => { if (!cancelled) setLoading(false) })
-
-    // Check whether subtitles backend is configured
-    subtitlesEnabled().then(v => { if (!cancelled) setSubEnabled(v) }).catch(() => { if (!cancelled) setSubEnabled(false) })
-    // Cache transcode capabilities once per browser session — used by HEVC auto-fallback decision.
-    if (!caps) {
-      if (cachedTranscodeCaps !== undefined) {
-        setCaps(cachedTranscodeCaps)
-      } else {
-        transcodeCapabilities()
-          .then(c => { cachedTranscodeCaps = c; if (!cancelled) setCaps(c) })
-          .catch(() => { if (!cancelled) setCaps(null) })
-      }
-    }
-
-    return () => { cancelled = true }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result?.infoHash, addAttempt])
-
-  // Cinema ↔ Music on the same torrent: re-sends kind to the backend without restarting
-  // the whole player (the effect above omits audioMode on purpose).
-  useEffect(() => {
-    if (!result?.infoHash || !everReadyRef.current) {
-      prevAudioModeRef.current = audioMode
-      return
-    }
-    if (prevAudioModeRef.current === audioMode) return
-    prevAudioModeRef.current = audioMode
-    let cancelled = false
-    streamAdd(pickTorrentSource(result), audioMode ? 'audio' : 'video', result.infoHash, privateRef.current)
-      .then(t => {
-        if (cancelled) return
-        streamAddDoneRef.current = true
-        setInfo(t)
-        setSelectedFile(cur => (cur >= 0 ? cur : chooseInitialFile(t, initialFileIndex)))
-        // Same hash → React bails out on the identical state and the lease
-        // stays; this only re-acquires when the lease was somehow missing.
-        setLeaseHash(t.infoHash)
-      })
-      .catch(err => {
-        // Deliberately NOT touching leaseHash: the player keeps playing in the
-        // previous mode, so a failed re-send must not release the lease of a
-        // torrent still being watched.
-        if (!cancelled) setError(err?.response?.data?.error || err.message || t('player.modal.streamStartFailed'))
+        if (!cancelled && !current.cancelled) setError(err?.response?.data?.error || err.message || t('player.modal.streamStartFailed'))
       })
     return () => { cancelled = true }
-  }, [audioMode, result?.infoHash, initialFileIndex, result, t])
+  }, [audioMode, result, initialFileIndex, t, privatePlayback, opening, setInfo, setSelectedFile, setError, displayedHash])
+}
 
-  // Marks that the player already rendered a track in this instance → enables the warm
-  // hold (track switch without unmounting the UI) on subsequent switches.
-  useEffect(() => {
-    if (info && selectedFile >= 0) everReadyRef.current = true
-  }, [info, selectedFile])
-
-  // Poll progress every 2s while modal is open for active (incomplete) torrents.
-  // Local files and already-complete torrents never change download progress.
-  const activeHash = info?.infoHash ?? ''
-  const shouldPollInfo = !!activeHash && !isLocalHash(activeHash) && (info?.progress ?? 0) < 1
-    && activeHash.toLowerCase() !== addFailedHash
-  useEffect(() => {
-    pollHashRef.current = activeHash
-  }, [activeHash])
+function useStreamProgress(deps: Session, pollHash: React.MutableRefObject<string>, failedHash: string | null) {
+  const { info, privatePlayback, setInfo } = deps
+  const hash = info?.infoHash ?? ''
+  const enabled = !!hash && !isLocalHash(hash) && (info?.progress ?? 0) < 1 && hash.toLowerCase() !== failedHash
+  useEffect(() => { pollHash.current = hash }, [hash, pollHash])
   useVisiblePolling(() => {
-    if (!activeHash) return
-    const hash = activeHash
-    return streamInfo(hash, privateRef.current)
+    if (!hash) return
+    return streamInfo(hash, privatePlayback)
       .then(latest => {
-        if (pollHashRef.current !== hash) return
-        setInfo(latest)
+        if (pollHash.current === hash) setInfo(latest)
       })
       .catch(() => {})
-  }, 2000, shouldPollInfo)
+  }, 2000, enabled)
+}
 
-  // Viewer lease (see useViewerLease): acquired ONLY when the authoritative
-  // streamAdd makes the torrent active (`leaseHash`), held while it is open,
-  // and released on hash change, player unmount and pagehide. The backend
-  // keeps the torrent alive while ≥1 viewer holds a lease and drops a
-  // stream-only torrent shortly after the LAST viewer leaves.
+export function useStreamSession(deps: Session) {
+  const { result } = deps
+  const key = result ? result.infoHash || pickTorrentSource(result) : null
+  const warmHold = deps.audioMode && !!deps.info && deps.selectedFile >= 0
+  // An add can fail before a torrent URL has a hash (''). Only null means success.
+  const [addFailedHash, setAddFailedHash] = useState<string | null>(null)
+  const [addAttempt, setAddAttempt] = useState(0)
+  const [leaseHash, setLeaseHash] = useState('')
+  const pollHash = useRef('')
+  const { showToken, failed, retryToken } = useSessionToken(deps, key, addAttempt, warmHold)
+  const opening = useOpening(deps, key, showToken, {
+    warmHold, addAttempt, addFailedHash, setAddFailedHash, setLeaseHash, pollHash,
+  })
+  useStreamKind(deps, opening)
+  useStreamProgress(deps, pollHash, addFailedHash)
   useViewerLease(leaseHash)
 
-  // <video> onPlaying: marks `blessed` (1st gesture-started playback on
-  // iOS) ONCE and logs it. From then on auto-advance may play programmatically —
-  // Apple's per-element grant survives the src-swap ("Auto-play restrictions are
-  // granted on a per-element basis" + "change the source... instead of creating
-  // multiple media elements"). Idempotent: onPlaying fires on every resume.
-  const handlePlaybackStarted = () => {
-    if (blessed) return
-    clientLog('info', 'player', 'blessed: 1st playback started (auto-advance unlocked)', {})
-    setBlessed(true)
+  const retrySession = () => {
+    if (addFailedHash !== null) setAddAttempt(n => n + 1)
+    else retryToken()
   }
-
-  return { handlePlaybackStarted, retrySession, tokenError: tokenFailed ? t('player.modal.streamStartFailed') : '' }
+  const handlePlaybackStarted = () => {
+    if (deps.blessed) return
+    clientLog('info', 'player', 'blessed: 1st playback started (auto-advance unlocked)', {})
+    deps.setBlessed(true)
+  }
+  return { handlePlaybackStarted, retrySession, tokenError: failed ? deps.t('player.modal.streamStartFailed') : '' }
 }

@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { useAuthOptional } from '../../auth/AuthContext'
 import { withToken } from '../../api/http'
 import { isLocalHash, parseLocalHash, streamFileURL, type TorrentInfo } from '../../api/client'
 
@@ -6,10 +7,12 @@ import { isLocalHash, parseLocalHash, streamFileURL, type TorrentInfo } from '..
 export function computeAudioDirectUrl(
   info: TorrentInfo | null,
   selectedFile: number,
-  mediaToken: string,
+  // null is explicitly public. An empty string still waits for a credential.
+  credential: string | null,
   serverReady: boolean,
 ): string {
-  if (!info || selectedFile < 0 || !mediaToken) return ''
+  if (!info || selectedFile < 0 || credential === '') return ''
+  const mediaToken = credential ?? ''
   const hash = info.infoHash
   if (isLocalHash(hash)) {
     const loc = parseLocalHash(hash)
@@ -38,8 +41,9 @@ export function useAudioDirectUrl(
   mediaToken: string,
   serverReady: boolean,
 ): string {
+  const credential = useAuthOptional()?.enabled === false ? null : mediaToken
   return useMemo(
-    () => computeAudioDirectUrl(info, selectedFile, mediaToken, serverReady),
-    [info, selectedFile, mediaToken, serverReady],
+    () => computeAudioDirectUrl(info, selectedFile, credential, serverReady),
+    [info, selectedFile, credential, serverReady],
   )
 }
