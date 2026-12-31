@@ -111,6 +111,8 @@ func Search(client *jackett.Client, store *history.Store, favs *streamer.Favorit
 		search := client.SearchContext
 		if c.Query("seriesPreview") == "1" { // the value edges relay
 			search = seriesPreviewSearch(client)
+		} else if c.Query("partial") == "1" {
+			search = partialSearch(client)
 		}
 		liveResults, liveErr := search(c.Request.Context(), query, c.Query("category"), indexers)
 		saveHistory(store, query, liveResults, userID, liveErr, c)
@@ -134,8 +136,8 @@ func Search(client *jackett.Client, store *history.Store, favs *streamer.Favorit
 
 const tvCategory = "5000" // Torznab: TV and all of its subcategories
 
-// One preview runs a search per season: a slow indexer must not hold it up.
-var seriesPreviewLimits = jackett.Limits{Each: 15 * time.Second, Total: 40 * time.Second}
+// Someone is waiting for the answer: a slow indexer must not hold it up.
+var partialLimits = jackett.Limits{Each: 15 * time.Second, Total: 40 * time.Second}
 
 // seriesPreviewSearch asks each TV indexer and settles for those that answer
 // in time.
@@ -144,7 +146,16 @@ func seriesPreviewSearch(client *jackett.Client) func(context.Context, string, s
 		if category == "" {
 			category = tvCategory
 		}
-		return client.Collect(ctx, query, category, indexers, seriesPreviewLimits)
+		return client.Collect(ctx, query, category, indexers, partialLimits)
+	}
+}
+
+// partialSearch settles for the indexers that answer in time. The result may
+// miss some: only for callers that show it, never to conclude that a release
+// is gone or new.
+func partialSearch(client *jackett.Client) func(context.Context, string, string, []string) ([]jackett.Result, error) {
+	return func(ctx context.Context, query, category string, indexers []string) ([]jackett.Result, error) {
+		return client.Collect(ctx, query, category, indexers, partialLimits)
 	}
 }
 

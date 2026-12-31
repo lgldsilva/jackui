@@ -250,7 +250,7 @@ export function useChatSession({
       extraAliases: applied.extraAliases,
       chosen: resolved.chosen,
       candidates: resolved.candidates,
-      search: (q, signal) => searchTorrents(q, ['all'], 'all', undefined, signal),
+      search: (q, signal) => searchTorrents(q, ['all'], 'all', undefined, signal, true),
       signal: ctx.controller.signal,
       stillValid: ctx.stillValid,
     })

@@ -146,8 +146,11 @@ export const searchTorrents = async (
   category: string,
   audio?: AudioSearchPrefs,
   signal?: AbortSignal,
+  // Settle for the sources that answer in time, instead of failing with the slowest.
+  partial = false,
 ): Promise<SearchResult[]> => {
   const params = new URLSearchParams({ q })
+  if (partial) params.set('partial', '1')
   if (indexers.length > 0 && indexers[0] !== 'all') {
     params.set('indexers', indexers.join(','))
   }

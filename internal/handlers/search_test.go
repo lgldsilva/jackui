@@ -210,3 +210,24 @@ func TestSearch_SeriesPreviewAsksEachIndexerForTV(t *testing.T) {
 		t.Fatalf("asked %v", asked)
 	}
 }
+
+// Jackett's own "all" search answers nothing when one source is broken.
+func TestSearch_PartialKeepsWhatTheOtherSourcesFound(t *testing.T) {
+	client := mockJackettClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "torznab"):
+			_, _ = w.Write([]byte(`<indexers><indexer id="good" configured="true"><title>Good</title></indexer><indexer id="bad" configured="true"><title>Bad</title></indexer></indexers>`))
+		case strings.Contains(r.URL.Path, "/indexers/good/"):
+			_, _ = w.Write([]byte(`{"Results":[{"Title":"` + r.URL.Query().Get("Category[]") + `Movie 2002"}]}`))
+		default:
+			http.Error(w, "redirected to another domain", http.StatusBadRequest)
+		}
+	})
+	router := gin.New()
+	router.GET("/api/search", Search(client, nil, nil, nil))
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest("GET", "/api/search?q=Movie&partial=1", nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"Movie 2002"`) {
+		t.Fatalf("status %d, body %s", w.Code, w.Body)
+	}
+}
