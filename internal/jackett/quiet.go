@@ -24,6 +24,13 @@ type quietState struct {
 type quietIndexers struct {
 	mu    sync.Mutex
 	state map[string]quietState
+	gen   int // the Jackett these belong to
+}
+
+func (q *quietIndexers) generation() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.gen
 }
 
 func (q *quietIndexers) skip(id string) bool {
@@ -32,10 +39,14 @@ func (q *quietIndexers) skip(id string) bool {
 	return time.Now().Before(q.state[id].until)
 }
 
-// record takes what one search saw: whether each indexer ran out of time.
-func (q *quietIndexers) record(started time.Time, late map[string]bool) {
+// record takes what one search saw: whether each indexer ran out of time. An
+// error is an answer too: it does not hold the search up.
+func (q *quietIndexers) record(gen int, started time.Time, late map[string]bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if gen != q.gen {
+		return
+	}
 	if q.state == nil {
 		q.state = map[string]quietState{}
 	}
@@ -62,4 +73,5 @@ func (q *quietIndexers) clear() {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.state = nil
+	q.gen++
 }

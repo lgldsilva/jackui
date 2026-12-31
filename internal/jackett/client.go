@@ -29,6 +29,7 @@ const (
 	// "Jackett has N trackers but JackUI only shows ~7" bug. A modest cap keeps
 	// Jackett responsive so even slow private trackers finish inside the timeout.
 	maxConcurrentIndexerSearches = 12
+	defaultIndexerTimeout        = 30 * time.Second
 
 	// Response size caps. Jackett usually runs on the user's LAN, but it is
 	// still an external process — a crashed or misbehaving instance must not
@@ -578,7 +579,7 @@ func (c *Client) StreamSearch(
 	onHit func(IndexerHit),
 ) error {
 	if perIndexerTimeout == 0 {
-		perIndexerTimeout = 30 * time.Second
+		perIndexerTimeout = defaultIndexerTimeout
 	}
 	targets, err := c.searchTargets(ctx, indexers)
 	if err != nil {

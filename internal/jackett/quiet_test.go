@@ -89,6 +89,11 @@ func TestCollectForgetsAnIndexerThatAnswersAgain(t *testing.T) {
 	q, client := newQuietJackett(t)
 	collect(t, client)
 	collect(t, client)
+	q.take("slow")
+	collect(t, client)
+	if n := q.take("slow"); n != 0 {
+		t.Fatalf("slow was asked %d times, want it skipped first", n)
+	}
 	q.setMute()
 	collect(t, client, "slow")
 	q.take("slow")
@@ -109,10 +114,58 @@ func TestCollectBlamesNoIndexerWhenMostAreSilent(t *testing.T) {
 	}
 }
 
+// One bad moment, an answer, another bad moment: not two in a row, even when
+// the answer came while the others were silent.
+func TestCollectCountsOnlySilenceInARow(t *testing.T) {
+	q, client := newQuietJackett(t)
+	collect(t, client)
+	q.setMute("fast", "other")
+	collect(t, client)
+	q.setMute("slow")
+	collect(t, client)
+	q.take("slow")
+	collect(t, client)
+	if n := q.take("slow"); n != 1 {
+		t.Fatalf("slow was asked %d times, want 1", n)
+	}
+}
+
+// Most indexers do not even get their turn when Jackett hangs.
+func TestCollectBlamesNoIndexerWhenJackettHangs(t *testing.T) {
+	var mu sync.Mutex
+	asked := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/indexers/all/") {
+			_, _ = fmt.Fprint(w, "<indexers>")
+			for i := range 60 {
+				_, _ = fmt.Fprintf(w, `<indexer id="i%d" configured="true"/>`, i)
+			}
+			_, _ = fmt.Fprint(w, "</indexers>")
+			return
+		}
+		mu.Lock()
+		asked[r.URL.Path]++
+		mu.Unlock()
+		<-r.Context().Done()
+	}))
+	t.Cleanup(srv.Close)
+	client := New(srv.URL, "test")
+	for range 3 {
+		_, _ = client.Collect(t.Context(), "Show", "", nil, Limits{Each: 60 * time.Millisecond, Total: 150 * time.Millisecond})
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	client.quiet.mu.Lock()
+	defer client.quiet.mu.Unlock()
+	if len(asked) == 0 || len(client.quiet.state) != 0 {
+		t.Fatalf("%d indexers blamed, %d asked", len(client.quiet.state), len(asked))
+	}
+}
+
 func TestQuietIndexers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var q quietIndexers
-		late := func(id string, started time.Time) { q.record(started, map[string]bool{id: true}) }
+		late := func(id string, started time.Time) { q.record(q.generation(), started, map[string]bool{id: true}) }
 		start := time.Now()
 		late("a", start)
 		late("a", start) // the same slow moment, seen by a parallel search
@@ -132,16 +185,18 @@ func TestQuietIndexers(t *testing.T) {
 		if !q.skip("a") {
 			t.Fatal("still silent: skipped again at once")
 		}
-		q.record(time.Now(), map[string]bool{"a": false})
+		q.record(q.generation(), time.Now(), map[string]bool{"a": false})
 		if q.skip("a") {
 			t.Fatal("it answered")
 		}
 		late("a", time.Now())
 		time.Sleep(time.Second)
 		late("a", time.Now())
+		old := q.generation()
 		q.clear()
-		if q.skip("a") {
-			t.Fatal("another Jackett starts clean")
+		q.record(old, time.Now(), map[string]bool{"a": true})
+		if q.skip("a") || len(q.state) != 0 {
+			t.Fatal("another Jackett starts clean, whatever an older search saw")
 		}
 	})
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 )
 
@@ -39,6 +40,10 @@ func (c *Client) Collect(ctx context.Context, query, category string, indexers [
 	found := []Result{}
 	answered := false
 	var failures []error
+	if limits.Each == 0 {
+		limits.Each = defaultIndexerTimeout
+	}
+	gen := c.quiet.generation()
 	targets, err := c.searchTargets(limited, indexers)
 	if err != nil {
 		return nil, err
@@ -52,9 +57,12 @@ func (c *Client) Collect(ctx context.Context, query, category string, indexers [
 	c.searchEach(limited, query, category, targets, limits.Each, func(hit IndexerHit) {
 		if hit.Err != nil {
 			failures = append(failures, hit.Err)
-			if hit.Duration >= limits.Each {
+			switch {
+			case hit.Duration >= limits.Each:
 				late[hit.IndexerID] = true
 				silent++
+			case limited.Err() == nil:
+				late[hit.IndexerID] = false
 			}
 			return
 		}
@@ -63,9 +71,10 @@ func (c *Client) Collect(ctx context.Context, query, category string, indexers [
 		found = append(found, hit.Results...)
 	})
 	// With most of them silent the trouble is Jackett or the network.
-	if 2*silent <= len(targets) {
-		c.quiet.record(started, late)
+	if 2*silent > len(late) {
+		maps.DeleteFunc(late, func(_ string, isLate bool) bool { return isLate })
 	}
+	c.quiet.record(gen, started, late)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
