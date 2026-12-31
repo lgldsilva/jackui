@@ -30,6 +30,9 @@ func TestApplyChatEnv(t *testing.T) {
 }
 
 func TestApplyChatEnvOwnProvider(t *testing.T) {
+	for _, k := range []string{"BASE_URL", "MODEL", "API_KEY"} {
+		t.Setenv("JACKUI_CHAT_AI_"+k, "")
+	}
 	cfg := &Config{}
 	applyChatEnv(cfg)
 	if cfg.ChatAI.Set() {
@@ -47,5 +50,14 @@ func TestApplyChatEnvOwnProvider(t *testing.T) {
 	}
 	if got := ActiveEnvOverrides()["JACKUI_CHAT_AI_API_KEY"]; got == "" || got == "k" {
 		t.Fatalf("key must be reported masked, got %q", got)
+	}
+}
+
+func TestApplyChatEnvKeepsABrokenURLVisible(t *testing.T) {
+	t.Setenv("JACKUI_CHAT_AI_BASE_URL", "/")
+	cfg := &Config{}
+	applyChatEnv(cfg)
+	if !cfg.ChatAI.Set() {
+		t.Fatal("a broken URL must not read as \"nothing set\"")
 	}
 }

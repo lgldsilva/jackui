@@ -63,3 +63,15 @@ func TestNewChatWithoutUsableProvider(t *testing.T) {
 		}
 	}
 }
+
+func TestNewChatDoesNotFollowRedirects(t *testing.T) {
+	called := false
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
+	defer other.Close()
+	own := httptest.NewServer(http.RedirectHandler(other.URL, http.StatusTemporaryRedirect))
+	defer own.Close()
+	c := NewChat(config.ChatAIConfig{BaseURL: own.URL, Model: "m", APIKey: "k"}, nil)
+	if _, err := c.Interpret(context.Background(), "tenho Duna?", nil); err == nil || called {
+		t.Fatalf("err=%v, message sent elsewhere=%v", err, called)
+	}
+}

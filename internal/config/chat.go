@@ -17,12 +17,22 @@ type ChatAIConfig struct {
 // seen as a mistake and not as "use the title chain".
 func (c ChatAIConfig) Set() bool { return c != ChatAIConfig{} }
 
+// trimURL drops the final slashes but keeps "/" itself, which NewChat refuses:
+// emptied, a broken URL would read as "nothing set".
+func trimURL(v string) string {
+	v = strings.TrimSpace(v)
+	if t := strings.TrimRight(v, "/"); t != "" {
+		return t
+	}
+	return v
+}
+
 func applyChatEnv(cfg *Config) {
 	if b, ok := envBool("JACKUI_CHAT_ENABLED"); ok {
 		cfg.ChatEnabled = b
 	}
 	cfg.ChatAI = ChatAIConfig{
-		BaseURL: strings.TrimRight(strings.TrimSpace(os.Getenv("JACKUI_CHAT_AI_BASE_URL")), "/"),
+		BaseURL: trimURL(os.Getenv("JACKUI_CHAT_AI_BASE_URL")),
 		Model:   strings.TrimSpace(os.Getenv("JACKUI_CHAT_AI_MODEL")),
 		APIKey:  strings.TrimSpace(os.Getenv("JACKUI_CHAT_AI_API_KEY")),
 	}
