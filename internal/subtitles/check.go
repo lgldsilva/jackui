@@ -173,8 +173,10 @@ func episodeOf(name string) episodeMarker {
 		}
 		if valid {
 			found, seen = mark, true
+			unread += name[:m[0]] + "|"
+		} else {
+			unread += name[:m[1]]
 		}
-		unread += name[:m[0]] + "|"
 		name = name[m[1]:]
 	}
 	if seen && continuation.MatchString(name) || looseSeason.MatchString(unread+name) {

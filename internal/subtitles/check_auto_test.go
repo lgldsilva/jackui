@@ -125,6 +125,34 @@ func TestAutoDoesNotRejectMatchingNameWithAbsoluteMetadata(t *testing.T) {
 	}
 }
 
+func TestAutoDoesNotRejectSeasonAndCodecWithAbsoluteMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		name, file, release string
+	}{
+		{"file_x265", "Anime - 2nd Season - 01.x265.pt.srt", "Anime WEB-DL"},
+		{"file_x264", "Anime - Temporada 2 E 01.x264.pt.srt", "Anime WEB-DL"},
+		{"release_x265", "Anime.pt.srt", "Anime - 2ª Temporada - 01.x265.pt.srt"},
+		{"release_x264", "Anime.pt.srt", "Anime.Temporada.2.01.x264.srt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPipeFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+				body := searchPayload("pt", 83, tc.file)
+				attrs := body["data"].([]any)[0].(map[string]any)["attributes"].(map[string]any)
+				attrs["release"] = tc.release
+				attrs["feature_details"] = map[string]int{"season_number": 1, "episode_number": 13}
+				writeJSON(w, body)
+			})
+			f.meta.name = "Anime.S02E01.mkv"
+			f.a.StartTorrent(f.meta, f.hash, 0)
+			st := waitForFakeStatus(t, f, 0)
+			row := f.fdb.snapshot(f.key, 0)
+			if st.Status != StatusReady || st.FileID != "83" || row == nil || row.Status != StatusReady || row.Reason != "" {
+				t.Fatalf("ambiguous season+codec rejected: status=%+v row=%+v", st, row)
+			}
+		})
+	}
+}
+
 func TestAutoPublicStartJoinsPrivateDownload(t *testing.T) {
 	started, release := make(chan struct{}, 1), make(chan struct{})
 	f := newPipeFixture(t, func(w http.ResponseWriter, _ *http.Request) {

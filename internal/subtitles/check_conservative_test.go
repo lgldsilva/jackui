@@ -176,3 +176,31 @@ func TestCheckTwoNumberingsProveNothing(t *testing.T) {
 		t.Errorf("season in words beside a full mark got %+v, want S02E05", mark)
 	}
 }
+
+func TestCheckSeasonBesideCodecStillAmbiguous(t *testing.T) {
+	text := vttFromCues("Olá!")
+	names := []string{
+		"Anime - 2nd Season - 01.x265.pt.srt",
+		"Anime - Temporada 2 E 01.x264.pt.srt",
+		"Anime.Temporada.2.01.x264.srt",
+		"Anime - 2ª Temporada - 01.x265.pt.srt",
+		"Anime - 2nd Season - 01.x264.pt.srt",
+		"Anime - Temporada 2 E 01.x265.pt.srt",
+	}
+	for _, name := range names {
+		if mark := episodeOf(name); !mark.ambiguous {
+			t.Errorf("episodeOf(%q) = %+v, want ambiguous", name, mark)
+		}
+		for _, target := range []CheckTarget{
+			{Video: "Anime.S02E01.mkv", FileName: name, Release: "Anime WEB-DL", Season: 1, Episode: 13},
+			{Video: "Anime.S02E01.mkv", FileName: "Anime.pt.srt", Release: name, Season: 1, Episode: 13},
+		} {
+			if got := Check(text, target); got.Video != unknown {
+				t.Errorf("file=%q release=%q got %q, want unknown", target.FileName, target.Release, got.Video)
+			}
+		}
+	}
+	if mark := episodeOf("Anime.S02E01.x264.srt"); mark != (episodeMarker{season: 2, episode: 1}) {
+		t.Errorf("explicit mark before codec got %+v, want S02E01", mark)
+	}
+}
