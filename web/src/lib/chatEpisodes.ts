@@ -21,7 +21,11 @@ const COUNTED = 'epis[oó]dios|episodes|eps|especiais|specials|ovas|filmes|movie
 const COUNT_RE = new RegExp(String.raw`(?:^|[^a-z0-9])\d{1,3}[._\s]*(?:${COUNTED})(?=$|[^a-z0-9])(?![._\s-]*\d)`, 'gi')
 // "10 de 10 episódios", "10/10": all of them. "05/12" is still the fifth, and
 // "Episódio 10 de 10" the tenth.
-const FULL_COUNT_RE = /(?:^|[^a-z0-9])((?:epis[oó]dio|episode|ep?)[._\s]*)?(\d{1,3})[._\s]?(?:de|of|\/)[._\s]?\2(?:[._\s](?:epis[oó]dios|episodes|eps))?(?=$|[^a-z0-9])/gi
+const FULL_COUNT_RE = /(?:^|[^a-z0-9])((?:epis[oó]dio|episode|ep?)[._\s]*)?(\d{1,3})[._\s]?(?:de|of|\/)[._\s]?\2([._\s](?:epis[oó]dios|episodes|eps))?(?=$|[^a-z0-9])/gi
+// After "10 de 10": a video file, or the name of an episode, is the tenth alone.
+const VIDEO_FILE_RE = /\.(?:mkv|mp4|avi|m4v|ts|webm|mov|wmv)$/i
+const EPISODE_NAME_RE = /^[._\s]*-[._\s]*(?!(?:complet|season|temporada|dubla|legenda|nacional|remaster|portugu|ingl[eê]s|english|[aá]udio|dvd|[xh]26)|(?:dual|dub|dubbed|leg|multi|blu|bluray|b[dr]rip|web|webrip|webdl|hdtv|hdrip|remux|extended|unrated|imax|uhd|hdr|hevc|avc|av1|aac|ac3|ddp?|dts|truehd|atmos|pt|br|en|amzn|nf|dsnp|hmax|max)(?![a-zà-ÿ]))[a-zà-ÿ]{2}/i
+const isOneEpisode = (after: string) => VIDEO_FILE_RE.test(after) || EPISODE_NAME_RE.test(after)
 // "1 a 10 episódios": which ones, so they are rewritten the way ranges are read.
 const COUNTED_RANGE_RE = /(^|[^a-z0-9])(\d{1,3})(?:[._\s]?-[._\s]?|[._\s](?:ao?|to|at[eé])[._\s])(\d{1,3})[._\s]*(?:epis[oó]dios|episodes|eps)(?=$|[^a-z0-9])/gi
 // What comes before a number that is still a season: "Temporada |2", "S01-|10",
@@ -87,16 +91,19 @@ function spaceOpening(name: string): string {
 // Sizes, codecs and audio channels, whose numbers are not seasons or episodes.
 // Runs while the dots are there: "5.1" would become two numbers.
 function stripMeasures(name: string): string {
-  return [
+  const plain = [
     DIMENSION_RE, CH_LAYOUT_RE, BARE_LAYOUT_RE, DEC_UNIT_RE, INT_UNIT_RE, RESOLUTION_RE,
     CODEC_RE, AUDIO_CODEC_CH_RE, DISC_FORMAT_RE,
   ].reduce((rest, re) => rest.replace(re, ' '), spaceOpening(name))
+  return spellSeasons(plain)
     // "Temporada 2 - 24 Episódios" is a season and how many it has.
     .replace(COUNTED_RANGE_RE, (all: string, before: string, first: string, last: string, at: number, text: string) => {
       const ofSeason = SEASON_BEFORE_RE.test(text.slice(Math.max(0, at - 60), at) + before)
       return ofSeason || Number(first) >= Number(last) ? all : `${before}eps ${first}-${last} `
     })
-    .replace(FULL_COUNT_RE, (all, word) => (word ? all : ' '))
+    .replace(FULL_COUNT_RE, (all: string, word: string | undefined, _n: string, counted: string | undefined, at: number, text: string) => (
+      word || (!counted && isOneEpisode(text.slice(at + all.length))) ? all : ' '
+    ))
     // Twice: in "24 Episódios - 4 DVDs" the second count hides the first.
     .replace(COUNT_RE, ' ').replace(COUNT_RE, ' ')
 }
@@ -133,7 +140,7 @@ function spellSeasons(name: string): string {
 const oneSpace = (text: string) => text.replace(/\s+/g, ' ')
 
 function plainNumbers(name: string): string {
-  return oneSpace(normalizeSeparators(stripMeasures(spellSeasons(name.replace(/[–—]/g, '-'))), true))
+  return oneSpace(normalizeSeparators(stripMeasures(name.replace(/[–—]/g, '-')), true))
     .replace(SPACED_EPISODE_RE, (_, a, b) => `${a ?? b} E`)
     .replace(/ ?[,&+] ?/g, ',')
     // "S04 - 1ª Parte": the part is no episode.

@@ -1346,6 +1346,13 @@ describe('what one name proves is not lost beside another', () => {
     expect(run({ about: '', intent: { title: 'Stranger Things', kind: 'tv', season: 4 }, first: '', releases: [tv(name, 40)] }).serve).toHaveLength(1)
   })
 
+  it.each([
+    'Severance S02 - 10 de 10 - Cold Harbor 1080p WEB-DL.mkv', 'Severance S02 - 10 of 10 - Cold Harbor 1080p WEB-DL.mkv', 'Severance S02 – 10 de 10 – Cold Harbor 1080p WEB-DL', 'Severance S02 10 de 10 1080p WEB-DL.mkv',
+  ])('the last episode never beats the season: %s', name => {
+    allAre(firsts({ title: 'Severance', season: 2 }, [tv(name, 40), tv('Severance.S02.COMPLETE.1080p.WEB-DL', 5)]), 'Severance.S02.COMPLETE.1080p.WEB-DL')
+    expect(run({ about: '', intent: { title: 'Severance', kind: 'tv', season: 2 }, first: '', releases: [tv(name, 40)] }).serve).toHaveLength(0)
+  })
+
   it('a dotted title excuses only itself, whatever the range', () => {
     for (const prefix of ['', '[GROUP] ', '[WEB-DL] ', '(Pack) ', '[A][B].', 'www.site.com - ', ' ']) for (const title of ['9.1.1', '9-1-1', '9 1 1']) for (const range of ['[1-9]', '[01-09]', '[1]', '[9]', '1-9', '1 a 9', 'Part 1']) {
       const name = `${prefix}${title}.S02.${range}.1080p.WEB-DL`

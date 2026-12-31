@@ -580,7 +580,7 @@ describe('packs of several seasons', () => {
     'Temporadas 1, 2 e 3', 'Temporadas 1, 2, 3', 'Temporada 1, 2 e 3', 'Season 1, 2 & 3', 'Season 1 & 2 & 3', 'Seasons 1 & 2 & 3', 'Season 1 + 2 + 3', 'Seasons 1, 2 and 3', 'Temporada 1 e 2 e 3',
     '1ª, 2ª e 3ª Temporadas', '1ª, 2ª & 3ª Temporadas', 'S01, S02 e S03', 'S01+S02+S03', 'S01 & S02 & S03', 'S01 e 02 e 03', 'Temporadas 1 a 2 e 3',
   ]
-  const ENDINGS = ['', ' Completas', ' - 72 Episódios', ' - 72 eps', ' (72 Episódios)', ' 72 Episodes', ' - Dual Áudio 5.1', ' - 3 DVDs']
+  const ENDINGS = ['', ' Completas', ' - 72 Episódios', ' - 72 eps', ' (72 Episódios)', ' 72 Episodes', ' - Dual Áudio 5.1', ' - 3 DVDs', ' - 5.1 Dual Áudio', ' - 10 bits', ' - 2.0', ' - H 264']
 
   const DASHES = ['-', '–', '—']
   const names = (form: string) => ['', '- '].flatMap(lead => ENDINGS.map(ending => `Friends ${lead}${form}${ending} 1080p`))
@@ -593,6 +593,23 @@ describe('packs of several seasons', () => {
   it.each(FORMS)('%s', form => {
     expect(names(form).filter(name => fits(name, [1, 2, 3]).includes('no')), 'lost').toEqual([])
     expect(names(form).filter(name => fits(name, [4, 7]).some(fit => fit !== 'no')), 'offered').toEqual([])
+  })
+
+  it.each([
+    'S02 - 10 de 10 - Cold Harbor 1080p WEB-DL.mkv', 'S02 - 10 of 10 - Cold Harbor 1080p WEB-DL.mkv', 'S02 - 10/10 - Cold Harbor.mkv', 'S02 - 10 de 10 [1080p].mkv', 'S02 - 10 de 10.mp4',
+    'S02 - 10 de 10 - Cold Harbor 1080p WEB-DL', 'Temporada 2 - 10 de 10 - Cold Harbor', 'S02 - 10 de 10 - Legacy', 'S02 - 10 de 10 - Endings', 'S02 - 10 de 10 - Maximum', 'S02 - 10 de 10 - Água',
+  ])('the last episode is only itself: %s', form => {
+    for (const dash of DASHES) {
+      const name = `Friends ${form}`.replaceAll(' - ', ` ${dash} `)
+      expect(fits(name, [2]).slice(1), name).toEqual(['no', 'no'])
+      expect(libraryFit(name, { title: 'Friends', year: 0, season: 2, episode: 10 })).not.toBe('no')
+    }
+  })
+
+  it.each([
+    'S02 - 10 de 10 episódios.mkv', 'S02 - 10 de 10 episódios - Dublado', 'S02 - 10 de 10', 'S02 - 10/10 [1080p]', 'S02 - 10 de 10 - Completa', 'S02 - 10 de 10 - 1080p WEB-DL', 'S02 - 10 de 10 - Dual Áudio', 'S02 (10 of 10) WEB-DL',
+  ])('all of them is the season: %s', form => {
+    for (const dash of DASHES) expect(libraryFit(`Friends ${form}`.replaceAll(' - ', ` ${dash} `), { title: 'Friends', year: 0, season: 2, episode: 3 })).toBe('maybe')
   })
 
   it.each(['S04 - 1ª Parte', 'S04 - Parte 1', 'S04 1ª Parte', '4ª Temporada - 2ª Parte', 'S04 - 1st Part', 'S04 - 1º Volume'])('a part is no episode: %s', form => {
