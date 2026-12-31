@@ -33,7 +33,7 @@ const VIDEO_FILE_RE = /\.(?:mkv|mp4|avi|m4v|ts|webm|mov|wmv)$/i
 // Words that follow "10 de 10" in the name of a pack; any other may be the name
 // of the tenth episode.
 const PACK_WORDS = String.raw`complet(?:[ao]s?|e)|season|temporada|dual|dub(?:bed|lado|lada)?|leg(?:endado|endada|endas)?|nacional|multi|blu-?ray|b[dr]rip|web(?:-?dl|-?rip)?|hdtv|hdrip|dvd(?:rip)?|remux|remaster(?:ed|izado)?|extended|unrated|imax|full[._ ]hd|fhd|uhd|hdr|sdr|hd|[xh]\.?26[45]|hevc|avc|av1|aac|ac3|ddp?|dts|truehd|atmos|pt-?br|pt|br|en|portugu[eê]s|ingl[eê]s|english|[aá]udio|amzn|nf|netflix|atvp|dsnp|hmax|max|pack`
-const EPISODE_NAME_RE = new RegExp(String.raw`^[^a-z0-9à-ÿ]{0,6}(?!(?:${PACK_WORDS})(?![a-zà-ÿ]))[a-zà-ÿ]`, 'i')
+const EPISODE_NAME_RE = new RegExp(`^[^a-z0-9à-ÿ]{0,6}(?!(?:${PACK_WORDS})(?![a-zà-ÿ]))[a-zà-ÿ]`, 'i')
 // "1 a 10 episódios": which ones, so they are rewritten the way ranges are read.
 const COUNTED_RANGE_RE = /(^|[^a-z0-9])(\d{1,3})(?:[._\s]?-[._\s]?|[._\s](?:ao?|to|at[eé])[._\s])(\d{1,3})[._\s]*(?:epis[oó]dios|episodes|eps)(?=$|[^a-z0-9])/gi
 // What comes before a number that is still a season: "Temporada |2", "S01-|10",
@@ -43,7 +43,7 @@ const SEASON_BEFORE_RE = /(?:^|[^a-z0-9])(?:(?:season|temporada)s?[._\s]*(?:\d{1
 // Several seasons, however they are listed: "1 a 3", "1ª - 3ª", "1, 2 & 3".
 const SEASON_NUMBER = String.raw`\d{1,2}(?:[._\s]?(?:[aªº°]|st|nd|rd|th)(?![a-z0-9]))?`
 const SEASON_JOIN = String.raw`(?:[._\s]{0,3}[-,&+][._\s]{0,3}|[._\s]{1,3}(?:e|and|ao?|à|to|at[eé])[._\s]{1,3})`
-const RANGE_JOIN_RE = /-|(?:ao?|à|to|at[eé])[._\s]+$/i
+const RANGE_JOIN_RE = /(?:-)|(?:(?:ao?|à|to|at[eé])[._\s]+$)/i
 const SEASON_NUMBERS = `(${SEASON_NUMBER}(?:${SEASON_JOIN}${SEASON_NUMBER}){1,30})`
 const SEASONS_AFTER_WORD_RE = new RegExp(String.raw`(^|[^a-z0-9])((?:season|temporada)s?)[._\s]{0,3}${SEASON_NUMBERS}(?![a-z0-9ªº°]|[._\s]{0,3}(?:${COUNTED}))`, 'gi')
 const SEASONS_BEFORE_WORD_RE = new RegExp(String.raw`(^|[^a-z0-9])${SEASON_NUMBERS}[._\s]{1,3}((?:season|temporada)s?|temps?)(?![a-z0-9])`, 'gi')
