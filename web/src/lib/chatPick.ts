@@ -2,8 +2,18 @@ import type { ChatIntent, ChatSuggestion } from '../api/chat'
 import type { SearchResult } from '../api/client'
 import type { TmdbMatch, TmdbTitlesRequest } from '../api/tmdb'
 import { buildSearchQuery, isAbortError } from './chat'
-import { extractSeasonEpisodes, extractSeasons, loneEpisodes } from './chatEpisodes'
-import { extractYears, normalizeText, onlyTitleWords, phraseMatches, stripAccents } from './chatMatch'
+import {
+  dedupeAliases,
+  identifyChosenTitle,
+  knownCategoryFromId,
+  titleMatchesCandidate,
+  titleVariantMatchesCandidate,
+  type IdentifyInput,
+  type IdentityCandidate,
+  type IdentityDecision,
+  type KnownMediaCategory,
+} from './chatIdentity'
+import { normalizeText } from './chatMatch'
 import {
   RANK_SECTION_LIMIT,
   rankSearchResults,
@@ -15,6 +25,15 @@ import {
   type RankedSearch,
 } from './chatRank'
 
+export {
+  identifyChosenTitle,
+  knownCategoryFromId,
+  type IdentifyInput,
+  type IdentityCandidate,
+  type IdentityDecision,
+  type KnownMediaCategory,
+}
+
 export const NOTICE_KEY = 'chat.noticeAccepted'
 // Bumped when the privacy notice text grows (v2 discloses TMDB lookups and search history).
 export const NOTICE_VERSION = 2
@@ -23,36 +42,8 @@ export const MAX_SUGGESTIONS = 6
 export const SUGGEST_CONCURRENCY = 2
 
 const IMDB_ID_RE = /^tt\d{5,12}$/
-const TITLE_EP_WORD_RE = /\b(?:epis[oó]dio|episode|ep\.?)\s*(\d{1,3})\b/gi
-const COUNTRY_CODE_RE = /(?:^|[^a-z0-9])(us|uk|au|nz)(?=$|[^a-z0-9])/gi
 const THEATER_SOURCES: ReadonlySet<string> = new Set(['cam', 'ts'])
 const PREFERRED_RESOLUTIONS: readonly string[] = ['1080p', '2160p', '720p']
-
-const isTvCategoryId = (catId: number) => catId >= 5000 && catId < 6000
-
-function extractCountryCodes(text: string): Set<string> {
-  const out = new Set<string>()
-  const plain = stripAccents(text)
-  COUNTRY_CODE_RE.lastIndex = 0
-  let match: RegExpExecArray | null
-  while ((match = COUNTRY_CODE_RE.exec(plain)) !== null) {
-    out.add(match[1].toLowerCase())
-  }
-  return out
-}
-
-function hasUnexpectedCountryCode(name: string, allowedSources: readonly string[]): boolean {
-  const found = extractCountryCodes(name)
-  if (found.size === 0) return false
-  const allowed = new Set<string>()
-  for (const src of allowedSources) {
-    for (const code of extractCountryCodes(src)) allowed.add(code)
-  }
-  for (const code of found) {
-    if (!allowed.has(code)) return true
-  }
-  return false
-}
 
 export const suggestionKey = (s: Pick<ChatSuggestion, 'title' | 'year'>): string =>
   (s.year > 0 ? `${s.title} ${s.year}` : s.title)
@@ -75,23 +66,6 @@ export function toTitlesRequest(
   if (source.year > 0) body.year = source.year
   if (source.kind === 'movie' || source.kind === 'tv') body.kind = source.kind
   return body
-}
-
-function titleMatchesCandidate(query: string, candidate: TmdbMatch): boolean {
-  const asked = normalizeText(query)
-  if (!asked) return false
-  const names = [candidate.title, candidate.originalTitle ?? ''].map(normalizeText).filter(Boolean)
-  return names.includes(asked)
-}
-
-function titleVariantMatchesCandidate(query: string, candidate: TmdbMatch): boolean {
-  const trimmed = query.trim()
-  if (!normalizeText(trimmed)) return false
-  if (titleMatchesCandidate(trimmed, candidate)) return true
-  return [candidate.title, candidate.originalTitle ?? ''].some((raw) => {
-    const name = raw.trim()
-    return Boolean(name) && phraseMatches(trimmed, name) && onlyTitleWords(name, [trimmed])
-  })
 }
 
 export function isExactCatalogMatch(
@@ -121,19 +95,6 @@ export function toRankCandidates(candidates: readonly TmdbMatch[]): ChatRankCand
   }))
 }
 
-function dedupeAliases(items: readonly string[], excludedNorm: ReadonlySet<string>): string[] {
-  const seen = new Set<string>(excludedNorm)
-  const out: string[] = []
-  for (const raw of items) {
-    const trimmed = raw.trim()
-    const norm = normalizeText(trimmed)
-    if (!trimmed || !norm || seen.has(norm)) continue
-    seen.add(norm)
-    out.push(trimmed)
-  }
-  return out
-}
-
 export type AppliedChoice = {
   readonly intent: ChatIntent
   readonly extraAliases: string[]
@@ -156,6 +117,37 @@ export function applyChosenTitle(intent: ChatIntent, chosen: TmdbMatch): Applied
     },
     extraAliases,
   }
+}
+
+/** Tracks whether the year sent in previousRef came from the user or the catalog. */
+export type YearOrigin = {
+  readonly title: string
+  readonly originalTitle?: string
+  readonly kind: ChatIntent['kind']
+  readonly catalogYear: number
+  readonly source: 'user' | 'catalog'
+}
+
+export function makeYearOrigin(chosen: TmdbMatch, userYear: number): YearOrigin {
+  return {
+    title: chosen.title,
+    ...(chosen.originalTitle ? { originalTitle: chosen.originalTitle } : {}),
+    kind: chosen.kind,
+    catalogYear: chosen.year,
+    source: userYear > 0 ? 'user' : 'catalog',
+  }
+}
+
+/** Ignores a year echoed by the AI when it came from the catalog rather than the user. */
+export function resolveUserYear(
+  intent: Pick<ChatIntent, 'title' | 'year' | 'kind'>,
+  origin: YearOrigin | null,
+): number {
+  if (intent.year <= 0 || !origin || origin.source !== 'catalog') return intent.year
+  if (origin.catalogYear <= 0 || intent.year !== origin.catalogYear) return intent.year
+  if (!titleMatchesCandidate(intent.title, origin)) return intent.year
+  const kindMatches = intent.kind === 'unknown' || origin.kind === 'unknown' || intent.kind === origin.kind
+  return kindMatches ? 0 : intent.year
 }
 
 /** Keeps the catalog year out of source search queries for series when the user
@@ -185,128 +177,9 @@ export function applyChosenLibraryTitle(intent: ChatIntent, chosen: TmdbMatch): 
   }
 }
 
-function titleEpisodeNumbers(phrases: readonly string[]): Set<number> {
-  const nums = new Set<number>()
-  for (const phrase of phrases) {
-    TITLE_EP_WORD_RE.lastIndex = 0
-    let match: RegExpExecArray | null
-    while ((match = TITLE_EP_WORD_RE.exec(phrase)) !== null) {
-      nums.add(Number(match[1]))
-    }
-  }
-  return nums
-}
-
-function hasSeriesMarkers(name: string, phrases: readonly string[]): boolean {
-  if (extractSeasonEpisodes(name).length > 0) return true
-  if (extractSeasons(name).sure.size > 0) return true
-  const lone = loneEpisodes(name)
-  if (!lone || lone.sure.length === 0) return false
-  const allowed = titleEpisodeNumbers(phrases)
-  return lone.sure.some((n) => !allowed.has(n))
-}
-
-function matchesChosenMovieYear(
-  name: string,
-  chosenYear: number,
-  phrases: readonly string[],
-  hasHomonym: boolean,
-): boolean {
-  if (hasSeriesMarkers(name, phrases)) return false
-  const matched = phrases.filter((p) => phraseMatches(p, name))
-  const pool = matched.length > 0 ? matched : phrases
-  return pool.some((p) => {
-    const years = extractYears(name, extractYears(p))
-    if (years.length === 0) return !hasHomonym
-    return years.includes(chosenYear)
-  })
-}
-
-function sameTitleCandidate(candidate: TmdbMatch, chosen: TmdbMatch, phrases: readonly string[]): boolean {
-  const known = new Set([chosen.title, chosen.originalTitle ?? '', ...phrases].map(normalizeText).filter(Boolean))
-  return [candidate.title, candidate.originalTitle ?? ''].map(normalizeText).some((n) => n !== '' && known.has(n))
-}
-
-function hasOtherHomonym(
-  chosen: TmdbMatch,
-  phrases: readonly string[],
-  candidates: readonly TmdbMatch[],
-  kind?: TmdbMatch['kind'],
-): boolean {
-  return candidates.some((c) => (
-    c.tmdbId !== chosen.tmdbId
-    && (!kind || c.kind === kind)
-    && sameTitleCandidate(c, chosen, phrases)
-  ))
-}
-
-function chosenIdentityPhrases(
-  intent: Pick<ChatIntent, 'title' | 'aliases'>,
-  chosen: TmdbMatch,
-): string[] {
-  const base = [chosen.title, chosen.originalTitle ?? '']
-  const variants = [intent.title, ...intent.aliases]
-    .filter((p) => titleVariantMatchesCandidate(p, chosen))
-  return dedupeAliases([...base, ...variants], new Set())
-}
-
-function matchesChosenIdentity(name: string, identityPhrases: readonly string[]): boolean {
-  if (identityPhrases.length === 0) return false
-  return identityPhrases.some((p) => phraseMatches(p, name))
-    && onlyTitleWords(name, identityPhrases)
-}
-
-type SeriesYearRules = {
-  readonly chosenYear: number
-  readonly otherPremieres: readonly number[]
-  readonly hasMovieHomonym: boolean
-}
-
-function otherHomonymYears(
-  chosen: TmdbMatch,
-  phrases: readonly string[],
-  candidates: readonly TmdbMatch[],
-  kind: TmdbMatch['kind'],
-): number[] {
-  return candidates
-    .filter((c) => (
-      c.kind === kind
-      && c.tmdbId !== chosen.tmdbId
-      && c.year > 0
-      && c.year !== chosen.year
-      && sameTitleCandidate(c, chosen, phrases)
-    ))
-    .map((c) => c.year)
-}
-
-function matchesChosenSeriesYear(
-  name: string,
-  phrases: readonly string[],
-  rules: SeriesYearRules,
-): boolean {
-  const matched = phrases.filter((p) => phraseMatches(p, name))
-  const pool = matched.length > 0 ? matched : phrases
-  const isSeriesFile = hasSeriesMarkers(name, phrases)
-  return pool.some((p) => {
-    const years = extractYears(name, extractYears(p))
-    if (years.length === 0) {
-      if (rules.otherPremieres.length > 0) return false
-      return !rules.hasMovieHomonym || isSeriesFile
-    }
-    if (years.some((y) => y < rules.chosenYear || rules.otherPremieres.includes(y))) return false
-    if (rules.otherPremieres.length > 0) return years.includes(rules.chosenYear)
-    return isSeriesFile || years.every((y) => y === rules.chosenYear)
-  })
-}
-
-/** Demote library files whose filename does not match the chosen title (original
- * or recognized variant) or contradicts/leaves ambiguous the chosen release:
- * for movies, series markers, any different year, or no year when homonyms are known;
- * for series, unexpected country codes (US/UK/AU/NZ), any year before the chosen premiere,
- * any other known series homonym's premiere year, missing premiere year when another
- * homonymous series is known, any year different from the premiere without series markers,
- * or no year when homonyms are known (unless it has series markers and no other series homonym). */
-export function partitionByChosenMovieYear<T extends { readonly name: string }>(
+/** Partition library items using the unified identifyChosenTitle decision.
+ * Anything not positively identified moves to `maybe` and is never dropped. */
+export function partitionByChosenMovieYear<T extends { readonly name: string; readonly categoryId?: number }>(
   items: readonly T[],
   maybe: readonly T[],
   intent: Pick<ChatIntent, 'title' | 'aliases'>,
@@ -316,31 +189,18 @@ export function partitionByChosenMovieYear<T extends { readonly name: string }>(
   if (!chosen || (chosen.kind !== 'movie' && chosen.kind !== 'tv')) {
     return { items: [...items], maybe: [...maybe] }
   }
-  const allPhrases = [intent.title, ...intent.aliases]
-  const identityPhrases = chosenIdentityPhrases(intent, chosen)
-  const countryAllowed = [chosen.title, chosen.originalTitle ?? '', intent.title]
-  const rules: SeriesYearRules = {
-    chosenYear: chosen.year,
-    otherPremieres: chosen.kind === 'tv' ? otherHomonymYears(chosen, allPhrases, candidates, 'tv') : [],
-    hasMovieHomonym: chosen.kind === 'tv' && hasOtherHomonym(chosen, allPhrases, candidates, 'movie'),
-  }
-  const anyHomonymForMovie = chosen.kind === 'movie' && hasOtherHomonym(chosen, allPhrases, candidates)
-  const fitsYear = (name: string) => {
-    if (chosen.year <= 0) return true
-    if (chosen.kind === 'tv') return matchesChosenSeriesYear(name, identityPhrases, rules)
-    return matchesChosenMovieYear(name, chosen.year, identityPhrases, anyHomonymForMovie)
-  }
-  const hasBadCountry = (name: string) => (
-    chosen.kind === 'tv' && hasUnexpectedCountryCode(name, countryAllowed)
-  )
   const confirmed: T[] = []
   const demoted: T[] = []
   for (const item of items) {
-    if (matchesChosenIdentity(item.name, identityPhrases) && !hasBadCountry(item.name) && fitsYear(item.name)) {
-      confirmed.push(item)
-    } else {
-      demoted.push(item)
-    }
+    const decision = identifyChosenTitle({
+      name: item.name,
+      chosen,
+      candidates,
+      request: intent,
+      category: knownCategoryFromId(item.categoryId),
+    })
+    if (decision.identified) confirmed.push(item)
+    else demoted.push(item)
   }
   return { items: confirmed, maybe: [...maybe, ...demoted] }
 }
@@ -424,47 +284,6 @@ const asUncertain = (item: RankedResult, reason: RankReason): RankedResult => ({
   rank: { ...item.rank, verdict: 'uncertain', reason, complete: false },
 })
 
-function rankOtherSeriesPremieres(
-  chosenIntent: RankIntent,
-  phrases: readonly string[],
-  candidates: readonly ChatRankCandidate[],
-): number[] {
-  if (chosenIntent.year <= 0) return []
-  const known = new Set(phrases.map(normalizeText).filter(Boolean))
-  return candidates
-    .filter((c) => (
-      c.kind === 'tv'
-      && c.year > 0
-      && c.year !== chosenIntent.year
-      && [c.title, c.originalTitle ?? ''].map(normalizeText).some((n) => n !== '' && known.has(n))
-    ))
-    .map((c) => c.year)
-}
-
-function demoteSeriesServeReason(
-  item: RankedResult,
-  chosenIntent: RankIntent,
-  candidates: readonly ChatRankCandidate[],
-  requestedTitle?: string,
-): RankReason | null {
-  if (chosenIntent.kind !== 'tv') return null
-  const phrases = dedupeAliases([chosenIntent.title, ...chosenIntent.aliases], new Set())
-  const countryAllowed = requestedTitle ? [...phrases, requestedTitle] : phrases
-  if (hasUnexpectedCountryCode(item.title, countryAllowed)) return 'titleWords'
-  if (chosenIntent.year <= 0) return null
-  const titleYears = [...new Set(phrases.flatMap((p) => extractYears(p)))]
-  const years = [...new Set(extractYears(item.title, titleYears))]
-  const otherPremieres = rankOtherSeriesPremieres(chosenIntent, phrases, candidates)
-  if (otherPremieres.length > 0) {
-    const hasChosen = years.includes(chosenIntent.year)
-    const hasOther = years.some((y) => otherPremieres.includes(y))
-    return hasChosen && !hasOther ? null : 'otherSeries'
-  }
-  if (years.length === 0) return null
-  const isTvMarked = hasSeriesMarkers(item.title, phrases) || isTvCategoryId(item.categoryId)
-  return !isTvMarked && years.some((y) => y !== chosenIntent.year) ? 'oddYear' : null
-}
-
 function splitPromotedOther(
   other: readonly RankedResult[],
   chosenIntent: RankIntent,
@@ -484,6 +303,16 @@ function splitPromotedOther(
   return { promoted, keptOther }
 }
 
+function chosenCandidateFromIntent(chosenIntent: RankIntent): IdentityCandidate | null {
+  if (chosenIntent.kind !== 'movie' && chosenIntent.kind !== 'tv') return null
+  return {
+    title: chosenIntent.title,
+    ...(chosenIntent.aliases[0] ? { originalTitle: chosenIntent.aliases[0] } : {}),
+    year: chosenIntent.year,
+    kind: chosenIntent.kind,
+  }
+}
+
 export function rankWithChosenIdentity(
   raw: readonly SearchResult[],
   chosenIntent: RankIntent,
@@ -492,12 +321,22 @@ export function rankWithChosenIdentity(
   requestedTitle?: string,
 ): RankedSearch {
   const full = rankSearchResults(raw, chosenIntent, candidates, Math.max(raw.length, RANK_SECTION_LIMIT))
+  const chosen = chosenCandidateFromIntent(chosenIntent)
+  const request = { title: requestedTitle ?? chosenIntent.title, aliases: chosenIntent.aliases }
   const keptServe: RankedResult[] = []
   const demotedServe: RankedResult[] = []
   for (const item of full.serve) {
-    const reason = demoteSeriesServeReason(item, chosenIntent, candidates, requestedTitle)
-    if (reason) demotedServe.push(asUncertain(item, reason))
-    else keptServe.push(item)
+    const decision = chosen
+      ? identifyChosenTitle({
+          name: item.title,
+          chosen,
+          candidates,
+          request,
+          category: knownCategoryFromId(item.categoryId),
+        })
+      : { identified: true as const }
+    if (decision.identified) keptServe.push(item)
+    else demotedServe.push(asUncertain(item, decision.reason))
   }
   const { promoted, keptOther } = splitPromotedOther(full.other, chosenIntent, extraAliases, candidates)
   if (demotedServe.length === 0 && promoted.length === 0) {

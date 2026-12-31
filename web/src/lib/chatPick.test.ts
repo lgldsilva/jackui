@@ -2,21 +2,26 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import type { ChatIntent, ChatSuggestion } from '../api/chat'
 import type { SearchResult } from '../api/client'
 import type { TmdbMatch } from '../api/tmdb'
+import { searchLibraryRoundRobin } from './chat'
 import {
   MAX_PICK_CARDS,
   NOTICE_VERSION,
   applyChosenLibraryTitle,
   applyChosenTitle,
   enrichSuggestions,
+  identifyChosenTitle,
   isExactCatalogMatch,
   isNoticeAccepted,
   isValidImdbId,
+  knownCategoryFromId,
+  makeYearOrigin,
   mapWithConcurrency,
   needsOriginalTitleSearch,
   partitionByChosenMovieYear,
   pickExactCandidate,
   queryIntentForSearch,
   rankWithChosenIdentity,
+  resolveUserYear,
   toRankCandidates,
   toTitlesRequest,
 } from './chatPick'
@@ -113,8 +118,8 @@ function expectedSeriesCell(homonym: HomonymCell, fileYear: FileYearCell, hasMar
   if (fileYear === 'choice-year') return 'yes'
   if (hasTvHomonym) return 'maybe'
   if (fileYear === 'no-year') return homonym === 'none' || hasMarker ? 'yes' : 'maybe'
-  if (fileYear === 'homonym-year') return homonym === 'later-movie' && hasMarker ? 'yes' : 'maybe'
-  return hasMarker ? 'yes' : 'maybe'
+  // buildFullMatrixCells uses S01E01: season 1 with a later year may be an unlisted remake.
+  return 'maybe'
 }
 
 function expectedFullCell(choice: ChoiceKind, homonym: HomonymCell, fileYear: FileYearCell, hasMarker: boolean): 'yes' | 'maybe' {
@@ -650,19 +655,26 @@ describe('chatPick', () => {
       expected: 'yes' | 'maybe'
     }> = [
       { label: 'tv+year, filtered catalog | later movie year no marker', userKind: 'tv', userYear: 2010, candidates: [abbeyTv], chosen: abbeyTv, filename: 'Downton.Abbey.2019.mkv', expected: 'maybe' },
-      { label: 'tv+year, filtered catalog | later year with SxxEyy', userKind: 'tv', userYear: 2010, candidates: [abbeyTv], chosen: abbeyTv, filename: 'Downton.Abbey.S01E01.2019.mkv', expected: 'yes' },
-      { label: 'tv+year, filtered catalog | later year with Temporada', userKind: 'tv', userYear: 2010, candidates: [abbeyTv], chosen: abbeyTv, filename: 'Downton.Abbey.Temporada.1.2019.mkv', expected: 'yes' },
-      { label: 'tv+year, filtered catalog | later year with EP01', userKind: 'tv', userYear: 2010, candidates: [abbeyTv], chosen: abbeyTv, filename: 'Downton.Abbey.EP01.2019.mkv', expected: 'yes' },
+      { label: 'tv+year, filtered catalog | later year with S01E01 (possible remake)', userKind: 'tv', userYear: 2010, candidates: [abbeyTv], chosen: abbeyTv, filename: 'Downton.Abbey.S01E01.2019.mkv', expected: 'maybe' },
+      { label: 'tv+year, filtered catalog | later year with S02E03', userKind: 'tv', userYear: 2010, candidates: [abbeyTv], chosen: abbeyTv, filename: 'Downton.Abbey.S02E03.2019.mkv', expected: 'yes' },
+      { label: 'tv+year, filtered catalog | later year with Temporada 1 (possible remake)', userKind: 'tv', userYear: 2010, candidates: [abbeyTv], chosen: abbeyTv, filename: 'Downton.Abbey.Temporada.1.2019.mkv', expected: 'maybe' },
+      { label: 'tv+year, filtered catalog | later year with 1ª temporada (possible remake)', userKind: 'tv', userYear: 2010, candidates: [abbeyTv], chosen: abbeyTv, filename: 'Downton.Abbey.1ª.temporada.2019.mkv', expected: 'maybe' },
+      { label: 'tv+year, filtered catalog | later year with EP01 (no later season)', userKind: 'tv', userYear: 2010, candidates: [abbeyTv], chosen: abbeyTv, filename: 'Downton.Abbey.EP01.2019.mkv', expected: 'maybe' },
       { label: 'tv+year, filtered catalog | premiere year no marker', userKind: 'tv', userYear: 2010, candidates: [abbeyTv], chosen: abbeyTv, filename: 'Downton.Abbey.2010.mkv', expected: 'yes' },
       { label: 'tv+year, filtered catalog | no year no marker', userKind: 'tv', userYear: 2010, candidates: [abbeyTv], chosen: abbeyTv, filename: 'Downton.Abbey.mkv', expected: 'yes' },
       { label: 'tv no year, filtered catalog | later year no marker', userKind: 'tv', userYear: 0, candidates: [abbeyTv], chosen: abbeyTv, filename: 'Downton.Abbey.2019.mkv', expected: 'maybe' },
-      { label: 'tv no year, filtered catalog | later year with SxxEyy', userKind: 'tv', userYear: 0, candidates: [abbeyTv], chosen: abbeyTv, filename: 'Downton.Abbey.S01E01.2019.mkv', expected: 'yes' },
+      { label: 'tv no year, filtered catalog | later year with S01E01 (possible remake)', userKind: 'tv', userYear: 0, candidates: [abbeyTv], chosen: abbeyTv, filename: 'Downton.Abbey.S01E01.2019.mkv', expected: 'maybe' },
+      { label: 'tv no year, filtered catalog | later year with S02E03', userKind: 'tv', userYear: 0, candidates: [abbeyTv], chosen: abbeyTv, filename: 'Downton.Abbey.S02E03.2019.mkv', expected: 'yes' },
       { label: 'tv no year, filtered catalog | no year no marker', userKind: 'tv', userYear: 0, candidates: [abbeyTv], chosen: abbeyTv, filename: 'Downton.Abbey.mkv', expected: 'yes' },
       { label: 'unknown kind, unfiltered catalog | tv chosen | later movie year no marker', userKind: 'unknown', userYear: 0, candidates: [abbeyTv, abbeyMovie], chosen: abbeyTv, filename: 'Downton.Abbey.2019.mkv', expected: 'maybe' },
-      { label: 'unknown kind, unfiltered catalog | tv chosen | later year with SxxEyy', userKind: 'unknown', userYear: 0, candidates: [abbeyTv, abbeyMovie], chosen: abbeyTv, filename: 'Downton.Abbey.S01E01.2019.mkv', expected: 'yes' },
+      { label: 'unknown kind, unfiltered catalog | tv chosen | later year with S01E01 (possible remake)', userKind: 'unknown', userYear: 0, candidates: [abbeyTv, abbeyMovie], chosen: abbeyTv, filename: 'Downton.Abbey.S01E01.2019.mkv', expected: 'maybe' },
+      { label: 'unknown kind, unfiltered catalog | tv chosen | later year with S02E03', userKind: 'unknown', userYear: 0, candidates: [abbeyTv, abbeyMovie], chosen: abbeyTv, filename: 'Downton.Abbey.S02E03.2019.mkv', expected: 'yes' },
       { label: 'unknown kind, unfiltered catalog | tv chosen | no year no marker', userKind: 'unknown', userYear: 0, candidates: [abbeyTv, abbeyMovie], chosen: abbeyTv, filename: 'Downton.Abbey.mkv', expected: 'maybe' },
       { label: 'movie+year, filtered catalog | matching year', userKind: 'movie', userYear: 2019, candidates: [abbeyMovie], chosen: abbeyMovie, filename: 'Downton.Abbey.2019.mkv', expected: 'yes' },
-      { label: 'movie+year, filtered catalog | other year', userKind: 'movie', userYear: 2019, candidates: [abbeyMovie], chosen: abbeyMovie, filename: 'Downton.Abbey.2010.mkv', expected: 'maybe' },
+      // Isolated stage-2 check: partitionByChosenMovieYear alone demotes 2010 to maybe if it receives it.
+      // In the integrated flow (searchLibraryRoundRobin -> partitionByChosenMovieYear), libraryFit discards
+      // Downton.Abbey.2010.mkv at stage 1 whenever the user explicitly asked for year 2019 (tested below).
+      { label: 'movie+year, filtered catalog (stage 2 isolated) | other year', userKind: 'movie', userYear: 2019, candidates: [abbeyMovie], chosen: abbeyMovie, filename: 'Downton.Abbey.2010.mkv', expected: 'maybe' },
       { label: 'movie+year, filtered catalog | SxxEyy marker', userKind: 'movie', userYear: 2019, candidates: [abbeyMovie], chosen: abbeyMovie, filename: 'Downton.Abbey.S01E01.2019.mkv', expected: 'maybe' },
       { label: 'movie+year, filtered catalog | no year no marker', userKind: 'movie', userYear: 2019, candidates: [abbeyMovie], chosen: abbeyMovie, filename: 'Downton.Abbey.mkv', expected: 'yes' },
       { label: 'unknown kind, unfiltered catalog | movie chosen | no year no marker', userKind: 'unknown', userYear: 0, candidates: [abbeyTv, abbeyMovie], chosen: abbeyMovie, filename: 'Downton.Abbey.mkv', expected: 'maybe' },
@@ -680,6 +692,40 @@ describe('chatPick', () => {
         expect(out.items).toEqual([])
         expect(out.maybe.map((x) => x.name)).toEqual([filename])
       }
+    })
+
+    it('integrated two-stage flow: stage 1 (libraryFit) drops 2010 file when user asked movie 2019, while no-year pick reaches stage 2 as maybe', async () => {
+      const fetchPage = vi.fn(async () => ({
+        items: [{ id: 'da2010', kind: 'local' as const, infoHash: 'aaa', name: 'Downton.Abbey.2010.mkv', size: 1024, status: 'completed' }],
+        total: 1,
+      }))
+
+      // Explicit year 2019: stage 1 (libraryFit) discards 2010 before stage 2 runs.
+      const explicitEffective = applyChosenLibraryTitle(
+        makeIntent({ action: 'library', title: 'Downton Abbey', aliases: [], year: 2019, kind: 'movie' }),
+        abbeyMovie,
+      )
+      const explicitFound = await searchLibraryRoundRobin(explicitEffective, fetchPage)
+      expect(explicitFound.items).toEqual([])
+      expect(explicitFound.maybe).toEqual([])
+      const explicitChecked = partitionByChosenMovieYear(
+        explicitFound.items, explicitFound.maybe, explicitEffective, abbeyMovie, [abbeyMovie],
+      )
+      expect(explicitChecked.items).toEqual([])
+      expect(explicitChecked.maybe).toEqual([])
+
+      // No user year + movie pick: stage 1 lets 2010 through, stage 2 demotes it to maybe.
+      const noYearEffective = applyChosenLibraryTitle(
+        makeIntent({ action: 'library', title: 'Downton Abbey', aliases: [], year: 0, kind: 'unknown' }),
+        abbeyMovie,
+      )
+      const noYearFound = await searchLibraryRoundRobin(noYearEffective, fetchPage)
+      expect(noYearFound.items.map((x) => x.name)).toEqual(['Downton.Abbey.2010.mkv'])
+      const noYearChecked = partitionByChosenMovieYear(
+        noYearFound.items, noYearFound.maybe, noYearEffective, abbeyMovie, [abbeyTv, abbeyMovie],
+      )
+      expect(noYearChecked.items).toEqual([])
+      expect(noYearChecked.maybe.map((x) => x.name)).toEqual(['Downton.Abbey.2010.mkv'])
     })
   })
 
@@ -979,7 +1025,7 @@ describe('chatPick', () => {
       ])
     })
 
-    it('demotes series results with a different year and no series marker to uncertain even without categoryId', () => {
+    it('demotes series results with a different year without a later season marker to uncertain even without categoryId', () => {
       const abbeyTv = makeMatch({ tmdbId: 33907, title: 'Downton Abbey', originalTitle: 'Downton Abbey', year: 2010, kind: 'tv' })
       const abbeyMovie = makeMatch({ tmdbId: 540247, title: 'Downton Abbey', originalTitle: 'Downton Abbey', year: 2019, kind: 'movie' })
       const applied = applyChosenTitle(
@@ -991,8 +1037,10 @@ describe('chatPick', () => {
           makeRelease('Downton.Abbey.2019.1080p', { categoryId: 0, category: 'Movies' }),
           makeRelease('Downton.Abbey.2010.1080p', { categoryId: 0, category: '' }),
           makeRelease('Downton.Abbey.S01E01.2019.1080p', { categoryId: 0, category: '' }),
+          makeRelease('Downton.Abbey.S02E03.2019.1080p', { categoryId: 0, category: '' }),
           makeRelease('Downton.Abbey.Temporada.1.2019.1080p', { categoryId: 0, category: '' }),
           makeRelease('Downton.Abbey.EP01.2019.1080p', { categoryId: 0, category: '' }),
+          makeRelease('Downton.Abbey.1080p', { categoryId: 0, category: 'Movies', cached: true }),
         ],
         applied.intent,
         applied.extraAliases,
@@ -1000,13 +1048,18 @@ describe('chatPick', () => {
       )
       expect(ranked.serve.map((r) => r.title).sort()).toEqual([
         'Downton.Abbey.2010.1080p',
+        'Downton.Abbey.S02E03.2019.1080p',
+      ])
+      expect(ranked.uncertain.map((r) => r.title).sort()).toEqual([
+        'Downton.Abbey.1080p',
+        'Downton.Abbey.2019.1080p',
         'Downton.Abbey.EP01.2019.1080p',
         'Downton.Abbey.S01E01.2019.1080p',
         'Downton.Abbey.Temporada.1.2019.1080p',
       ])
-      expect(ranked.uncertain.map((r) => r.title)).toContain('Downton.Abbey.2019.1080p')
-      const film = ranked.uncertain.find((r) => r.title === 'Downton.Abbey.2019.1080p')
-      expect(film?.rank.reason).toBe('oddYear')
+      expect(ranked.uncertain.find((r) => r.title === 'Downton.Abbey.2019.1080p')?.rank.reason).toBe('oddYear')
+      expect(ranked.uncertain.find((r) => r.title === 'Downton.Abbey.S01E01.2019.1080p')?.rank.reason).toBe('oddYear')
+      expect(ranked.uncertain.find((r) => r.title === 'Downton.Abbey.1080p')?.rank.reason).toBe('noYear')
 
       const rankedOnlyTv = rankWithChosenIdentity(
         [makeRelease('Downton.Abbey.2019.1080p', { categoryId: 0, category: '' })],
@@ -1031,6 +1084,167 @@ describe('chatPick', () => {
         toRankCandidates([abbeyTv]),
       )
       expect(ranked.serve.map((r) => r.title)).toEqual(['Downton.Abbey.2019.1080p'])
+    })
+  })
+
+  describe('unified identity matrix (library and search agree)', () => {
+    const chosenYear = 2010
+    const homYear = 2019
+    const otherLaterYear = 2015
+    type MarkerCell = 'none' | 'S01E01' | 'S02E03'
+    type CatCell = 0 | 5000 | 2000
+    type NameYearCell = 'none' | 'choice' | 'homonym' | 'other'
+    type HomCell = 'none' | 'movie' | 'tv'
+
+    const homMatches: Readonly<Record<HomCell, TmdbMatch | null>> = {
+      none: null,
+      movie: makeMatch({ tmdbId: 301, title: 'Abbey', originalTitle: 'Abbey', year: homYear, kind: 'movie' }),
+      tv: makeMatch({ tmdbId: 302, title: 'Abbey', originalTitle: 'Abbey', year: homYear, kind: 'tv' }),
+    }
+
+    function expectedUnified(
+      choice: ChoiceKind,
+      homonym: HomCell,
+      nameYear: NameYearCell,
+      marker: MarkerCell,
+      category: CatCell,
+    ): boolean {
+      if (choice === 'movie') {
+        if (marker !== 'none' || category === 5000) return false
+        if (nameYear === 'choice') return true
+        return nameYear === 'none' && homonym === 'none'
+      }
+      if (marker === 'none' && category === 2000) return false
+      if (homonym === 'tv') return nameYear === 'choice'
+      if (nameYear === 'choice') return true
+      if (nameYear === 'none') {
+        return homonym !== 'movie' || marker !== 'none' || category === 5000
+      }
+      // Later year (homonym or other) with no other TV homonym:
+      if (marker === 'S02E03') return true
+      if (marker === 'S01E01') return false
+      return category === 5000
+    }
+
+    const unifiedCells = (['movie', 'tv'] as const).flatMap((choice) => (
+      (['none', 'movie', 'tv'] as const).flatMap((homonym) => {
+        const nameYears: readonly NameYearCell[] = homonym === 'none'
+          ? ['none', 'choice', 'other']
+          : ['none', 'choice', 'homonym', 'other']
+        return nameYears.flatMap((nameYear) => (
+          (['none', 'S01E01', 'S02E03'] as const).flatMap((marker) => (
+            ([0, 5000, 2000] as const).map((category) => {
+              const yearMap: Record<NameYearCell, string> = {
+                none: '',
+                choice: `.${chosenYear}`,
+                homonym: `.${homYear}`,
+                other: `.${otherLaterYear}`,
+              }
+              const markPart = marker === 'none' ? '' : `.${marker}`
+              const title = `Abbey${markPart}${yearMap[nameYear]}.1080p`
+              return {
+                choice,
+                homonym,
+                nameYear,
+                marker,
+                category,
+                title,
+                expected: expectedUnified(choice, homonym, nameYear, marker, category),
+              }
+            })
+          ))
+        ))
+      })
+    ))
+
+    it('covers all 198 combinations of choice × homonym × year × marker × category', () => {
+      expect(unifiedCells).toHaveLength(198)
+    })
+
+    it.each(unifiedCells)(
+      'unified: $choice | hom=$homonym | year=$nameYear | mark=$marker | cat=$category -> $expected',
+      ({ choice, homonym, nameYear, marker, category, title, expected }) => {
+        const chosen = makeMatch({ tmdbId: 300, title: 'Abbey', originalTitle: 'Abbey', year: chosenYear, kind: choice })
+        const homMatch = homMatches[homonym]
+        const candidates = homMatch ? [chosen, homMatch] : [chosen]
+        const request = makeIntent({ action: 'search', title: 'Abbey', aliases: [], year: 0, kind: choice })
+
+        const libOut = partitionByChosenMovieYear(
+          [{ name: `${title}.mkv`, categoryId: category } as { name: string }],
+          [],
+          applyChosenLibraryTitle({ ...request, action: 'library' }, chosen),
+          chosen,
+          candidates,
+        )
+        const libConfirmed = libOut.items.length === 1
+        expect(libConfirmed).toBe(expected)
+
+        const applied = applyChosenTitle(request, chosen)
+        const searchOut = rankWithChosenIdentity(
+          [makeRelease(title, { categoryId: category, category: '' })],
+          applied.intent,
+          applied.extraAliases,
+          toRankCandidates(candidates),
+          'Abbey',
+        )
+        const searchConfirmed = searchOut.serve.length === 1
+        const searchVisible = searchOut.serve.length + searchOut.uncertain.length + searchOut.other.length === 1
+        expect(searchVisible).toBe(true)
+
+        // Pre-stage conservatism in rankSearchResults (chatRankAssess.ts): yearless movie with
+        // chosen year > 0 is left uncertain ('noYear') and rankWithChosenIdentity never promotes it.
+        const rankAlreadyUncertainYearlessMovie = (
+          choice === 'movie'
+          && homonym === 'none'
+          && nameYear === 'none'
+          && marker === 'none'
+          && category !== 5000
+        )
+        if (rankAlreadyUncertainYearlessMovie) {
+          expect(searchConfirmed).toBe(false)
+          expect(searchOut.uncertain[0]?.rank.reason).toBe('noYear')
+        } else {
+          expect(searchConfirmed).toBe(expected)
+          expect(searchConfirmed).toBe(libConfirmed)
+        }
+      },
+    )
+  })
+
+  describe('year origin helpers and direct identifyChosenTitle checks', () => {
+    it('distinguishes catalog-supplied year from user-supplied year on follow-ups', () => {
+      const bb = makeMatch({ tmdbId: 1396, title: 'Breaking Bad', originalTitle: 'Breaking Bad', year: 2008, kind: 'tv' })
+      const fromCatalog = makeYearOrigin(bb, 0)
+      expect(resolveUserYear({ title: 'Breaking Bad', year: 2008, kind: 'tv' }, fromCatalog)).toBe(0)
+      expect(resolveUserYear({ title: 'Breaking Bad', year: 2015, kind: 'tv' }, fromCatalog)).toBe(2015)
+      expect(resolveUserYear({ title: 'Other Show', year: 2008, kind: 'tv' }, fromCatalog)).toBe(2008)
+      expect(resolveUserYear({ title: 'Breaking Bad', year: 2008, kind: 'movie' }, fromCatalog)).toBe(2008)
+
+      const fromUser = makeYearOrigin(bb, 2008)
+      expect(resolveUserYear({ title: 'Breaking Bad', year: 2008, kind: 'tv' }, fromUser)).toBe(2008)
+      expect(resolveUserYear({ title: 'Breaking Bad', year: 2008, kind: 'tv' }, null)).toBe(2008)
+
+      const ruptura = makeMatch({ tmdbId: 95396, title: 'Ruptura', originalTitle: 'Severance', year: 2022, kind: 'tv' })
+      expect(resolveUserYear({ title: 'Severance', year: 2022, kind: 'tv' }, makeYearOrigin(ruptura, 0))).toBe(0)
+    })
+
+    it('maps category ids and enforces remake rule on S01 / 1ª temporada even with TV category', () => {
+      expect(knownCategoryFromId(undefined)).toBe('unknown')
+      expect(knownCategoryFromId(0)).toBe('unknown')
+      expect(knownCategoryFromId(5000)).toBe('tv')
+      expect(knownCategoryFromId(2000)).toBe('movie')
+
+      const abbeyTv = makeMatch({ tmdbId: 33907, title: 'Downton Abbey', originalTitle: 'Downton Abbey', year: 2010, kind: 'tv' })
+      const request = { title: 'Downton Abbey', aliases: [] }
+      expect(identifyChosenTitle({
+        name: 'Downton.Abbey.S01.2019.mkv', chosen: abbeyTv, candidates: [abbeyTv], request, category: 'tv',
+      })).toEqual({ identified: false, reason: 'oddYear' })
+      expect(identifyChosenTitle({
+        name: 'Downton.Abbey.1ª.temporada.2019.mkv', chosen: abbeyTv, candidates: [abbeyTv], request, category: 'unknown',
+      })).toEqual({ identified: false, reason: 'oddYear' })
+      expect(identifyChosenTitle({
+        name: 'Downton.Abbey.S02E03.2019.mkv', chosen: abbeyTv, candidates: [abbeyTv], request, category: 'unknown',
+      })).toEqual({ identified: true })
     })
   })
 })

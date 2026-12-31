@@ -18,12 +18,15 @@ import {
   applyChosenLibraryTitle,
   applyChosenTitle,
   isNoticeAccepted,
+  makeYearOrigin,
   needsOriginalTitleSearch,
   partitionByChosenMovieYear,
   pickExactCandidate,
   queryIntentForSearch,
   rankWithChosenIdentity,
+  resolveUserYear,
   toRankCandidates,
+  type YearOrigin,
 } from '../../lib/chatPick'
 import { load, save } from '../../lib/storage'
 import type { ChatTurn, ResolvedTitle } from './types'
@@ -37,12 +40,17 @@ type UseChatSessionOpts = {
   readonly refreshAuthConfig: () => Promise<void>
 }
 
-type ErrorRetry = Pick<Extract<ChatTurn, { kind: 'error' }>, 'retryText' | 'retryPrevious' | 'retryIntent' | 'retryResolved'>
+type ErrorRetry = Pick<Extract<ChatTurn, { kind: 'error' }>, 'retryText' | 'retryPrevious' | 'retryIntent' | 'retryUserYear' | 'retryResolved'>
 type RunContext = {
   readonly controller: AbortController
   readonly myClear: number
   readonly loadingId: number
   readonly stillValid: () => boolean
+}
+type ExecuteOpts = {
+  readonly resolved?: ResolvedTitle
+  readonly userYear?: number
+  readonly onResolved?: (next: ResolvedTitle) => void
 }
 
 function withoutLoading(turns: readonly ChatTurn[]): ChatTurn[] {
@@ -82,6 +90,7 @@ export function useChatSession({
   const [incognitoNotice, setIncognitoNotice] = useState(false)
 
   const previousRef = useRef<ChatPrevious | undefined>(undefined)
+  const yearOriginRef = useRef<YearOrigin | null>(null)
   const nextIdRef = useRef(1)
   const runIdRef = useRef(0)
   const clearVersionRef = useRef(0)
@@ -104,6 +113,7 @@ export function useChatSession({
     cancelInFlight()
     catalog.clearCatalogState()
     previousRef.current = undefined
+    yearOriginRef.current = null
     setTurns([])
     setDraft('')
     setDownloadTarget(null)
@@ -167,6 +177,7 @@ export function useChatSession({
     intent: ChatIntent,
     ctx: RunContext,
     resolved: ResolvedTitle,
+    userYear = intent.year,
   ) => {
     if (!canDownloads) {
       replaceLoading(ctx.loadingId, {
@@ -174,14 +185,15 @@ export function useChatSession({
       })
       return
     }
-    const effective = resolved.chosen ? applyChosenLibraryTitle(intent, resolved.chosen) : intent
+    const baseIntent = userYear === intent.year ? intent : { ...intent, year: userYear }
+    const effective = resolved.chosen ? applyChosenLibraryTitle(baseIntent, resolved.chosen) : baseIntent
     replaceLoading(ctx.loadingId, { id: ctx.loadingId, role: 'assistant', kind: 'loading', stage: 'library' })
     const found = await searchLibraryRoundRobin(effective, fetchManagerFilesPage, ctx.controller.signal)
     if (!ctx.stillValid()) return
     const checked = partitionByChosenMovieYear(found.items, found.maybe, effective, resolved.chosen, resolved.candidates)
     replaceLoading(ctx.loadingId, {
       id: ctx.loadingId, role: 'assistant', kind: 'library', intent: effective,
-      userYear: intent.year,
+      userYear,
       items: checked.items, maybe: checked.maybe, partial: found.partial,
       resolved: resolved.catalogUnchecked ? undefined : resolved,
       chosen: resolved.chosen, catalogUnchecked: resolved.catalogUnchecked,
@@ -193,9 +205,10 @@ export function useChatSession({
     intent: ChatIntent,
     ctx: RunContext,
     resolved: ResolvedTitle,
+    userYear = intent.year,
   ) => {
     const applied = resolved.chosen ? applyChosenTitle(intent, resolved.chosen) : { intent, extraAliases: [] }
-    const queryIntent = queryIntentForSearch(applied.intent, intent.year)
+    const queryIntent = queryIntentForSearch(applied.intent, userYear)
     const query = buildSearchQuery(queryIntent)
     if (!query) {
       replaceLoading(ctx.loadingId, { id: ctx.loadingId, role: 'assistant', kind: 'unknown' })
@@ -249,34 +262,39 @@ export function useChatSession({
   const runWithCatalog = useCallback(async (
     intent: ChatIntent,
     ctx: RunContext,
-    preset?: ResolvedTitle,
-    onResolved?: (resolved: ResolvedTitle) => void,
+    opts: ExecuteOpts = {},
   ) => {
-    const resolved = preset ?? await resolveCatalog(intent, ctx)
+    const resolved = opts.resolved ?? await resolveCatalog(intent, ctx)
     if (!resolved) return
-    if (!resolved.catalogUnchecked) onResolved?.(resolved)
+    const userYear = opts.userYear ?? intent.year
+    if (!resolved.catalogUnchecked) opts.onResolved?.(resolved)
     if (resolved.chosen) {
       const identity = applyChosenTitle(intent, resolved.chosen).intent
-      if (isTrackableIntent(identity)) previousRef.current = toPreviousIntent(identity)
+      if (isTrackableIntent(identity)) {
+        previousRef.current = toPreviousIntent(identity)
+        yearOriginRef.current = makeYearOrigin(resolved.chosen, userYear)
+      }
+    } else if (!resolved.catalogUnchecked) {
+      yearOriginRef.current = null
     }
     if (intent.action === 'library') {
-      await runLibrary(intent, ctx, resolved)
+      await runLibrary(intent, ctx, resolved, userYear)
       return
     }
-    await runSearch(intent, ctx, resolved)
+    await runSearch(intent, ctx, resolved, userYear)
   }, [resolveCatalog, runLibrary, runSearch])
 
   const executeIntent = useCallback(async (
     intent: ChatIntent,
     ctx: RunContext,
-    resolved?: ResolvedTitle,
-    onResolved?: (next: ResolvedTitle) => void,
+    opts: ExecuteOpts = {},
   ) => {
     if (isTrackableIntent(intent)) previousRef.current = toPreviousIntent(intent)
     if (intent.action === 'library' || intent.action === 'search') {
-      await runWithCatalog(intent, ctx, resolved, onResolved)
+      await runWithCatalog(intent, ctx, opts)
       return
     }
+    yearOriginRef.current = null
     if (intent.action === 'suggest' && intent.suggestions.length > 0) {
       const initial = intent.suggestions.slice(0, MAX_SUGGESTIONS)
       const suggestionKeys = initial.map((_, idx) => `${ctx.loadingId}:${idx}`)
@@ -298,12 +316,14 @@ export function useChatSession({
     try {
       const intent = await interpretChat(text, previous, ctx.controller.signal)
       if (!ctx.stillValid()) return
+      const userYear = resolveUserYear(intent, yearOriginRef.current)
       if (intent.action === 'library' || intent.action === 'search') {
         stage = intent.action
-        retry = { retryIntent: intent }
+        retry = { retryIntent: intent, retryUserYear: userYear }
       }
-      await executeIntent(intent, ctx, undefined, (resolved) => {
-        retry = { ...retry, retryResolved: resolved }
+      await executeIntent(intent, ctx, {
+        userYear,
+        onResolved: (resolved) => { retry = { ...retry, retryResolved: resolved } },
       })
     } catch (err) {
       if (ctx.stillValid()) handleFailure(ctx.loadingId, err, stage, retry)
@@ -321,13 +341,20 @@ export function useChatSession({
     await ask(text, previousRef.current)
   }, [ask, draft])
 
-  const runDirectAction = useCallback(async (intent: ChatIntent, label?: string, resolved?: ResolvedTitle) => {
+  const runDirectAction = useCallback(async (
+    intent: ChatIntent,
+    label?: string,
+    resolved?: ResolvedTitle,
+    userYear = intent.year,
+  ) => {
     const stage: ChatStage = intent.action === 'library' ? 'library' : 'search'
     const ctx = beginRun(stage, label)
-    let retry: ErrorRetry = { retryIntent: intent, retryResolved: resolved }
+    let retry: ErrorRetry = { retryIntent: intent, retryUserYear: userYear, retryResolved: resolved }
     try {
-      await executeIntent(intent, ctx, resolved, (next) => {
-        retry = { ...retry, retryResolved: next }
+      await executeIntent(intent, ctx, {
+        resolved,
+        userYear,
+        onResolved: (next) => { retry = { ...retry, retryResolved: next } },
       })
     } catch (err) {
       if (ctx.stillValid()) handleFailure(ctx.loadingId, err, stage, retry)
@@ -344,7 +371,7 @@ export function useChatSession({
     catalog.beginFocusTurn(ctx.loadingId)
     const resolved = { chosen: consumed.chosen ?? undefined, candidates: consumed.candidates, catalogUnchecked: false }
     try {
-      await runWithCatalog(consumed.intent, ctx, resolved)
+      await runWithCatalog(consumed.intent, ctx, { resolved })
     } catch (err) {
       if (ctx.stillValid()) handleFailure(ctx.loadingId, err, stage, { retryIntent: consumed.intent, retryResolved: resolved })
     } finally {
@@ -354,7 +381,7 @@ export function useChatSession({
 
   const retryTurn = useCallback((turn: Extract<ChatTurn, { kind: 'error' }>) => {
     if (turn.retryIntent) {
-      void runDirectAction(turn.retryIntent, undefined, turn.retryResolved)
+      void runDirectAction(turn.retryIntent, undefined, turn.retryResolved, turn.retryUserYear)
       return
     }
     if (turn.retryText) {

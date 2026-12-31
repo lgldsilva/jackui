@@ -90,6 +90,7 @@ export type ChatTurn =
       readonly retryText?: string
       readonly retryPrevious?: ChatPrevious
       readonly retryIntent?: ChatIntent
+      readonly retryUserYear?: number
       readonly retryResolved?: ResolvedTitle
     }
 

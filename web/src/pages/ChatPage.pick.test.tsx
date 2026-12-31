@@ -925,7 +925,7 @@ describe('ChatPage title picking (PR 3)', () => {
     expect(screen.queryByRole('link', { name: /view on imdb/i })).not.toBeInTheDocument()
   })
 
-  it('demotes a file with a later homonymous movie year to maybe when the user picked the series, while confirming marked episodes', async () => {
+  it('demotes unmarked later-year and S01E01 files to maybe when picking the series with a movie homonym, while confirming S02E03', async () => {
     const abbeyTv = match({
       tmdbId: 33907, title: 'Downton Abbey', originalTitle: 'Downton Abbey', year: 2010, kind: 'tv',
     })
@@ -938,8 +938,9 @@ describe('ChatPage title picking (PR 3)', () => {
       items: [
         file('da1', 'Downton.Abbey.2019.mkv'),
         file('da2', 'Downton.Abbey.S01E01.2019.mkv'),
+        file('da3', 'Downton.Abbey.S02E03.2019.mkv'),
       ],
-      total: 2,
+      total: 3,
     })
 
     renderChat()
@@ -948,10 +949,12 @@ describe('ChatPage title picking (PR 3)', () => {
     fireEvent.click(await screen.findByRole('button', { name: /downton abbey \(2010\), tv/i }))
 
     const foundHeading = await screen.findByRole('heading', { name: /found in manager for “downton abbey” \(1\)/i })
-    const maybeHeading = screen.getByRole('heading', { name: /one of these may be “downton abbey” \(1\)/i })
-    expect(foundHeading.closest('section')).toHaveTextContent('Downton.Abbey.S01E01.2019.mkv')
+    const maybeHeading = screen.getByRole('heading', { name: /one of these may be “downton abbey” \(2\)/i })
+    expect(foundHeading.closest('section')).toHaveTextContent('Downton.Abbey.S02E03.2019.mkv')
     expect(foundHeading.closest('section')).not.toHaveTextContent('Downton.Abbey.2019.mkv')
+    expect(foundHeading.closest('section')).not.toHaveTextContent('Downton.Abbey.S01E01.2019.mkv')
     expect(maybeHeading.closest('section')).toHaveTextContent('Downton.Abbey.2019.mkv')
+    expect(maybeHeading.closest('section')).toHaveTextContent('Downton.Abbey.S01E01.2019.mkv')
   })
 
   it('shows Search sources when only the homonymous movie file exists after picking the series', async () => {
@@ -1082,7 +1085,7 @@ describe('ChatPage title picking (PR 3)', () => {
     expect(screen.getByRole('button', { name: /^search sources$/i })).toBeInTheDocument()
   })
 
-  it('confirms marked later-year episodes while demoting unmarked later-year files when catalog returns only the series', async () => {
+  it('confirms later-season episodes while demoting unmarked later-year and S01E01 files when catalog returns only the series', async () => {
     const abbeyTv = match({
       tmdbId: 33907, title: 'Downton Abbey', originalTitle: 'Downton Abbey', year: 2010, kind: 'tv',
     })
@@ -1091,9 +1094,11 @@ describe('ChatPage title picking (PR 3)', () => {
     m.fetchPage.mockResolvedValueOnce({
       items: [
         file('da1', 'Downton.Abbey.2019.mkv'),
+        // S01E01 nine years after premiere could be an unlisted remake and must stay "maybe".
         file('da2', 'Downton.Abbey.S01E01.2019.mkv'),
+        file('da3', 'Downton.Abbey.S02E03.2019.mkv'),
       ],
-      total: 2,
+      total: 3,
     })
 
     renderChat()
@@ -1101,10 +1106,12 @@ describe('ChatPage title picking (PR 3)', () => {
     send('Tenho a serie Downton Abbey de 2010?')
 
     const foundHeading = await screen.findByRole('heading', { name: /found in manager for “downton abbey” \(1\)/i })
-    const maybeHeading = screen.getByRole('heading', { name: /one of these may be “downton abbey” \(1\)/i })
-    expect(foundHeading.closest('section')).toHaveTextContent('Downton.Abbey.S01E01.2019.mkv')
+    const maybeHeading = screen.getByRole('heading', { name: /one of these may be “downton abbey” \(2\)/i })
+    expect(foundHeading.closest('section')).toHaveTextContent('Downton.Abbey.S02E03.2019.mkv')
     expect(foundHeading.closest('section')).not.toHaveTextContent('Downton.Abbey.2019.mkv')
+    expect(foundHeading.closest('section')).not.toHaveTextContent('Downton.Abbey.S01E01.2019.mkv')
     expect(maybeHeading.closest('section')).toHaveTextContent('Downton.Abbey.2019.mkv')
+    expect(maybeHeading.closest('section')).toHaveTextContent('Downton.Abbey.S01E01.2019.mkv')
   })
 
   it('demotes a file matching only the generic request when choosing a specific franchise entry and confirms the chosen title', async () => {
@@ -1443,5 +1450,134 @@ describe('ChatPage title picking (PR 3)', () => {
 
     expect(await screen.findByText('Duna.2021.1080p.WEB-DL')).toBeInTheDocument()
     expect(m.search.mock.calls[0][0]).toBe('Duna 2021')
+  })
+
+  it('demotes The.Office.2005.S01E01.mkv to maybe and offers Search sources when catalog returns only The Office 2001', async () => {
+    const officeUk = match({ tmdbId: 2996, title: 'The Office', originalTitle: 'The Office', year: 2001, kind: 'tv' })
+    m.interpret.mockResolvedValueOnce(intent({ action: 'library', title: 'The Office', year: 2001, kind: 'tv' }))
+    m.tmdbTitles.mockResolvedValueOnce([officeUk])
+    m.fetchPage.mockResolvedValueOnce({
+      items: [file('o2005', 'The.Office.2005.S01E01.mkv')],
+      total: 1,
+    })
+
+    renderChat()
+    acceptNotice()
+    send('Tenho The Office de 2001?')
+
+    expect(await screen.findByRole('heading', { name: /one of these may be “the office” \(1\)/i })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /found in manager/i })).not.toBeInTheDocument()
+    expect(screen.getByText('The.Office.2005.S01E01.mkv')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^search sources$/i })).toBeInTheDocument()
+  })
+
+  it('keeps Downton.Abbey.1080p (no year, no marker, no categoryId) maybe in library and Uncertain in Search when movie homonym is known', async () => {
+    const abbeyTv = match({ tmdbId: 33907, title: 'Downton Abbey', originalTitle: 'Downton Abbey', year: 2010, kind: 'tv' })
+    const abbeyMovie = match({ tmdbId: 540247, title: 'Downton Abbey', originalTitle: 'Downton Abbey', year: 2019, kind: 'movie' })
+    m.interpret.mockResolvedValueOnce(intent({ action: 'library', title: 'Downton Abbey', year: 2010, kind: 'unknown' }))
+    m.tmdbTitles.mockResolvedValueOnce([abbeyTv, abbeyMovie])
+    m.fetchPage.mockResolvedValueOnce({ items: [file('da0', 'Downton.Abbey.1080p.mkv')], total: 1 })
+    m.search.mockResolvedValueOnce([
+      release({
+        title: 'Downton.Abbey.1080p',
+        categoryId: 0,
+        category: 'Movies',
+        cached: true,
+        infoHash: 'd'.repeat(40),
+        magnetUri: `magnet:?xt=urn:btih:${'d'.repeat(40)}`,
+      }),
+    ])
+
+    renderChat()
+    acceptNotice()
+    send('Tenho Downton Abbey de 2010?')
+
+    expect(await screen.findByRole('heading', { name: /one of these may be “downton abbey” \(1\)/i })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /found in manager/i })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^search sources$/i }))
+
+    expect(await screen.findByText('Downton.Abbey.1080p')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Matches' })).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Uncertain' }).closest('section')).toHaveTextContent('Downton.Abbey.1080p')
+  })
+
+  it('keeps the original search query without catalog year on filter-only follow-ups (e em 4K? / dublado?)', async () => {
+    const bb = match({ tmdbId: 1396, title: 'Breaking Bad', originalTitle: 'Breaking Bad', year: 2008, kind: 'tv' })
+    m.interpret
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Breaking Bad', year: 0, kind: 'unknown' }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Breaking Bad', year: 2008, kind: 'tv', resolution: '2160p' }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Breaking Bad', year: 2008, kind: 'tv', resolution: '2160p', audio: 'dubbed' }))
+    m.tmdbTitles.mockResolvedValue([bb])
+    m.search.mockImplementation(async (query: string) => (
+      query === 'Breaking Bad'
+        ? [release({ title: 'Breaking.Bad.S01E01.2160p.DUB', categoryId: 5000, audioFlags: { dual: false, dub: true, ptbr: true, multi: false, legendado: false, latino: false }, quality: { resolution: '2160p' } })]
+        : []
+    ))
+
+    renderChat()
+    acceptNotice()
+    send('procura Breaking Bad')
+    expect(await screen.findByText('Breaking.Bad.S01E01.2160p.DUB')).toBeInTheDocument()
+    expect(m.search.mock.calls[0][0]).toBe('Breaking Bad')
+
+    send('e em 4K?')
+    await waitFor(() => expect(screen.getAllByText('Breaking.Bad.S01E01.2160p.DUB')).toHaveLength(2))
+    expect(m.search.mock.calls[1][0]).toBe('Breaking Bad')
+
+    send('dublado?')
+    await waitFor(() => expect(screen.getAllByText('Breaking.Bad.S01E01.2160p.DUB')).toHaveLength(3))
+    expect(m.search.mock.calls[2][0]).toBe('Breaking Bad')
+  })
+
+  it('keeps the user-supplied year on filter-only follow-ups', async () => {
+    const bb = match({ tmdbId: 1396, title: 'Breaking Bad', originalTitle: 'Breaking Bad', year: 2008, kind: 'tv' })
+    m.interpret
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Breaking Bad', year: 2008, kind: 'tv' }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Breaking Bad', year: 2008, kind: 'tv', resolution: '2160p' }))
+    m.tmdbTitles.mockResolvedValue([bb])
+    m.search.mockResolvedValue([release({ title: 'Breaking.Bad.S01E01.2008.2160p', categoryId: 5000, quality: { resolution: '2160p' } })])
+
+    renderChat()
+    acceptNotice()
+    send('procura Breaking Bad 2008')
+    expect(await screen.findByText('Breaking.Bad.S01E01.2008.2160p')).toBeInTheDocument()
+    expect(m.search.mock.calls[0][0]).toBe('Breaking Bad 2008')
+
+    send('e em 4K?')
+    await waitFor(() => expect(screen.getAllByText('Breaking.Bad.S01E01.2008.2160p')).toHaveLength(2))
+    expect(m.search.mock.calls[1][0]).toBe('Breaking Bad 2008')
+  })
+
+  it('shows empty (not maybe) when asking explicitly for movie 2019 and library has only 2010 file because initial filter discards it', async () => {
+    const abbeyMovie = match({ tmdbId: 540247, title: 'Downton Abbey', originalTitle: 'Downton Abbey', year: 2019, kind: 'movie' })
+    m.interpret.mockResolvedValueOnce(intent({ action: 'library', title: 'Downton Abbey', year: 2019, kind: 'movie' }))
+    m.tmdbTitles.mockResolvedValueOnce([abbeyMovie])
+    m.fetchPage.mockResolvedValueOnce({ items: [file('da2010', 'Downton.Abbey.2010.mkv')], total: 1 })
+
+    renderChat()
+    acceptNotice()
+    send('Tenho o filme Downton Abbey de 2019?')
+
+    expect(await screen.findByText(/could not find “downton abbey” in the manager/i)).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /one of these may be/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /found in manager/i })).not.toBeInTheDocument()
+    expect(screen.queryByText('Downton.Abbey.2010.mkv')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^search sources$/i })).toBeInTheDocument()
+  })
+
+  it('demotes 2010 file to maybe when asking without year and choosing the 2019 movie', async () => {
+    const abbeyTv = match({ tmdbId: 33907, title: 'Downton Abbey', originalTitle: 'Downton Abbey', year: 2010, kind: 'tv' })
+    const abbeyMovie = match({ tmdbId: 540247, title: 'Downton Abbey', originalTitle: 'Downton Abbey', year: 2019, kind: 'movie' })
+    m.interpret.mockResolvedValueOnce(intent({ action: 'library', title: 'Downton Abbey', year: 0, kind: 'unknown' }))
+    m.tmdbTitles.mockResolvedValueOnce([abbeyTv, abbeyMovie])
+    m.fetchPage.mockResolvedValueOnce({ items: [file('da2010', 'Downton.Abbey.2010.mkv')], total: 1 })
+
+    renderChat()
+    acceptNotice()
+    send('Tenho Downton Abbey?')
+    fireEvent.click(await screen.findByRole('button', { name: /downton abbey \(2019\), movie/i }))
+
+    expect(await screen.findByRole('heading', { name: /one of these may be “downton abbey” \(1\)/i })).toBeInTheDocument()
+    expect(screen.getByText('Downton.Abbey.2010.mkv')).toBeInTheDocument()
   })
 })
