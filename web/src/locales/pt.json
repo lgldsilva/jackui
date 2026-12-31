@@ -3175,6 +3175,7 @@
       "reason": {
         "title": "Outro título",
         "titleWords": "Nome com palavras fora do título",
+        "articleMismatch": "Artigo diferente no título: há outro filme com ano diferente",
         "year": "Ano diferente",
         "noYear": "Sem ano no nome",
         "oddYear": "Pode ser outro título: confira o ano no nome",
@@ -3183,14 +3184,18 @@
         "noSeason": "Sem temporada no nome",
         "seasonPack": "Pacote de várias temporadas",
         "loneEpisode": "Episódio avulso",
+        "episodeRange": "Intervalo de episódios sem indicação de temporada completa",
         "episode": "Outro episódio",
         "noEpisode": "Sem episódio no nome",
         "episodePack": "Pacote da temporada: deve estar nele",
         "episodeUnmarked": "Número sem “episódio” no nome: confira",
         "tvContent": "Série ou episódio, não filme",
         "tvCategory": "Categoria de TV",
+        "movieCategory": "Categoria de filme",
         "extra": "Trailer, amostra ou extra",
         "audioOnly": "Áudio ou trilha sonora, não vídeo",
+        "book": "Livro ou quadrinho, não vídeo",
+        "game": "Jogo ou software, não vídeo",
         "conflict": "As fontes divergem sobre este torrent"
       }
     },

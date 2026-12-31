@@ -437,8 +437,11 @@ describe('properties', () => {
     const pairs: ReadonlyArray<readonly [Release, Release]> = [
       // Not a cinema recording beats seeds.
       [base, { name: 'Dune.2021.1080p.BluRay', id: 'cam', verdict: 'serve', seeds: 500, source: 'TS', size: 1 * GB }],
-      // Current seeds beat resolution.
-      [base, { name: 'Dune.2021.2160p.BluRay', verdict: 'serve', seeds: 0, size: 1 * GB }],
+      // Current seeds beat resolution (720p with seeds beats 1080p without seeds).
+      [
+        { name: 'Dune.2021.720p.BluRay', id: '720-seeded', verdict: 'serve', seeds: 50, size: 2 * GB },
+        { name: 'Dune.2021.1080p.BluRay', id: '1080-dead', verdict: 'serve', seeds: 0, size: 1 * GB },
+      ],
       // Resolution beats the seed band.
       [base, { name: 'Dune.2021.2160p.BluRay', verdict: 'serve', seeds: 900, size: 1 * GB }],
       // The seed band beats size.
@@ -533,7 +536,10 @@ describe('the catalog tells same-title series apart', () => {
   })
 
   it('does not use the catalog for movies or without an asked year', () => {
-    const results = [toResult({ name: 'The.Office.2005.S01E01.1080p', verdict: 'serve' }), toResult({ name: 'The.Office.1080p', verdict: 'serve' })]
+    const results = [
+      toResult({ name: 'The.Office.2005.S01E01.1080p', verdict: 'serve', categoryId: 5000 }),
+      toResult({ name: 'The.Office.1080p', verdict: 'serve', categoryId: 5000 }),
+    ]
     expect(rankSearchResults(results, { ...INTENT, title: 'The Office', kind: 'tv' }, catalog).total).toEqual({ serve: 2, uncertain: 0, other: 0 })
     const movie = rankSearchResults(results, { ...INTENT, title: 'The Office', kind: 'movie', year: 2005 }, catalog)
     expect(movie.uncertain.map(r => r.rank.reason)).toEqual(['noYear'])
@@ -736,5 +742,377 @@ describe('review regressions', () => {
       expect(out.serve[0].audioFlags?.dub).toBe(true)
       expect(out.serve[0].audioFlags?.dual).toBe(true)
     }
+  })
+
+  it('Filme recomendado como série', () => {
+    const out = rankSearchResults([
+      toResult({ name: 'Fargo.1996.1080p.BluRay.x264', verdict: 'uncertain', categoryId: 2000, category: 'Movies', seeds: 40 }),
+      toResult({ name: 'Fargo.S01E01.1080p.BluRay.x264-DEMAND', verdict: 'serve', categoryId: 5000, category: 'TV', seeds: 5 }),
+    ], { ...INTENT, title: 'Fargo', kind: 'tv' })
+    expect(out.serve.map(r => r.title)).toEqual(['Fargo.S01E01.1080p.BluRay.x264-DEMAND'])
+    expect(out.uncertain.map(r => r.title)).toEqual(['Fargo.1996.1080p.BluRay.x264'])
+    expect(out.uncertain[0].rank.reason).toBe('movieCategory')
+
+    // TV marks in the title stay serve even if miscategorized under Movies.
+    const miscat = rankSearchResults([
+      toResult({ name: 'Fargo.S01E01.1080p.BluRay.x264-DEMAND', verdict: 'serve', categoryId: 2000, category: 'Movies' }),
+    ], { ...INTENT, title: 'Fargo', kind: 'tv' })
+    expect(miscat.serve).toHaveLength(1)
+  })
+
+  it('Temporada completa escondida como episódio avulso', () => {
+    const ruptura = rankSearchResults([
+      toResult({ name: 'Ruptura S02E01-E10 2ª Temporada Completa 1080p WEB-DL DUAL', verdict: 'serve', categoryId: 5000 }),
+      toResult({ name: 'Ruptura S02 - Episódios 01 a 10 - Temporada Completa WEB-DL 1080p', verdict: 'serve', categoryId: 5000 }),
+      toResult({ name: 'Ruptura S02 Completa 1080p WEB-DL DUAL', verdict: 'serve', categoryId: 5000 }),
+      toResult({ name: 'Ruptura S02E01-E10 1080p WEB-DL', verdict: 'uncertain', categoryId: 5000 }),
+      toResult({ name: 'Ruptura S02E03 1080p WEB-DL', verdict: 'other', categoryId: 5000 }),
+    ], { ...INTENT, title: 'Ruptura', aliases: ['Severance'], kind: 'tv', season: 2 })
+    expect(ruptura.serve.map(r => [r.title, r.rank.complete]).sort((a, b) => String(a[0]).localeCompare(String(b[0])))).toEqual([
+      ['Ruptura S02 - Episódios 01 a 10 - Temporada Completa WEB-DL 1080p', true],
+      ['Ruptura S02 Completa 1080p WEB-DL DUAL', true],
+      ['Ruptura S02E01-E10 2ª Temporada Completa 1080p WEB-DL DUAL', true],
+    ])
+    expect(ruptura.uncertain.map(r => r.title)).toEqual(['Ruptura S02E01-E10 1080p WEB-DL'])
+    expect(ruptura.other.map(r => r.title)).toEqual(['Ruptura S02E03 1080p WEB-DL'])
+
+    const tlou = rankSearchResults([
+      toResult({ name: 'The.Last.of.Us.S01E01-E09.COMPLETE.1080p.HMAX.WEB-DL.DDP5.1.H.264', verdict: 'serve', categoryId: 5000 }),
+    ], { ...INTENT, title: 'The Last of Us', kind: 'tv', season: 1 })
+    expect(tlou.serve).toHaveLength(1)
+    expect(tlou.serve[0].rank.complete).toBe(true)
+  })
+
+  it('Artigos confundem filmes diferentes', () => {
+    const batman = rankSearchResults([
+      toResult({ name: 'Batman.1989.1080p.BluRay.x264', verdict: 'uncertain', seeds: 40 }),
+      toResult({ name: 'The.Batman.2022.1080p.BluRay.x264', verdict: 'serve', seeds: 5 }),
+    ], { ...INTENT, title: 'The Batman', kind: 'movie' })
+    expect(batman.serve.map(r => r.title)).toEqual(['The.Batman.2022.1080p.BluRay.x264'])
+    expect(batman.uncertain.map(r => r.title)).toEqual(['Batman.1989.1080p.BluRay.x264'])
+    expect(batman.uncertain[0].rank.reason).toBe('articleMismatch')
+
+    const squad = rankSearchResults([
+      toResult({ name: 'Suicide.Squad.2016.1080p.BluRay.x264', verdict: 'uncertain', seeds: 40 }),
+      toResult({ name: 'The.Suicide.Squad.2021.1080p.BluRay.x264', verdict: 'serve', seeds: 5 }),
+    ], { ...INTENT, title: 'The Suicide Squad', kind: 'movie' })
+    expect(squad.serve.map(r => r.title)).toEqual(['The.Suicide.Squad.2021.1080p.BluRay.x264'])
+    expect(squad.uncertain.map(r => r.title)).toEqual(['Suicide.Squad.2016.1080p.BluRay.x264'])
+
+    const esquadrao = rankSearchResults([
+      toResult({ name: 'Esquadrão Suicida (2016) 1080p BluRay DUAL', verdict: 'uncertain', seeds: 40 }),
+      toResult({ name: 'O Esquadrão Suicida (2021) 1080p BluRay DUAL', verdict: 'serve', seeds: 5 }),
+    ], { ...INTENT, title: 'O Esquadrão Suicida', kind: 'movie' })
+    expect(esquadrao.serve.map(r => r.title)).toEqual(['O Esquadrão Suicida (2021) 1080p BluRay DUAL'])
+    expect(esquadrao.uncertain.map(r => r.title)).toEqual(['Esquadrão Suicida (2016) 1080p BluRay DUAL'])
+
+    // Without a competing release matching the article with a different year, keep Serve.
+    const batmanSolo = rankSearchResults([
+      toResult({ name: 'Batman.1989.1080p.BluRay.x264', verdict: 'serve', seeds: 40 }),
+    ], { ...INTENT, title: 'Batman', kind: 'movie' })
+    expect(batmanSolo.serve).toHaveLength(1)
+
+    const matrixSolo = rankSearchResults([
+      toResult({ name: 'Matrix.1999.1080p.BluRay.x264', verdict: 'serve', seeds: 40 }),
+    ], { ...INTENT, title: 'The Matrix', kind: 'movie' })
+    expect(matrixSolo.serve).toHaveLength(1)
+  })
+
+  it('Número legítimo do título descartado', () => {
+    const duna2 = rankSearchResults([
+      toResult({ name: 'Duna (Parte Dois) 2024 1080p WEB-DL DUAL', verdict: 'serve' }),
+    ], { ...INTENT, title: 'Duna 2', aliases: ['Dune Part Two'], year: 2024, kind: 'movie' })
+    expect(duna2.serve.map(r => r.title)).toEqual(['Duna (Parte Dois) 2024 1080p WEB-DL DUAL'])
+
+    const chefao2 = rankSearchResults([
+      toResult({ name: 'O Poderoso Chefão (Parte II) 1974 1080p BluRay Dublado', verdict: 'serve' }),
+    ], { ...INTENT, title: 'O Poderoso Chefão 2', kind: 'movie' })
+    expect(chefao2.serve.map(r => r.title)).toEqual(['O Poderoso Chefão (Parte II) 1974 1080p BluRay Dublado'])
+
+    const starWars = rankSearchResults([
+      toResult({ name: 'Star Wars Episódio 4 - Uma Nova Esperança (1977) 1080p BluRay Dublado', verdict: 'serve' }),
+    ], { ...INTENT, title: 'Star Wars Episódio 4', year: 1977, kind: 'movie' })
+    expect(starWars.serve.map(r => r.title)).toEqual(['Star Wars Episódio 4 - Uma Nova Esperança (1977) 1080p BluRay Dublado'])
+
+    // "Duna (Parte Dois)" must NOT serve when asking for the first Duna without year.
+    const duna1 = rankSearchResults([
+      toResult({ name: 'Duna (Parte Dois) 2024 1080p WEB-DL DUAL', verdict: 'uncertain' }),
+    ], { ...INTENT, title: 'Duna', kind: 'movie' })
+    expect(duna1.serve).toHaveLength(0)
+    expect(duna1.uncertain.map(r => r.title)).toEqual(['Duna (Parte Dois) 2024 1080p WEB-DL DUAL'])
+
+    // Technical counts still do not count as sequel numbers.
+    const tech = rankSearchResults([
+      toResult({ name: 'Duna (2021) 1080p BluRay [2 Áudios]', verdict: 'other' }),
+      toResult({ name: 'Duna (2021) 1080p BluRay (2 CDs)', verdict: 'other' }),
+    ], { ...INTENT, title: 'Duna 2', kind: 'movie' })
+    expect(tech.serve).toHaveLength(0)
+    expect(tech.other).toHaveLength(2)
+  })
+
+  it('Livro e jogo classificados como vídeo correspondente', () => {
+    const out = rankSearchResults([
+      toResult({ name: 'Duna (Frank Herbert).epub', verdict: 'other', categoryId: 2000 }),
+      toResult({ name: 'Duna (Frank Herbert).mobi', verdict: 'other', categoryId: 2000 }),
+      toResult({ name: 'Duna (Frank Herbert).azw3', verdict: 'other', categoryId: 2000 }),
+      toResult({ name: 'Duna (Frank Herbert).pdf', verdict: 'other', categoryId: 2000 }),
+      toResult({ name: 'Duna.cbr', verdict: 'other', categoryId: 2000 }),
+      toResult({ name: 'Duna.cbz', verdict: 'other', categoryId: 2000 }),
+      toResult({ name: 'Duna (Frank Herbert)', verdict: 'other', categoryId: 7020, category: 'Books/EBook' }),
+      toResult({ name: 'Duna 2021', id: 'duna-pc', verdict: 'other', categoryId: 4000, category: 'PC' }),
+      toResult({ name: 'Duna 2021', id: 'duna-console', verdict: 'other', categoryId: 1000, category: 'Console' }),
+      toResult({ name: 'Duna.iso [FitGirl Repack]', verdict: 'other', categoryId: 2000 }),
+      toResult({ name: 'Duna.2021.1080p.BluRay', verdict: 'serve', categoryId: 2000 }),
+      toResult({ name: 'Duna.2021.1080p.BluRay.REPACK.x264', verdict: 'serve', categoryId: 2000 }),
+      { ...toResult({ name: 'Duna.2021.1080p.WEB-DL', id: 'priv-duna', hash: false, verdict: 'serve', categoryId: 2000 }), playable: false },
+    ], { ...INTENT, title: 'Duna', kind: 'movie' })
+    expect(out.serve.map(r => r.title).sort()).toEqual([
+      'Duna.2021.1080p.BluRay',
+      'Duna.2021.1080p.BluRay.REPACK.x264',
+      'Duna.2021.1080p.WEB-DL',
+    ])
+    expect(out.other).toHaveLength(10)
+    expect(out.other.every(r => r.rank.reason === 'book' || r.rank.reason === 'game')).toBe(true)
+
+    const tlouGame = rankSearchResults([
+      toResult({ name: 'The Last of Us Part I (v1.1.2.0 + DLCs) [FitGirl Repack]', verdict: 'other', categoryId: 2000 }),
+      toResult({ name: 'The Last of Us Part I [DODI Repack]', verdict: 'other', categoryId: 2000 }),
+      toResult({ name: 'The.Last.of.Us.S01E01.1080p.WEB-DL', verdict: 'serve', categoryId: 5000 }),
+    ], { ...INTENT, title: 'The Last of Us', kind: 'tv' })
+    expect(tlouGame.serve.map(r => r.title)).toEqual(['The.Last.of.Us.S01E01.1080p.WEB-DL'])
+    expect(tlouGame.other.every(r => r.rank.reason === 'game')).toBe(true)
+  })
+
+  it('Teste não prova a prioridade de seeds disponíveis', () => {
+    const out = rankSearchResults([
+      toResult({ name: 'Dune.2021.1080p.BluRay', id: 'dead-1080', verdict: 'serve', seeds: 0, size: 1 * GB }),
+      toResult({ name: 'Dune.2021.720p.BluRay', id: 'live-720', verdict: 'serve', seeds: 10, size: 2 * GB }),
+    ], { ...INTENT, title: 'Dune', year: 2021, kind: 'movie' })
+    expect(out.serve.map(r => resultIdentity(r))).toEqual([hashOf('live-720'), hashOf('dead-1080')])
+  })
+})
+
+const ATTACK_ASKS: readonly Omit<Ask, 'first'>[] = [
+  {
+    about: 'Cidade de Deus 2002',
+    intent: { title: 'Cidade de Deus', aliases: ['City of God'], year: 2002, kind: 'movie' },
+    releases: [
+      { name: 'Cidade.de.Deus.2002.1080p.BluRay.x264.DUBLADO.PORTAL', verdict: 'serve' },
+      { name: 'City.of.God.2002.1080p.BluRay.DD5.1.x264-CHD', verdict: 'serve' },
+      { name: 'Cidade.de.Deus.2002.1080p.Remasterizado.DUAL', verdict: 'serve' },
+      { name: 'Cidade.de.Deus.A.Luta.Nao.Para.S01E01.2024.1080p.MAX.WEB-DL', verdict: 'other', categoryId: 5000 },
+    ],
+  },
+  {
+    about: 'Tropa de Elite 2 2010',
+    intent: { title: 'Tropa de Elite 2', aliases: ['Elite Squad 2'], year: 2010, kind: 'movie' },
+    releases: [
+      { name: 'Tropa.de.Elite.2.2010.1080p.WEB-DL.NACIONAL', verdict: 'serve' },
+      { name: 'Tropa.de.Elite.(Parte.2).2010.1080p.BluRay', verdict: 'serve' },
+      { name: 'Tropa.de.Elite.2007.1080p.BluRay.NACIONAL', verdict: 'other' },
+      { name: 'Tropa.de.Elite.2010.1080p.BluRay.[2.Áudios]', verdict: 'other' },
+    ],
+  },
+  {
+    about: 'O Auto da Compadecida 2000',
+    intent: { title: 'O Auto da Compadecida', year: 2000, kind: 'movie' },
+    releases: [
+      { name: 'O.Auto.da.Compadecida.2000.1080p.WEB-DL.NACIONAL', verdict: 'serve' },
+      { name: 'O.Auto.da.Compadecida.2.2024.1080p.WEB-DL', verdict: 'other' },
+      { name: 'O.Auto.da.Compadecida.1999.S01E01.1080p', verdict: 'other', categoryId: 5000 },
+    ],
+  },
+  {
+    about: 'Ainda Estou Aqui 2024',
+    intent: { title: 'Ainda Estou Aqui', aliases: ["I'm Still Here"], year: 2024, kind: 'movie' },
+    releases: [
+      { name: 'Ainda.Estou.Aqui.2024.1080p.WEB-DL.DUAL.5.1', verdict: 'serve' },
+      { name: 'Im.Still.Here.2024.1080p.AMZN.WEB-DL.DDP5.1.H.264', verdict: 'serve' },
+      { name: 'Ainda.Estou.Aqui.2024.epub', verdict: 'other' },
+    ],
+  },
+  {
+    about: '12 Homens e uma Sentença 1957',
+    intent: { title: '12 Homens e uma Sentença', aliases: ['12 Angry Men'], year: 1957, kind: 'movie' },
+    releases: [
+      { name: '12.Angry.Men.1957.1080p.BluRay.x264', verdict: 'serve' },
+      { name: '12.Homens.e.uma.Sentenca.1957.1080p.BluRay.DUB', verdict: 'serve' },
+      { name: '12.Angry.Men.1997.1080p.WEB-DL', verdict: 'other' },
+    ],
+  },
+  {
+    about: '2001 Uma Odisseia no Espaço 1968',
+    intent: { title: '2001: Uma Odisseia no Espaço', aliases: ['2001: A Space Odyssey'], year: 1968, kind: 'movie' },
+    releases: [
+      { name: '2001.A.Space.Odyssey.1968.2160p.UHD.BluRay.HDR', verdict: 'serve' },
+      { name: '2001.Uma.Odisseia.no.Espaco.1968.1080p.BluRay.DUAL', verdict: 'serve' },
+      { name: '2001.A.Space.Odyssey.1080p.BluRay', verdict: 'uncertain' },
+    ],
+  },
+  {
+    about: 'Onze Homens e um Segredo 2001',
+    intent: { title: 'Onze Homens e um Segredo', aliases: ["Ocean's Eleven"], year: 2001, kind: 'movie' },
+    releases: [
+      { name: 'Oceans.Eleven.2001.1080p.BluRay.x264', verdict: 'serve' },
+      { name: 'Oceans.Eleven.1960.1080p.BluRay.x264', verdict: 'other' },
+      { name: 'Oceans.Twelve.2004.1080p.BluRay.x264', verdict: 'other' },
+    ],
+  },
+  {
+    about: 'Os Oito Odiados 2015',
+    intent: { title: 'Os Oito Odiados', aliases: ['The Hateful Eight'], year: 2015, kind: 'movie' },
+    releases: [
+      { name: 'The.Hateful.Eight.2015.1080p.BluRay.x264', verdict: 'serve' },
+      { name: 'Os.Oito.Odiados.2015.1080p.WEB-DL.DUAL', verdict: 'serve' },
+      { name: 'The.Hateful.Eight.2015.1080p.REPACK.BluRay', verdict: 'serve' },
+    ],
+  },
+  {
+    about: 'Kill Bill 2 2004',
+    intent: { title: 'Kill Bill 2', aliases: ['Kill Bill Vol 2'], year: 2004, kind: 'movie' },
+    releases: [
+      { name: 'Kill.Bill.Vol.2.2004.1080p.BluRay.x264', verdict: 'serve' },
+      { name: 'Kill.Bill.(Vol. 2).2004.1080p.WEB-DL', verdict: 'serve' },
+      { name: 'Kill.Bill.Vol.1.2003.1080p.BluRay.x264', verdict: 'other' },
+    ],
+  },
+  {
+    about: 'A Múmia sem ano (artigo)',
+    intent: { title: 'A Múmia', aliases: ['The Mummy'], kind: 'movie' },
+    releases: [
+      { name: 'The.Mummy.1999.1080p.BluRay.x264', verdict: 'serve' },
+      { name: 'The.Mummy.2017.1080p.BluRay.x264', verdict: 'serve' },
+      { name: 'Mummy.1932.1080p.BluRay.x264', verdict: 'uncertain' },
+    ],
+  },
+  {
+    about: 'Um Lugar Silencioso sem ano (artigo Um)',
+    intent: { title: 'Um Lugar Silencioso', aliases: ['A Quiet Place'], kind: 'movie' },
+    releases: [
+      { name: 'Um.Lugar.Silencioso.2018.1080p.WEB-DL.DUAL', verdict: 'serve' },
+      { name: 'A.Quiet.Place.2018.1080p.BluRay.x264', verdict: 'serve' },
+      { name: 'Lugar.Silencioso.2020.1080p.WEB-DL', verdict: 'uncertain' },
+      { name: 'A.Quiet.Place.Part.II.2020.1080p.WEB-DL', verdict: 'uncertain' },
+    ],
+  },
+  {
+    about: 'O Poderoso Chefão sem ano',
+    intent: { title: 'O Poderoso Chefão', aliases: ['The Godfather'], kind: 'movie' },
+    releases: [
+      { name: 'O.Poderoso.Chefao.1972.1080p.BluRay.DUAL', verdict: 'serve' },
+      { name: 'The.Godfather.1972.1080p.BluRay.x264', verdict: 'serve' },
+      { name: 'O Poderoso Chefão (Parte II) 1974 1080p BluRay', verdict: 'uncertain' },
+    ],
+  },
+  {
+    about: 'Suspiria 1977 (remake)',
+    intent: { title: 'Suspiria', year: 1977, kind: 'movie' },
+    releases: [
+      { name: 'Suspiria.1977.1080p.BluRay.x264', verdict: 'serve' },
+      { name: 'Suspiria.2018.1080p.WEB-DL.x264', verdict: 'other' },
+    ],
+  },
+  {
+    about: 'Band of Brothers S01 (minissérie)',
+    intent: { title: 'Band of Brothers', year: 2001, kind: 'tv', season: 1 },
+    releases: [
+      { name: 'Band.of.Brothers.S01E01-E10.COMPLETE.1080p.BluRay.x264', verdict: 'serve', categoryId: 5000 },
+      { name: 'Band.of.Brothers.S01E01-E10.1080p.BluRay.x264', verdict: 'uncertain', categoryId: 5000 },
+      { name: 'Band.of.Brothers.2001.1080p.BluRay.x264', verdict: 'uncertain', categoryId: 5000 },
+      { name: 'Band.of.Brothers.S01E05.1080p.BluRay.x264', verdict: 'other', categoryId: 5000 },
+    ],
+  },
+  {
+    about: 'O Gambito da Rainha S01 (minissérie)',
+    intent: { title: 'O Gambito da Rainha', aliases: ["The Queen's Gambit"], year: 2020, kind: 'tv', season: 1 },
+    releases: [
+      { name: 'The.Queens.Gambit.S01.COMPLETE.1080p.NF.WEB-DL', verdict: 'serve', categoryId: 5000 },
+      { name: 'O Gambito da Rainha S01E01-E07 Completa 1080p NF WEB-DL DUAL', verdict: 'serve', categoryId: 5000 },
+      { name: 'O Gambito da Rainha S01 - Episódios 01 a 07 - Completa 1080p', verdict: 'serve', categoryId: 5000 },
+      { name: 'O Gambito da Rainha S01E01-E07 1080p WEB-DL', verdict: 'uncertain', categoryId: 5000 },
+      { name: 'O.Gambito.da.Rainha.2020.S01E03.1080p.NF.WEB-DL', verdict: 'other', categoryId: 5000 },
+      { name: 'The.Queens.Gambit.2020.mobi', verdict: 'other', categoryId: 5000 },
+    ],
+  },
+  {
+    about: 'Attack on Titan S01E05 (anime)',
+    intent: { title: 'Attack on Titan', aliases: ['Shingeki no Kyojin'], year: 2013, kind: 'tv', season: 1, episode: 5 },
+    releases: [
+      { name: '[Erai-raws] Attack on Titan S01E05 [1080p][HEVC].mkv', verdict: 'serve', categoryId: 5070 },
+      { name: '[Judas] Shingeki no Kyojin - S01E05 [1080p][HEVC].mkv', verdict: 'serve', categoryId: 5070 },
+      { name: '[SubsPlease] Shingeki no Kyojin - 05 (1080p) [ABCDEF12].mkv', verdict: 'uncertain', categoryId: 5070 },
+      { name: '[SubsPlease] Shingeki no Kyojin - 06 (1080p) [12345678].mkv', verdict: 'other', categoryId: 5070 },
+    ],
+  },
+  {
+    about: 'Cowboy Bebop (anime)',
+    intent: { title: 'Cowboy Bebop', year: 1998, kind: 'tv' },
+    releases: [
+      { name: 'Cowboy.Bebop.1998.S01.COMPLETE.1080p.BluRay.x264', verdict: 'serve', categoryId: 5070 },
+      { name: 'Cowboy.Bebop.2021.S01.1080p.NF.WEB-DL', verdict: 'serve', categoryId: 5000 },
+      { name: 'Cowboy.Bebop.OST.FLAC', verdict: 'other', categoryId: 3000 },
+      { name: 'Cowboy.Bebop.Vol.1.cbz', verdict: 'other', categoryId: 7030 },
+    ],
+  },
+  {
+    about: 'Dark 2017 (série vs filme)',
+    intent: { title: 'Dark', year: 2017, kind: 'tv' },
+    releases: [
+      { name: 'Dark.2017.S01.COMPLETE.1080p.NF.WEB-DL', verdict: 'serve', categoryId: 5000 },
+      { name: 'Dark.2015.1080p.BluRay.x264', verdict: 'other', categoryId: 2000 },
+      { name: 'Dark.1080p.BluRay.x264', verdict: 'uncertain', categoryId: 2000 },
+    ],
+  },
+  {
+    about: '9-1-1 2018 S01E01',
+    intent: { title: '9-1-1', year: 2018, kind: 'tv', season: 1, episode: 1 },
+    releases: [
+      { name: '9-1-1.S01E01.1080p.WEB-DL.DD5.1.H264', verdict: 'serve', categoryId: 5000 },
+      { name: '9.1.1.2018.S01E01.1080p.WEB-DL', verdict: 'serve', categoryId: 5000 },
+    ],
+  },
+  {
+    about: 'Cyberpunk Edgerunners (jogo vs anime)',
+    intent: { title: 'Cyberpunk: Edgerunners', aliases: ['Cyberpunk'], year: 2022, kind: 'tv' },
+    releases: [
+      { name: 'Cyberpunk.Edgerunners.S01.COMPLETE.1080p.NF.WEB-DL', verdict: 'serve', categoryId: 5070 },
+      { name: 'Cyberpunk.2077.v2.1.DLC.iso', verdict: 'other', categoryId: 4050 },
+      { name: 'Cyberpunk.Edgerunners.2022.DODI.Repack', verdict: 'other', categoryId: 2000 },
+    ],
+  },
+  {
+    about: 'As Branquelas 2004',
+    intent: { title: 'As Branquelas', aliases: ['White Chicks'], year: 2004, kind: 'movie' },
+    releases: [
+      { name: 'As.Branquelas.2004.1080p.BluRay.DUAL', verdict: 'serve' },
+      { name: 'White.Chicks.2004.1080p.WEB-DL.DDP5.1', verdict: 'serve' },
+      { name: 'As.Branquelas.2004.azw3', verdict: 'other', categoryId: 7020 },
+    ],
+  },
+  {
+    about: 'Fallout 2024 S01 (jogo vs série + REPACK)',
+    intent: { title: 'Fallout', year: 2024, kind: 'tv', season: 1 },
+    releases: [
+      { name: 'Fallout.2024.S01E01-E08.COMPLETE.2160p.AMZN.WEB-DL', verdict: 'serve', categoryId: 5000 },
+      { name: 'Fallout.2024.S01.1080p.BluRay.REPACK.x264', verdict: 'serve', categoryId: 5000 },
+      { name: 'Fallout.2024.S01E01.1080p.AMZN.WEB-DL', verdict: 'other', categoryId: 5000 },
+      { name: 'Fallout.4.Game.of.the.Year.Edition.FitGirl.Repack', verdict: 'other', categoryId: 4050 },
+    ],
+  },
+]
+
+describe('adversarial table: 40+ varied real release names', () => {
+  it.each(ATTACK_ASKS.map((ask, i) => [ask.about, i] as const))('%s', (_about, i) => {
+    const ask = ATTACK_ASKS[i]
+    const out = run({ ...ask, first: '' })
+    const sections = sectionsOf(out)
+    for (const rel of ask.releases) {
+      expect(sections[identityOfRelease(rel)], rel.name).toBe(rel.verdict)
+    }
+  })
+
+  it('adds at least 40 distinct release names', () => {
+    const names = new Set(ATTACK_ASKS.flatMap(ask => ask.releases.map(r => r.name)))
+    expect(names.size).toBeGreaterThanOrEqual(40)
   })
 })

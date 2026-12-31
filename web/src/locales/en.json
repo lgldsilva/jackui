@@ -3175,6 +3175,7 @@
       "reason": {
         "title": "Another title",
         "titleWords": "Name has words outside the title",
+        "articleMismatch": "Different article in title: another movie with a different year exists",
         "year": "Another year",
         "noYear": "No year in the name",
         "oddYear": "May be another title: check the year in the name",
@@ -3183,14 +3184,18 @@
         "noSeason": "No season in the name",
         "seasonPack": "Pack of several seasons",
         "loneEpisode": "Lone episode",
+        "episodeRange": "Episode range without complete-season indicator",
         "episode": "Another episode",
         "noEpisode": "No episode in the name",
         "episodePack": "Season pack: it should be inside",
         "episodeUnmarked": "Number not marked as an episode: check the name",
         "tvContent": "Series or episode, not a movie",
         "tvCategory": "Listed under TV category",
+        "movieCategory": "Listed under movie category",
         "extra": "Trailer, sample or extra",
         "audioOnly": "Audio or soundtrack, not video",
+        "book": "Book or comic, not video",
+        "game": "Game or software, not video",
         "conflict": "The sources disagree about this torrent"
       }
     },
