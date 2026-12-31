@@ -92,8 +92,8 @@ func endSeconds(groups [][]byte) float64 {
 }
 
 func (t CheckTarget) videoSignal(end float64) string {
-	video := episodeOf(t.Video)
-	if video.episode > 0 && t.hasConsistentEpisodeMismatch(video) {
+	video, videoRest := readEpisode(t.Video)
+	if video.episode > 0 && t.hasConsistentEpisodeMismatch(video, videoRest) {
 		return "other"
 	}
 	// Sparse or forced tracks often end early. Allow short credit overruns too.
@@ -109,7 +109,7 @@ type episodeMarker struct {
 }
 
 // Audio channels (DDP5.1, AAC2.0) are no episode number.
-var audioChannels = regexp.MustCompile(`[1-9]\.[0-2](?:[^0-9]|$)`)
+var audioChannels = regexp.MustCompile(`(?i)(?:ddpa?|dd\+?|e?ac-?3|aac|dts(?:-?(?:hd|ma|x))*|ma|truehd|atmos|l?pcm|flac|opus)[ ._-]*[1-9]\.[0-2](?:[^0-9]|$)`)
 var standaloneNumber = regexp.MustCompile(`[0-9]+`)
 
 // mentions reports whether n shows up outside the marker: another numbering or
@@ -123,7 +123,7 @@ func mentions(rest string, n int) bool {
 	return false
 }
 
-func (t CheckTarget) hasConsistentEpisodeMismatch(video episodeMarker) bool {
+func (t CheckTarget) hasConsistentEpisodeMismatch(video episodeMarker, videoRest string) bool {
 	if t.Season == video.season && t.Episode == video.episode {
 		return false
 	}
@@ -134,7 +134,7 @@ func (t CheckTarget) hasConsistentEpisodeMismatch(video episodeMarker) bool {
 		mark, rest := readEpisode(name)
 		// Ranges and release suffixes may include this episode. Only an
 		// absent marker leaves the decision entirely to other sources.
-		if mark.ambiguous || mark == video || mentions(rest, video.episode) {
+		if mark.ambiguous || mark == video || mentions(rest, video.episode) || mark.episode > 0 && mentions(videoRest, mark.episode) {
 			return false
 		}
 		mismatch = mismatch || mark.episode > 0

@@ -236,6 +236,10 @@ func TestCheckOwnEpisodeNumberElsewhereNeverRejects(t *testing.T) {
 		{Video: "Anime.S02E01.mkv", FileName: "Anime 01v2.pt.srt", Release: "Anime.S01E13.WEBRip"},
 		{Video: "Serie.S01E02.mkv", FileName: "Serie.S01E01-02.x264.srt"},
 		{Video: "Serie.S01E02.mkv", Release: "Serie.S01E01-02.x265.WEB"},
+		{Video: "Anime - 13 (S02E01).mkv", FileName: "Anime.S01E13.pt.srt", Release: "Anime.S01E13.WEB-DL"},
+		{Video: "Anime - S02 - 01 (S01E13).mkv", FileName: "Anime.S02E01.pt.srt"},
+		{Video: "Anime.S02E01.mkv", FileName: "Anime.S02.1.pt.srt", Release: "Anime.S01E13"},
+		{Video: "Anime.S02E01.mkv", FileName: "Anime - S02 - 01.2CH.pt.srt", Release: "Anime.S01E13"},
 	} {
 		target.Season, target.Episode = 1, 13
 		if got := Check(text, target); got.Video != unknown {
