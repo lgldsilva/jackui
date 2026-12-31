@@ -1,6 +1,7 @@
 import type { ChatIntent } from '../api/chat'
 import { MARKER_RE, NUMBER_WORDS, STOP_WORDS, normalizeText, normalizeTokens, stripAccents } from './chatText'
 import {
+  PREFIX_RE,
   DEC_UNIT_RE, DIMENSION_RE, INT_UNIT_RE, normalizeSeparators, seasonEpisodeFit, stripTechMetadata, type LibraryFit,
 } from './chatEpisodes'
 
@@ -108,7 +109,6 @@ function matchTargetTokens(phrase: string): string[] {
   return core.length > 0 ? core : tokens
 }
 
-const PREFIX_RE = /^[\s._-]*(?:(?:\[[^\]]*\]|\([^)]*\)|www\.[\w-]+(?:\.[a-z]{2,4}){1,2}(?![a-z]))[\s._-]*)+/i
 const TITLE_END_RE = /[|[(]|(?:^|[^a-z0-9])(?:18[89]\d|19\d{2}|20\d{2}|(?:\d{1,2}(?:\s?[aªº°])?(?:\s?,\s?|\s(?:a|e|to)\s|-))*\d{1,2}\s?(?:[aªº°]|st|nd|rd|th)?\s(?:temporada|season|temp)s?|(?:temporada|season)s?\s?\d*|ep(?:is[oó]dio|isode)?\s?\d{1,3}|complet[ao]|dual|dub(?:lado|bed)?|leg(?:endado)?|nacional|multi|blu-?ray|b[dr]rip|web(?:-?dl|-?rip)?|hdtv|hdrip|dvd(?:rip)?|remux|remaster(?:ed|izado)?|extended|unrated|imax|uhd|hdr|mkv|mp4|avi|m4v|ts|webm)(?=$|[^a-z0-9])|\s-\s*\d{2,4}(?!\d)/i
 
 const withoutPrefix = (name: string) => name.replace(PREFIX_RE, '')

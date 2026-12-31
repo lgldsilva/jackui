@@ -84,8 +84,9 @@ function marksOf(name: string, matched: readonly string[]): Marks {
 }
 
 const NUMBER_RE = /(?:^|[^a-z0-9])(\d{1,3})(?![a-z0-9])/gi
-// "Vol1", "Part 2 of 2", "Pt.II", "Volume Two"; the "5.1" of "PT 5.1" is audio.
-const PART_RE = /(?:^|[^a-z0-9])(?:(?:vol(?:ume)?|parte?|pt|dis[ck]o?|cd)[ ._-]*\d{1,3}(?![a-z0-9]|[._][0-2](?![0-9]))|(?:vol(?:ume)?|parte?|pt|dis[ck]o?)[ ._-]+(?:i{1,3}|iv|vi{0,3}|one|two|three|four|um|uma|dois|duas|tr[eê]s|quatro|final)(?![a-z0-9]))/i
+// "Vol1", "Part 2 of 2", "Pt.II", "Volume Two"; the "5.1" of "PT 5.1" is
+// audio, a "DVD9" is a kind of disc and "PT 10 bits" is Portuguese.
+const PART_RE = /(?:^|[^a-z0-9])(?:(?:vol(?:ume)?|parte?|pt(?![ ._-]*\d+[ ._-]*(?:bits?|[aá]udios?|legendas?|idiomas?|ch|fps|[gm]i?b|eps?|epis[oó]dios?|episodes?)(?![a-z0-9]))|dis[ck]o?|cd|dvd(?=0?[1-4](?!\d)|[ ._-]+(?!0?[59](?!\d))))[ ._-]*\d{1,3}(?![a-z0-9]|[._][0-2](?![0-9]))|(?:vol(?:ume)?|parte?|pt|dis[ck]o?)[ ._-]+(?:i{1,3}|iv|vi{0,3}|one|two|three|four|um|uma|dois|duas|tr[eê]s|quatro|final)(?![a-z0-9]))/i
 const ORDINAL_PART_RE = /(?:^|[^a-z0-9])(?:\d{1,2}(?:[aªº°]|st|nd|rd|th)|primeir[ao]|segund[ao]|terceir[ao]|[uú]ltim[ao]|first|second|third|final|last)[ ._-]+(?:parte?|volume|metade|half)(?![a-z0-9])/i
 const namesPart = (text: string) => PART_RE.test(text) || ORDINAL_PART_RE.test(text)
 
