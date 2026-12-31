@@ -1,7 +1,7 @@
 import type { ChatAudio, ChatIntent, ChatMediaKind } from '../api/chat'
 import type { AudioFlags, SearchResult } from '../api/client'
 import { effectiveSeason } from './chat'
-import { extractSeasonEpisodes, extractSeasons, loneEpisodes, mayBeLastEpisode, type Seasons } from './chatEpisodes'
+import { extractSeasonEpisodes, extractSeasons, loneEpisodes, mayBeLastEpisode, saysMoreThanSeason, type Seasons } from './chatEpisodes'
 import {
   classifyExtra, extractTitlePart, extractYears, normalizeText, normalizeTokens, onlyTitleWords, stripAccents,
 } from './chatMatch'
@@ -13,7 +13,7 @@ export type RankReason =
   | 'title' | 'titleWords' | 'articleMismatch'
   | 'year' | 'noYear' | 'oddYear' | 'otherSeries'
   | 'season' | 'noSeason' | 'seasonPack' | 'loneEpisode' | 'episodeRange'
-  | 'episode' | 'noEpisode' | 'episodePack' | 'episodeUnmarked'
+  | 'episode' | 'noEpisode' | 'episodePack' | 'episodeUnmarked' | 'maybeEpisode'
   | 'tvContent' | 'tvCategory' | 'movieCategory'
   | 'extra' | 'audioOnly' | 'book' | 'game'
   | 'dualDub' | 'conflict'
@@ -39,6 +39,7 @@ export type Evidence = {
   readonly hasTvMarks: boolean
   readonly country: boolean
   readonly part: boolean
+  readonly named: boolean
 }
 export type Assessed = { readonly result: SearchResult; readonly assessment: Assessment; readonly evidence: Evidence }
 export type ArticleMatch = { readonly exact: number[]; readonly diff: number[]; readonly years: number[] }
@@ -51,7 +52,7 @@ export type AskContext = {
 type ArticleTitle = { readonly article: string; readonly core: string }
 type Pair = { readonly season: number; readonly episode: number }
 type Lone = { readonly first: number; readonly last: number; readonly sure: number[] } | null
-type Leftover = '' | 'number' | 'part'
+type Leftover = '' | 'number' | 'part' | 'last'
 type Marks = { readonly seasons: Seasons; readonly pairs: readonly Pair[]; readonly lone: Lone; readonly leftover: Leftover }
 
 export const VERDICT_RANK: Readonly<Record<RankVerdict, number>> = { serve: 0, uncertain: 1, other: 2 }
@@ -95,7 +96,7 @@ const namesPart = (text: string) => PART_RE.test(text) || ORDINAL_PART_RE.test(t
 // taught us to read; a volume is never the whole season.
 function leftoverOf(name: string, rest: string, matched: readonly string[]): Leftover {
   if (namesPart(name) && !matched.some(namesPart)) return 'part'
-  if (mayBeLastEpisode(name)) return 'number'
+  if (mayBeLastEpisode(name)) return 'last'
   const inTitle = matched.map(p => [...p.matchAll(NUMBER_RE)].map(m => m[1]))
   const found = [...rest.matchAll(NUMBER_RE)].map(m => m[1])
   // Each number of the title excuses one of the name: "9-1-1 S02 [01-09]".
@@ -230,6 +231,7 @@ export function assessResult(result: SearchResult, intent: RankIntent, ctx: AskC
     hasTvMarks,
     country: namesCountry(name, matched),
     part: marks.leftover === 'part',
+    named: season > 0 && intent.episode <= 0 && saysMoreThanSeason(name),
   }
   const series = intent.kind === 'tv' || season > 0 || intent.episode > 0
     || (intent.kind !== 'movie' && (marks.seasons.all.size > 0 || marks.pairs.length > 0 || marks.lone !== null))
@@ -287,6 +289,7 @@ function seasonContent(name: string, season: number, marks: Marks): Assessment {
   if (seasons.all.size > 1) return { verdict: 'uncertain', reason: 'seasonPack' }
   const complete = COMPLETE_RE.test(name)
   if (marks.leftover === 'part') return { verdict: 'uncertain', reason: 'episodeRange' }
+  if (marks.leftover === 'last' && !hasEps) return { verdict: 'uncertain', reason: 'maybeEpisode' }
   if (!hasEps) return marks.leftover && !complete ? { verdict: 'uncertain', reason: 'episodeUnmarked' } : { verdict: 'serve', complete }
   if (!hasEpisodeRange(season, marks)) return { verdict: 'other', reason: 'loneEpisode' }
   return complete ? { verdict: 'serve', complete: true } : { verdict: 'uncertain', reason: 'episodeRange' }
