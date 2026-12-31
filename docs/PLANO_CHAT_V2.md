@@ -18,7 +18,8 @@ não mudam; reaproveitam-se os extratores de `chatEpisodes.ts` e `chatMatch.ts`.
 `infoHash`:
 - o grupo guarda a melhor evidência compatível dos membros (título, resolução, dublagem, seeds atuais);
 - membros que se contradizem (outro título, temporada ou episódio) rebaixam o grupo para "incerto";
-- desempate final estável, pelo `infoHash` ou, sem ele, nome e tamanho. O limite de 10 vem depois de ordenar.
+- desempate final estável, pelo `infoHash` ou, sem ele (tracker privado, só com link), por nome, tamanho,
+  tracker e link. O limite de 10 vem depois de ordenar.
 
 **Conteúdo**, para séries:
 
@@ -31,7 +32,11 @@ não mudam; reaproveitam-se os extratores de `chatEpisodes.ts` e `chatMatch.ts`.
 Só se escreve "temporada completa" se o nome disser isso.
 
 **Ano:** em filme, ano diferente é "outro" e ano ausente, quando se pediu um, é "incerto". Em série, o
-ano nunca exclui (a temporada 2 de uma série de 2022 traz 2025); só ajuda a ordenar.
+ano do nome pode ser o da temporada, e o conhecido é o da estreia:
+- anterior à estreia → "outro" (*The Office* de 2005 contra `The.Office.2001.S01E01`);
+- igual ou posterior → aceito (`Ruptura.S02E03.2025`, série de 2022), **exceto** se for o ano de estreia de
+  outra série de mesmo título entre os candidatos do catálogo → "incerto" (pedida a de 2001, vem 2005);
+- ausente → aceito, mas "incerto" quando o catálogo mostrou outra série de mesmo título.
 
 **Apresentação:** "Serve", "Incerto" (com o motivo) e "Outros" (recolhido, com a contagem e "Mostrar").
 
@@ -42,7 +47,7 @@ ano nunca exclui (a temporada 2 de uma série de 2022 traz 2025); só ajuda a or
 **Áudio:** `dual` não prova português (`DUAL RU-EN` existe). "Dublado" só com `audioFlags.dub`; `dual` aparece
 como "áudio duplo, idioma não informado" e, em pedido de dublado, fica como incerto.
 **Seeds:** `/api/search` mistura histórico. O que só vem do histórico é rotulado "visto antes" e não conta
-como disponível. Se a resposta ainda não distinguir as duas origens, o servidor ganha esse campo.
+como disponível. A resposta já distingue os dois (`cached`).
 
 **Sem selo de "melhor resultado" nesta versão.** Cada linha mostra os motivos ("1080p", "dublado", "38
 seeds"). O selo só entra depois de a ordem provar que acerta (ver Provas).
@@ -51,7 +56,8 @@ seeds"). O selo só entra depois de a ordem provar que acerta (ver Provas).
 - `POST /api/tmdb/titles` `{query, year?, kind?}` → até 5 `{tmdbId, kind, title, originalTitle, year, overview,
   posterUrl, voteAverage}`. É POST para o título não ir na URL, que os logs registram. Corpo de até 1 KiB.
 - `GET /api/tmdb/titles/:kind/:id/imdb` → `{imdbId}`, vazio quando não há; erro do TMDB é erro, não vazio.
-- Reaproveita `doSearchMulti`, a conversão de resultados, `SearchSeries` e `fetchImdbID`. **Não** passa por
+  `fetchImdbID` hoje devolve vazio nos dois casos: extrai-se uma função com erro, e ela continua tolerante.
+- Reaproveita `doSearchMulti`, a conversão de resultados e `SearchSeries`. **Não** passa por
   `Match` nem `cleanQuery`, feitos para nome de lançamento, que cortariam `1917` ou `Blade Runner 2049`.
 - Permissão `Search` nas duas, declarada em `internal/access/routes.go` (o prefixo TMDB hoje exige `Play`).
 - Orçamento: 8 s por consulta, 2 simultâneas e 30 por minuto por usuário → 429. Sem chave → 503.
@@ -65,6 +71,8 @@ seeds"). O selo só entra depois de a ordem provar que acerta (ver Provas).
 - Vazio, sem chave ou fora do ar: segue como a v1 e diz que o título não foi conferido.
 - Escolhido o título, a identidade é a do catálogo (título, original, ano, tipo). Um apelido da IA que não
   bate com ela serve só para achar: sozinho, dá no máximo "incerto".
+- **No acervo**, o ano do catálogo não substitui o da intenção: "tenho Ruptura S02E03?" continua achando
+  `Ruptura.S02E03.2025.mkv` depois de escolhida a série de 2022. O catálogo só acrescenta o título original.
 - **Segunda busca**, pelo título original, quando a primeira não tiver nenhum "serve" que atenda a todo o
   pedido e tenha seeds atuais. Só se a consulta for diferente; junta as duas; se falhar, fica a primeira.
 - O cartão do escolhido mostra nota e sinopse do TMDB, rotuladas, e o link do IMDb, pedido só nesse momento.
@@ -87,12 +95,14 @@ sozinho, histórico salvo, nota do IMDb.
 
 ## Provas
 - **PR 1:** pelo menos 60 nomes reais de lançamento em 20 pedidos, com a seção e o primeiro lugar esperados por
-  hash, incluindo cada caso dos parágrafos acima. Propriedades: a ordem de entrada não muda o resultado;
+  hash (sem hash, por tracker e link), incluindo cada caso dos parágrafos acima, *The Office* 2001/2005 nos dois
+  sentidos e `Ruptura.S02E03.2025`. Propriedades: a ordem de entrada não muda o resultado;
   nenhum "outro" fica acima de um "serve"; nada some sem contagem.
 - **PR 2:** TMDB falso conferindo a consulta enviada; homônimos (Duna 1984/2021), `1917`, `Blade Runner 2049`,
   vazio, falha, sem chave, limite e permissão.
 - **PR 3:** ponta a ponta com IA, TMDB e fontes falsos: da frase ao `SearchResult` entregue ao
-  `DownloadModal`, conferido por hash, com contagem de chamadas; e as corridas acima.
+  `DownloadModal`, conferido por hash ou por tracker e link, com contagem de chamadas; a pergunta sobre o acervo
+  até o arquivo exibido; e as corridas acima.
 - **IA de verdade**, à mão, fora do CI: 40 frases contra os slots gratuitos, medindo duas coisas: intenção certa
   (meta 36) e, com resultados gravados, primeiro lugar certo (meta 36, com zero título ou episódio errado
   em "Serve"). Sem isso, o chat não é ligado por padrão e o selo não entra.
