@@ -125,7 +125,11 @@ func (t CheckTarget) hasConsistentEpisodeMismatch(video episodeMarker) bool {
 	return mismatch
 }
 
-var episodeMark = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:[st]([0-9]{1,3})[ ._-]*e[ ._-]*([0-9]{1,4})|([0-9]{1,2})[ ._-]*x[ ._-]*([0-9]{2,3})|(?:season|temporada)[ ._-]*([0-9]{1,3})[ ._-]+e[ ._-]*([0-9]{2,4})|(?:season|temporada)[ ._-]*([0-9]{1,3})[ ._-]+(?:episode|epis[oóÓ]dio|ep\.?)[ ._-]*([0-9]{1,4})|([0-9]{1,3})[ªaºo]?[ ._-]*temporada[ ._-]+(?:epis[oóÓ]dio|ep\.?)[ ._-]*([0-9]{1,4}))`)
+var episodeMark = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:[st]([0-9]{1,3})[ ._-]*e[ ._-]*([0-9]{1,4})|([0-9]{1,2})[ ._-]*x[ ._-]*([0-9]{2,3})|(?:season|temporada)[ ._-]*([0-9]{1,3})[ ._-]+(?:(?:episode|epis[oóÓ]dio|ep\.?)[ ._-]*|e)([0-9]{1,4})|([0-9]{1,3})[ªaºo]?[ ._-]*temporada[ ._-]+(?:(?:epis[oóÓ]dio|ep\.?)[ ._-]*|e)([0-9]{1,4}))`)
+
+// A season written in words beside another number: an episode in a spelling
+// not read above, or a list of seasons. Either way it proves nothing.
+var looseSeason = regexp.MustCompile(`(?i)(?:(?:seasons?|temporadas?|temp\.?)[ ._-]*[0-9]{1,3}|[0-9]{1,3}(?:[ªaºo]|st|nd|rd|th)?[ ._-]*(?:season|temporada|temp\.?))[^a-z0-9][^0-9]{0,12}[0-9]{1,3}(?:[^a-z0-9]|$)`)
 
 var continuation = regexp.MustCompile(`(?i)^(?:[a-z0-9]|[^a-z0-9]+(?:and |to |até |a |e |y )?e?[0-9]{1,3}(?:[^a-z0-9]|$))`)
 
@@ -155,6 +159,7 @@ func parseEpisodeMark(name string, m []int) (episodeMarker, bool) {
 
 func episodeOf(name string) episodeMarker {
 	name = path.Base(strings.ReplaceAll(name, "\\", "/"))
+	loose := looseSeason.MatchString(name)
 	var found episodeMarker
 	seen := false
 	for {
@@ -171,7 +176,7 @@ func episodeOf(name string) episodeMarker {
 		}
 		name = name[m[1]:]
 	}
-	if seen && continuation.MatchString(name) {
+	if seen && continuation.MatchString(name) || !seen && loose {
 		return episodeMarker{ambiguous: true}
 	}
 	return found

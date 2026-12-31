@@ -70,6 +70,15 @@ func TestCheckCommonEpisodeSpellings(t *testing.T) {
 		"Temporada 2 E 01",
 		"Temporada 2 Episódio 1",
 		"2ª Temporada Episódio 1",
+		"2ª Temporada E01",
+		"2ª Temporada E 01",
+		"2a.Temporada.E01",
+		"2ª Temporada - 01",
+		"2ª Temp. E01",
+		"Temporada 2 - 01",
+		"Temporada 2 Cap. 01",
+		"2nd Season - 01",
+		"2nd Season E01",
 	}
 	for _, spelling := range spellings {
 		name := "Anime " + spelling + ".pt.srt"
@@ -93,7 +102,7 @@ func TestCheckCommonEpisodeSpellings(t *testing.T) {
 }
 
 func TestCheckNonEpisodeNames(t *testing.T) {
-	for _, name := range []string{"Temporadas 2 e 3", "Temporada 2 e 3", "Anime.1920x1080.srt", "Anime.x264.srt", "Anime.5.1x264.srt", "Anime Season 2 E.srt", "Anime.2024.srt"} {
+	for _, name := range []string{"Anime Temporada 2.srt", "Anime.Season.2.1080p.srt", "Anime 2ª Temporada 1080p.srt", "Anime.1920x1080.srt", "Anime.x264.srt", "Anime.5.1x264.srt", "Anime Season 2 E.srt", "Anime.2024.srt"} {
 		if mark := episodeOf(name); mark.episode != 0 || mark.ambiguous {
 			t.Errorf("negative control episodeOf(%q) = %+v, want absent", name, mark)
 		}
@@ -132,6 +141,14 @@ func TestCheckIgnoresCodecsBeforeCountingEpisodes(t *testing.T) {
 		target := CheckTarget{Video: video, FileName: "Serie.S01E03.pt.srt"}
 		if got := Check(vttFromCues("Olá!"), target); got.Video != "other" {
 			t.Errorf("%q: got %s, want other", video, got.Video)
+		}
+	}
+}
+
+func TestCheckSeasonListProvesNoEpisode(t *testing.T) {
+	for _, name := range []string{"Temporadas 2 e 3", "Temporada 2 e 3", "Serie - Temporada 01 e 03", "Serie Season 1 - 3"} {
+		if mark := episodeOf(name); !mark.ambiguous {
+			t.Errorf("episodeOf(%q) = %+v, want ambiguous", name, mark)
 		}
 	}
 }
