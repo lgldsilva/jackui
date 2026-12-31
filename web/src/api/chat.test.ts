@@ -49,10 +49,11 @@ describe('searchTorrents optional signal', () => {
   })
 
   it('asks for a partial search only when told to', async () => {
-    const get = vi.spyOn(api, 'get').mockResolvedValue({ data: [] })
+    getMock.mockResolvedValue({ data: [] })
+    getMock.mockClear()
     await searchTorrents('Duna', ['all'], 'all')
     await searchTorrents('Duna', ['all'], 'all', undefined, undefined, true)
-    expect(get.mock.calls.map(([url]) => url)).toEqual(['/search?q=Duna', '/search?q=Duna&partial=1'])
+    expect(getMock.mock.calls.map(([url]) => url)).toEqual(['/search?q=Duna', '/search?q=Duna&partial=1'])
   })
 
   it('keeps single-arg api.get call when signal is omitted', async () => {
