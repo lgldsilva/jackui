@@ -7,12 +7,6 @@ import (
 	"time"
 )
 
-// searchAllLimits keeps a search over every source short enough to wait for.
-var searchAllLimits = Limits{Each: 15 * time.Second, Total: 40 * time.Second}
-
-// errNoList says the sources to ask are not known, not that they failed.
-var errNoList = errors.New("no indexer to ask")
-
 // Limits bounds a Collect: Each for one indexer, Total for all of them.
 type Limits struct{ Each, Total time.Duration }
 
@@ -35,13 +29,13 @@ func (c *Client) Collect(ctx context.Context, query, category string, indexers [
 		found = append(found, hit.Results...)
 	})
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errNoList, err)
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if !answered && len(failures) == 0 {
-		return nil, errNoList
+		return nil, errors.New("no indexer to ask")
 	}
 	if !answered {
 		return nil, fmt.Errorf("no indexer answered: %w", errors.Join(failures...))

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -14,7 +13,7 @@ import (
 
 func TestSearchCacheHitAndTTL(t *testing.T) {
 	var hits atomic.Int32
-	srv := searchServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
 		_ = json.NewEncoder(w).Encode(jackettResponse{
 			Results: []jackettResult{{Title: "Ubuntu ISO", Seeders: 10}},
@@ -56,7 +55,7 @@ func TestSearchCacheHitAndTTL(t *testing.T) {
 
 func TestSearchCacheClearedOnSetEndpoint(t *testing.T) {
 	var hits atomic.Int32
-	srv := searchServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
 		_ = json.NewEncoder(w).Encode(jackettResponse{
 			Results: []jackettResult{{Title: "Item", Seeders: 1}},
@@ -80,7 +79,7 @@ func TestSearchCacheClearedOnSetEndpoint(t *testing.T) {
 func TestSearchCacheSingleflightDeduplicatesConcurrent(t *testing.T) {
 	var hits atomic.Int32
 	gate := make(chan struct{})
-	srv := searchServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
 		<-gate
 		_ = json.NewEncoder(w).Encode(jackettResponse{
@@ -121,7 +120,7 @@ func TestSearchCacheSingleflightDeduplicatesConcurrent(t *testing.T) {
 func TestSearchCacheWaiterCancellation(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
-	srv := searchServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		close(started)
 		select {
 		case <-release:
@@ -168,7 +167,7 @@ func TestSearchCacheWaiterCancellation(t *testing.T) {
 func TestSearchEndpointGenerationWhileInflight(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
-	srv := searchServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := r.URL.Query().Get("apikey")
 		if key == "old" {
 			close(started)
@@ -231,15 +230,4 @@ func TestSearchCacheEvictionAndCanceledContext(t *testing.T) {
 	if _, err := cache.do(ctx, "cancel", 0, fetch); err != context.Canceled {
 		t.Fatalf("canceled: %v", err)
 	}
-}
-
-// searchServer has no list of indexers to give, so a search is one request.
-func searchServer(search http.Handler) *httptest.Server {
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasSuffix(r.URL.Path, "/results") {
-			http.NotFound(w, r)
-			return
-		}
-		search.ServeHTTP(w, r)
-	}))
 }
