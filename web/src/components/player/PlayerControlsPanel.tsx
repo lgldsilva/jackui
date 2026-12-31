@@ -1,7 +1,7 @@
 import { effectiveSubtitle } from './effectiveSubtitle'
 import { Loader2, Subtitles, Maximize2, RotateCcw, AudioLines } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { TorrentInfo, Subtitle, StreamProbe, SidecarSubtitle } from '../../api/client'
+import { TorrentInfo, SubtitleCheck, Subtitle, StreamProbe, SidecarSubtitle } from '../../api/client'
 import type { AutoSubPick } from './playerHooks'
 import { ExternalPlayerMenu } from './ExternalPlayerMenu'
 import { subtitleButtonTitle } from './playerFormat'
@@ -52,6 +52,7 @@ type PlayerControlsPanelProps = {
   readonly autoSource: 'hash' | 'title' | 'embedded' | null
   readonly subLoading: boolean
   readonly subtitleLabel: string
+  readonly subtitleCheck?: SubtitleCheck | null
   readonly vlcURL: string
   readonly iinaURL?: string
   readonly infuseURL?: string
@@ -232,6 +233,9 @@ export function PlayerControlsPanel(p: PlayerControlsPanelProps) {
         </div>
       </div>
 
+      {p.subtitleCheck && !audioMode && (
+        <SubtitleReport check={p.subtitleCheck} active={!!sub} label={p.subtitleLabel} />
+      )}
       <PlayerStatsLine
         info={info}
         currentFile={p.currentFile}
@@ -266,5 +270,15 @@ export function PlayerControlsPanel(p: PlayerControlsPanelProps) {
         />
       </Sheet>
     </>
+  )
+}
+
+function SubtitleReport({ check, active, label }: Readonly<{ check: SubtitleCheck; active: boolean; label: string }>) {
+  const { t } = useTranslation()
+  const warn = check.language === 'no' || check.video !== 'unknown'
+  return (
+    <p role="status" className={`px-3 sm:px-4 py-1 text-xs ${warn ? 'text-amber-500' : 'text-text-secondary'}`}>
+      {active ? label : t('player.subtitles.rejected')} · {t(`player.subtitles.language.${check.language}`)} · {t(`player.subtitles.video.${check.video}`)}
+    </p>
   )
 }

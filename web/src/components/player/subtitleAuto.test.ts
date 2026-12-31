@@ -12,6 +12,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, renderHook } from '@testing-library/react'
 
+vi.mock('../../lib/diag', () => ({ clientLog: vi.fn() }))
+
 const mocks = vi.hoisted(() => ({
   subtitleAutoStatus: vi.fn(),
   getSubtitleSettings: vi.fn(),

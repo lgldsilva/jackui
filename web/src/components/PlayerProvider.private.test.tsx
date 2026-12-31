@@ -35,6 +35,9 @@ function answer(url: string): unknown {
   const hash = url.includes(OTHER) ? OTHER : HASH
   if (/\/stream\/(info|metadata)\//.test(url)) return info(hash)
   if (/^\/library\/hash/.test(url)) return { id: hash === HASH ? 1 : 2, infoHash: hash, resumeSeconds: 0, durationSeconds: 0, lastFileIndex: -1, primaryFileIndex: 0 }
+  if (url.startsWith('/stream/probe/')) return {
+    durationSec: 6000, audio: [], subtitles: [{ index: 4, language: 'por', title: 'Coast', type: 'subtitle', codec: 'srt' }],
+  }
   if (url.startsWith('/local/play')) return { kind: 'direct', url: `/api/local/file?${url.split('?')[1]}` }
   if (url === '/auth/media-token') return { token: 'media', expiresIn: 21600 }
   if (/favorites|folders|devices|sessions/.test(url)) return []
@@ -162,6 +165,16 @@ it.each(['closed', 'after another title'])('is an ordinary title again once open
   await waitFor(() => expect(records().map(r => r.call)).toEqual(expect.arrayContaining(['post /stream/add', 'patch /library/1'])))
 })
 
+// The address reaches server logs, playlists and external players.
+it('going private neither marks nor reloads the media address', async () => {
+  await start(false)
+  const address = (await video()).src
+  act(() => setIncognito(true))
+  await watch(4, 1)
+  expect((await video()).src).toBe(address)
+  expect(document.body.innerHTML).not.toContain('incognito=1')
+})
+
 const FILES = ['s/E01.mp4', 's/E02.mp4']
 const folder = (): PlaylistItem[] => FILES.map((path, id) => {
   const infoHash = buildLocalHash('Videos', path)
@@ -205,4 +218,233 @@ it('a folder opened in incognito goes on in private by itself, also when it repe
   // The same folder opened again is another list.
   act(() => player.playPlaylist('s', folder()))
   await waitFor(() => expect(stored()).toEqual(['jackui:player.playlistSnapshot']))
+})
+
+const subtitleKey = `jackui:sub.${HASH}.0`
+const dialogue = 'Our hidden lighthouse is on the shore.'
+const checks = () => sent.filter(s => s.call === 'post /subtitles/check')
+
+async function loadEmbeddedTrack() {
+  const track = await waitFor(() => {
+    const element = document.querySelector<HTMLTrackElement>('video track[kind="subtitles"]')
+    expect(element?.src).toContain(`/stream/subtrack/${HASH}/0/4`)
+    return element!
+  })
+  const cues = [{ startTime: 2, endTime: 6, text: dialogue }]
+  Object.defineProperty(track, 'track', { configurable: true, value: { cues } })
+  await act(async () => { fireEvent.load(track) })
+}
+
+it('checks a loaded public subtitle with the original cues and persists its index', async () => {
+  await start(false)
+  await loadEmbeddedTrack()
+  await waitFor(() => expect(checks()).toHaveLength(1))
+  expect(checks()[0].body).toEqual({
+    video: 'E01.mp4', language: 'por', fileName: 'Coast', duration: 6000,
+    text: `WEBVTT\n\n00:00:02.000 --> 00:00:06.000\n${dialogue}`,
+  })
+  expect(JSON.parse(localStorage.getItem(subtitleKey)!)).toMatchObject({ embedded: 4 })
+})
+
+it('keeps loaded private subtitles out of requests and storage even after incognito is off', async () => {
+  const original = JSON.stringify({ external: null, embedded: 4, sidecar: null, offset: 1.5 })
+  mount(true)
+  localStorage.setItem(subtitleKey, original)
+  localStorage.setItem('jackui:player.playlistSnapshot', 'public list')
+  const writes = vi.spyOn(Storage.prototype, 'setItem')
+  const removals = vi.spyOn(Storage.prototype, 'removeItem')
+  try {
+    await open()
+    await loadEmbeddedTrack()
+    act(() => setIncognito(false))
+    await loadEmbeddedTrack()
+    fireEvent.volumeChange(await video())
+    const mode = document.querySelector<HTMLSelectElement>('select:has(option[value="compatibility"])')!
+    fireEvent.change(mode, { target: { value: 'direct' } })
+    expect(mode.value).toBe('direct')
+    await watch(4, 1)
+    act(() => player.close())
+    await act(async () => {})
+    expect.soft(checks()).toEqual([])
+    expect.soft(JSON.stringify(sent)).not.toContain(dialogue)
+    expect.soft(records()).toEqual([])
+    expect(writes.mock.calls.some(([key]) => key === 'jackui:incognito')).toBe(true)
+    const changes = [...writes.mock.calls, ...removals.mock.calls]
+    expect.soft(changes.filter(([key]) => key.startsWith('jackui:sub.'))).toEqual([])
+    expect.soft(changes.filter(([key]) => key !== 'jackui:incognito')).toEqual([])
+    expect(JSON.stringify(changes)).not.toContain(dialogue)
+    expect(localStorage.getItem(subtitleKey)).toBe(original)
+    expect(localStorage.getItem('jackui:player.playlistSnapshot')).toBe('public list')
+  } finally {
+    writes.mockRestore()
+    removals.mockRestore()
+  }
+})
+
+it('preserves the public playlist when switching files in the same private torrent', async () => {
+  const key = 'jackui:player.playlistSnapshot'
+  mount(true)
+  localStorage.setItem(key, 'previous public list')
+  await open()
+  act(() => setIncognito(false))
+  act(() => player.playSingle(title(HASH), 1))
+  expect(localStorage.getItem(key)).toBe('previous public list')
+  act(() => player.close())
+  expect(localStorage.getItem(key)).toBe('previous public list')
+})
+
+it('keeps private mute and volume in memory across files and audio/video without touching public settings', async () => {
+  const mutedKey = 'jackui:player.muted'
+  const volumeKey = 'jackui:player.volume'
+  localStorage.setItem(mutedKey, 'false')
+  localStorage.setItem(volumeKey, '0.8')
+  const writes = vi.spyOn(Storage.prototype, 'setItem')
+  const removals = vi.spyOn(Storage.prototype, 'removeItem')
+  const audio = async () => {
+    await waitFor(() => expect(document.querySelector('audio')?.getAttribute('src')).toBeTruthy(), { timeout: 10_000 })
+    return document.querySelector('audio')!
+  }
+  try {
+    mount(true)
+    await open()
+    const firstVideo = await video()
+    expect(firstVideo.muted).toBe(false)
+    expect(firstVideo.volume).toBe(0.8)
+
+    firstVideo.muted = true
+    firstVideo.volume = 0.2
+    fireEvent.volumeChange(firstVideo)
+    fireEvent(firstVideo, new Event('loadstart'))
+    expect(firstVideo.muted).toBe(true)
+    expect(firstVideo.volume).toBe(0.2)
+
+    act(() => player.playSingle(title(HASH), 1))
+    const nextVideo = await video()
+    fireEvent(nextVideo, new Event('loadstart'))
+    expect(nextVideo.muted).toBe(true)
+    expect(nextVideo.volume).toBe(0.2)
+
+    act(() => setMediaMode('audio'))
+    const firstSong = await audio()
+    expect(firstSong.muted).toBe(true)
+    expect(firstSong.volume).toBe(0.2)
+
+    const firstSrc = firstSong.getAttribute('src')
+    act(() => player.playSingle(title(HASH), 0))
+    await waitFor(() => expect(document.querySelector('audio')?.getAttribute('src')).not.toBe(firstSrc), { timeout: 10_000 })
+    const secondSong = await audio()
+    fireEvent(secondSong, new Event('loadstart'))
+    expect(secondSong.muted).toBe(true)
+    expect(secondSong.volume).toBe(0.2)
+
+    secondSong.volume = 0.35
+    fireEvent.volumeChange(secondSong)
+    act(() => setMediaMode('video'))
+    const backToVideo = await video()
+    expect(backToVideo.muted).toBe(true)
+    expect(backToVideo.volume).toBe(0.35)
+
+    const audioChanges = [...writes.mock.calls, ...removals.mock.calls]
+      .filter(([key]) => key === mutedKey || key === volumeKey)
+    expect(audioChanges).toEqual([])
+    expect(localStorage.getItem(mutedKey)).toBe('false')
+    expect(localStorage.getItem(volumeKey)).toBe('0.8')
+
+    act(() => setIncognito(false))
+    await open(OTHER)
+    const publicVideo = await video()
+    expect(publicVideo.muted).toBe(false)
+    expect(publicVideo.volume).toBe(0.8)
+  } finally {
+    writes.mockRestore()
+    removals.mockRestore()
+  }
+})
+
+function holdAlbum(original: typeof http.defaults.adapter, hash: string, pending: Promise<never>) {
+  if (typeof original !== 'function') throw new Error('missing test adapter')
+  return ((config) => {
+    if (config.url === '/stream/add') return pending
+    if (config.url === '/stream/metadata/' + hash) return Promise.reject(new Error('no metadata'))
+    return original(config)
+  }) satisfies typeof original
+}
+
+it('holds private audio while another album is pending or fails, until public audio takes over', async () => {
+  const muted = 'jackui:player.muted'
+  const volume = 'jackui:player.volume'
+  localStorage.setItem(muted, 'false')
+  localStorage.setItem(volume, '0.8')
+  mount(true)
+  act(() => { setMediaMode('audio'); player.playSingle(title(HASH), 0) })
+  await waitFor(() => expect(document.querySelector('audio')?.src).toContain(HASH))
+  const song = document.querySelector('audio')!
+  expect.soft(song.src).not.toContain('incognito')
+  fireEvent.playing(song)
+  song.muted = true
+  song.volume = 0.2
+  fireEvent.volumeChange(song)
+  act(() => setIncognito(false))
+  const original = http.defaults.adapter
+  let fail!: (err: Error) => void
+  const pending = new Promise<never>((_, reject) => { fail = reject })
+  const missing = 'c'.repeat(40)
+  const writes = vi.spyOn(Storage.prototype, 'setItem')
+  try {
+    http.defaults.adapter = holdAlbum(original, missing, pending)
+    act(() => player.playSingle(title(missing), 0))
+    await act(async () => {})
+    expect.soft([song.muted, song.volume]).toEqual([true, 0.2])
+    await act(async () => fail(new Error('album unavailable')))
+    expect(document.querySelector('audio')?.src).toContain(HASH)
+    expect.soft([song.muted, song.volume]).toEqual([true, 0.2])
+    song.volume = 0.3
+    fireEvent.volumeChange(song)
+    expect.soft(writes.mock.calls.filter(([key]) => key === muted || key === volume)).toEqual([])
+    expect.soft([localStorage.getItem(muted), localStorage.getItem(volume)]).toEqual(['false', '0.8'])
+  } finally {
+    http.defaults.adapter = original
+    writes.mockRestore()
+  }
+  act(() => player.playSingle(title(OTHER), 0))
+  await waitFor(() => expect(document.querySelector('audio')?.src).toContain(OTHER))
+  expect(document.querySelector('audio')).toMatchObject({ muted: false, volume: 0.8 })
+})
+
+it('marks automatic subtitle polls, never the address, private after the switch is off', async () => {
+  const original = http.defaults.adapter
+  if (typeof original !== 'function') throw new Error('missing test adapter')
+  http.defaults.adapter = async config => {
+    const response = await original(config)
+    if (config.url === '/settings/subtitles') response.data = { auto_fetch: true }
+    if (config.url?.startsWith('/stream/probe/')) response.data = { audio: [], subtitles: [] }
+    return response
+  }
+  try {
+    await start(true)
+    act(() => setIncognito(false))
+    act(() => player.playSingle(title(HASH), 1))
+    await waitFor(() => expect(document.querySelector('video')?.src).toContain(HASH + '/1'))
+    expect.soft((await video()).src).not.toContain('incognito')
+    const poll = () => sent.find(s => s.call === 'get /stream/' + HASH + '/1/subtitles/auto')
+    await waitFor(() => expect(poll()).toBeDefined())
+    expect(poll()?.incognito).toBe(true)
+  } finally {
+    http.defaults.adapter = original
+  }
+})
+
+it.each(['audio', 'video'] as const)('keeps the direct %s playing, on the same address, when enabling incognito', async mode => {
+  mount(false)
+  act(() => { setMediaMode(mode); player.playSingle(title(HASH), 0) })
+  await waitFor(() => expect(document.querySelector(mode)?.src).toContain(HASH))
+  const media = document.querySelector(mode)!
+  const address = media.src
+  media.currentTime = 30
+  fireEvent.playing(media)
+  fireEvent.timeUpdate(media)
+  act(() => setIncognito(true))
+  expect(document.querySelector(mode)).toBe(media)
+  expect(media.src).toBe(address)
+  expect(media.currentTime).toBe(30)
 })

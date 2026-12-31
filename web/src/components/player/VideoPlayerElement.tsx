@@ -1,5 +1,5 @@
 import { usePlaybackTiming } from './playbackTiming'
-import { useEffect, useState, useRef } from 'react'
+import { useEffect, useLayoutEffect, useState, useRef } from 'react'
 import { Volume2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { TorrentInfo, streamArtworkURL, streamArtURL, resolveArt, isLocalHash, parseLocalHash, localAudioCoverURL, isIOS } from '../../api/client'
@@ -40,6 +40,7 @@ type VideoPlayerElementProps = {
   readonly suppressStartOverlay?: boolean
   readonly audioMode: boolean
   readonly subtitleVttURL: string
+  readonly subtitleLoaded?: (cues: TextTrackCueList | null) => void
   // Phase 8 (multi-audio HLS master): ABSOLUTE index of the track chosen via the
   // SEAMLESS switch (null = default). Applied by hls.audioTrack / video.audioTracks without
   // recreating the player. Only takes effect when the master exposes >1 rendition; otherwise
@@ -204,6 +205,7 @@ export function VideoPlayerElement({
   suppressStartOverlay = false,
   audioMode,
   subtitleVttURL,
+  subtitleLoaded,
   seamlessAudioIndex = null,
   probeAudioTracks,
   onHlsAudioCount,
@@ -366,17 +368,38 @@ export function VideoPlayerElement({
           onCanPlay={() => { onVideoCanPlay(); pendingPlay.onCanPlay() }}
           onPlaying={() => { pendingPlay.onPlaying(); timing.play(streamURL); onPlaybackStarted?.() }}
         >
-          <track
-            kind={subtitleVttURL ? 'subtitles' : 'metadata'}
-            src={subtitleVttURL || ''}
-            srcLang={subtitleVttURL ? 'pt' : ''}
-            label={subtitleVttURL ? t('player.video.subtitleTrackLabel') : ''}
-            default
+          <PlayerSubtitleTrack
+            key={JSON.stringify([info?.infoHash, selectedFile, subtitleVttURL])}
+            subtitleVttURL={subtitleVttURL}
+            subtitleLoaded={subtitleLoaded}
           />
           <track kind="captions" srcLang="pt" label={t('player.video.captionsTrackLabel')} />
         </video>
       )}
       {videoError && renderVideoError()}
     </div>
+  )
+}
+
+function PlayerSubtitleTrack({ subtitleVttURL, subtitleLoaded }: Pick<VideoPlayerElementProps, 'subtitleVttURL' | 'subtitleLoaded'>) {
+  const { t } = useTranslation()
+  const ref = useRef<HTMLTrackElement>(null)
+  // Track load does not bubble to React's delegated listener.
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el || !subtitleVttURL || !subtitleLoaded) return
+    const loaded = () => subtitleLoaded(el.track.cues)
+    el.addEventListener('load', loaded)
+    return () => el.removeEventListener('load', loaded)
+  }, [subtitleVttURL, subtitleLoaded])
+  return (
+    <track
+      ref={ref}
+      kind={subtitleVttURL ? 'subtitles' : 'metadata'}
+      src={subtitleVttURL || ''}
+      srcLang={subtitleVttURL ? 'pt' : ''}
+      label={subtitleVttURL ? t('player.video.subtitleTrackLabel') : ''}
+      default
+    />
   )
 }

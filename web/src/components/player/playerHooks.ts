@@ -8,6 +8,8 @@ import { pickSidecar } from '../../lib/sidecarEpisode'
 import { findIntroSkip, shouldShowSkipIntro } from '../../lib/skipIntro'
 import type { MediaChapter } from '../../api/stream-types'
 import {
+  Subtitle,
+  SubtitleCheck,
   StreamProbe,
   TorrentInfo,
   TranscodeCapabilities,
@@ -24,7 +26,10 @@ import { effectiveSubtitle, type SubtitleSources } from './effectiveSubtitle'
 
 // Per-file subtitle choice persisted in localStorage (mirrors the type in
 // PlayerModal). Kept local to avoid a circular import.
+type SubtitleMetadata = Pick<Subtitle, 'language' | 'fileName' | 'release' | 'season' | 'episode' | 'forced'>
+
 type SubChoiceLite = {
+  readonly picked?: SubtitleMetadata
   readonly external: string | null
   readonly embedded: number | null
   readonly sidecar: number | null
@@ -297,6 +302,8 @@ export function useMediaSession({ videoRef, info, selectedFile, playlistName, on
 type SubtitleOffsetOpts = SubtitleSources & {
   readonly videoError?: boolean
   readonly fileKey?: string
+  readonly mediaToken?: string
+  readonly trackKey?: string
   readonly videoRef: RefObject<HTMLVideoElement>
   readonly localEmbeddedVttURL: string
   readonly subOffset: number
@@ -350,7 +357,8 @@ export function useSubtitleOffset(opts: SubtitleOffsetOpts) {
         el.removeEventListener('load', onLoad)
       }
     }
-  }, [videoRef, opts.videoError, opts.fileKey, sub?.kind, sub?.id, localEmbeddedVttURL, subOffset])
+  }, [videoRef, opts.videoError, opts.fileKey, opts.mediaToken, opts.trackKey, sub?.kind, sub?.id, localEmbeddedVttURL, subOffset])
+  return originals
 }
 
 type TrackProbeOpts = {
@@ -414,32 +422,44 @@ function savedSubtitleChoice(key: string) {
   // Older versions could save several competing tracks. Restore only the
   // one the player actually showed, together with its offset.
   const sub = effectiveSubtitle({ subActive: saved.external, embeddedSub: saved.embedded, sidecarIdx: saved.sidecar })
-  return sub && { sub, offset: saved.offset || 0 }
+  return sub && { sub, offset: saved.offset || 0, picked: saved.picked }
 }
 
-function restoreChoice(key: string) {
+export type SubtitleChoice = typeof emptySubtitle & {
+  key: string
+  manual: boolean
+  autoSettled?: boolean
+  subOffset: number
+  picked?: SubtitleMetadata
+  check?: SubtitleCheck
+}
+
+function restoreChoice(key: string): SubtitleChoice {
   const saved = key && savedSubtitleChoice(key)
-  const choice = { ...emptySubtitle, key, manual: !!saved, subOffset: 0 }
+  const choice: SubtitleChoice = { ...emptySubtitle, key, manual: !!saved, subOffset: 0 }
   if (!saved) return choice
   const { sub, offset } = saved
   if (sub.kind === 'sidecar') choice.sidecarIdx = sub.id
   if (sub.kind === 'embedded') choice.embeddedSub = sub.id
-  if (sub.kind === 'external') choice.subActive = sub.id
+  if (sub.kind === 'external') {
+    choice.subActive = sub.id
+    choice.picked = saved.picked
+  }
   choice.subOffset = offset
   return choice
 }
 
-export function useSubtitleChoicePersist(info: TorrentInfo | null, selectedFile: number) {
+export function useSubtitleChoicePersist(info: TorrentInfo | null, selectedFile: number, privatePlayback: boolean) {
   const key = info?.infoHash && selectedFile >= 0 ? `sub.${info.infoHash}.${selectedFile}` : ''
   const [choice, setChoice] = useState(() => restoreChoice(key))
   // Switch the whole choice before committing effects, even when the caller
   // resets and changes selectedFile in the same React batch.
   if (choice.key !== key) setChoice(restoreChoice(key))
-  const { subActive, embeddedSub, sidecarIdx, subOffset } = choice
+  const { subActive, embeddedSub, sidecarIdx, subOffset, picked } = choice
   useEffect(() => {
-    if (!key || choice.key !== key) return
-    save<SubChoiceLite>(key, { external: subActive, embedded: embeddedSub, sidecar: sidecarIdx, offset: subOffset })
-  }, [key, choice.key, subActive, embeddedSub, sidecarIdx, subOffset])
+    if (privatePlayback || !key || choice.key !== key) return
+    save<SubChoiceLite>(key, { external: subActive, embedded: embeddedSub, sidecar: sidecarIdx, offset: subOffset, picked })
+  }, [privatePlayback, key, choice.key, subActive, embeddedSub, sidecarIdx, subOffset, picked])
   return [choice, setChoice] as const
 }
 
@@ -455,6 +475,11 @@ export function useSubtitleChoicePersist(info: TorrentInfo | null, selectedFile:
 export type AutoSubPick = {
   readonly id: string
   readonly language: string
+  readonly forced?: boolean
+}
+
+function toAutoSubPick(best: AutoSubCandidate): AutoSubPick {
+  return best.forced ? { id: best.id, language: best.language, forced: true } : { id: best.id, language: best.language }
 }
 
 export type AutoSubCandidate = {
@@ -514,6 +539,7 @@ export function subtitleAutoPollDelayMs(attempt: number): number {
 }
 
 type SubtitleAutoFetchOpts = {
+  readonly privatePlayback?: boolean
   readonly info: TorrentInfo | null
   readonly selectedFile: number
   readonly serverReady: boolean
@@ -548,7 +574,7 @@ type SubtitleAutoFetchOpts = {
 // drop in-flight answers from a torrent/file that is no longer current.
 export function useSubtitleAutoFetch(opts: SubtitleAutoFetchOpts): void {
   const {
-    info, selectedFile, serverReady, isVideoFile, autoFetchEnabled, manualPicked,
+    info, selectedFile, serverReady, isVideoFile, autoFetchEnabled, manualPicked, privatePlayback,
     subActive, embeddedSub, sidecarIdx, customSubURL, onReady, onFailed,
   } = opts
   // sessionKey identifies the (torrent, file) the current effect run belongs to.
@@ -579,12 +605,14 @@ export function useSubtitleAutoFetch(opts: SubtitleAutoFetchOpts): void {
 
     const tick = async (attempt: number): Promise<void> => {
       try {
-        const status = await subtitleAutoStatus(info!.infoHash!, selectedFile, controller.signal)
+        const status = privatePlayback
+          ? await subtitleAutoStatus(info!.infoHash!, selectedFile, controller.signal, true)
+          : await subtitleAutoStatus(info!.infoHash!, selectedFile, controller.signal)
         if (stale()) return
         if (status.status === 'ready') {
           const best = rankAutoSubtitles(status.subtitle ? [status.subtitle] : [])[0]
           settle()
-          if (best) onReady({ id: best.id, language: best.language })
+          if (best) onReady(toAutoSubPick(best))
           return
         }
         if (status.status === 'failed') {
@@ -635,7 +663,7 @@ export function useSubtitleAutoFetch(opts: SubtitleAutoFetchOpts): void {
     // info/selectedFile are captured via sessionKey; callbacks are stable setters
     // from the owner. Same disable rationale as the other subtitle effects here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionKey, serverReady, isVideoFile, autoFetchEnabled, manualPicked, subActive, embeddedSub, sidecarIdx, customSubURL])
+  }, [sessionKey, serverReady, isVideoFile, autoFetchEnabled, privatePlayback, manualPicked, subActive, embeddedSub, sidecarIdx, customSubURL])
 }
 
 type HevcBackstopOpts = {

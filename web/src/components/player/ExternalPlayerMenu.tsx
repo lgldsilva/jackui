@@ -1,7 +1,7 @@
 import { useState, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ExternalLink, ChevronDown, Check, Copy } from 'lucide-react'
-import { usePersistedState } from '../../lib/storage'
+import { usePlayerSetting } from './playerSettings'
 import { ToolbarButton } from './ToolbarButton'
 import { usePopover } from './usePopover'
 import {
@@ -42,7 +42,7 @@ export function ExternalPlayerMenu({ urls, compact = false }: ExternalPlayerMenu
   // Outside-click + Escape (Escape closes only this menu, not the player).
   const { open, setOpen, closeAndFocus, ref: containerRef } = usePopover()
   const [copiedId, setCopiedId] = useState<string | null>(null)
-  const [preferredId, setPreferredId] = usePersistedState<string | null>('player.externalApp', null)
+  const [preferredId, setPreferredId] = usePlayerSetting<string | null>('player.externalApp', null)
 
   const players = availableExternalPlayers(urls)
   const primary = resolveExternalPlayer(urls, preferredId)

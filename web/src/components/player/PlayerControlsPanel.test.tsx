@@ -186,3 +186,8 @@ describe('PlayerControlsPanel toolbar', () => {
     expect(screen.queryByRole('button', { name: /fullscreen/i })).toBeNull()
   })
 })
+
+it('shows both independent results by the active subtitle', () => {
+  setup({ subActive: '71', subtitleCheck: { language: 'no', video: 'suspect' } })
+  expect(screen.getByText(/Language: mismatch/)).toHaveTextContent(/Video: duration looks unusual/)
+})

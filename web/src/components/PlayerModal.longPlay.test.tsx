@@ -371,7 +371,7 @@ it('keeps 2400s when the single film expires again before loading, then honors a
 })
 
 it('retains the pending film position across a source change before canplay', async () => {
-  const view = await failFilmRenewal()
+  const view = await failFilmRenewal(false)
   fireEvent.click(view.getByRole('button', retryButton))
   await settle()
   fireEvent.timeUpdate(view.container.querySelector('video')!)

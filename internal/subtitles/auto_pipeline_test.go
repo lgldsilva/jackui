@@ -52,18 +52,12 @@ func newPipeFixture(t *testing.T, search func(w http.ResponseWriter, r *http.Req
 	return f
 }
 
-// waitForFakeStatus polls until the item leaves the in-flight state.
+// waitForFakeStatus waits until the fetcher is idle before reading the status,
+// avoiding returning a pending snapshot taken right before the fetch finished.
 func waitForFakeStatus(t *testing.T, f *pipeFixture, idx int) AutoStatus {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if st := f.a.Status(context.Background(), f.key, idx); st.Status != StatusPending || !f.a.busy(fetchKey{f.key, idx}) {
-			return st
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatal("timed out waiting for the fetch to settle")
-	return AutoStatus{}
+	waitIdle(t, f.a)
+	return f.a.Status(context.Background(), f.key, idx)
 }
 
 func TestAutoPipeStartTorrentHashPath(t *testing.T) {

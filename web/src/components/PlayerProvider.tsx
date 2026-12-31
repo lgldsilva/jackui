@@ -23,6 +23,7 @@ import {
 } from './player/providerHelpers'
 import { PLAY_HINT_PARAMS } from '../lib/cardNav'
 import { playbackKey, usePrivateList, usePrivatePlayback } from './player/usePrivatePlayback'
+import { PrivateAudio, type AudioState } from './player/playerSettings'
 
 // Re-exported so the provider module keeps its original public surface.
 export { parsePositiveInt, parsePositiveFloat, parseFileIndex } from './player/providerHelpers'
@@ -96,6 +97,8 @@ export function usePlayer(): PlayerAPI {
 export default function PlayerProvider({ children }: { readonly children: ReactNode }) {
   const [current, setCurrent] = useState<{ passive?: boolean; result: SearchResult; fileIdx?: number; initialSeek?: number } | null>(null)
   const privatePlayback = usePrivatePlayback(playbackKey(current?.result), current?.passive)
+  const privateAudio = useRef<AudioState | null>(null)
+  useEffect(() => { if (!current) privateAudio.current = null }, [current])
   const [playlist, setPlaylist] = useState<PlaylistState | null>(null)
   const privateList = usePrivateList(playlist?.items ?? null, privatePlayback)
   const [repeat, setRepeat] = useState<RepeatMode>('none')
@@ -133,12 +136,15 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
     savePlaylistSnapshot(playlist.name, playlist.items, playlist.order[playlist.position])
   }, [playlist, privateList])
 
+  // Only a public single title replaces the saved playlist. Decide after
+  // usePrivatePlayback has applied the sticky privacy of the current title.
+  useEffect(() => {
+    if (current && !playlist && !privatePlayback) clearPlaylistSnapshot()
+  }, [current, playlist, privatePlayback])
+
   const playSingle = useCallback((result: SearchResult, initialFileIndex?: number, initialSeek?: number, expand = false, passive = false) => {
     setStartExpanded(expand)
     setPlaylist(null)
-    // Single item replaces the playlist context — clears the snapshot so a
-    // cold boot doesn't resurrect an old list the user is no longer in.
-    clearPlaylistSnapshot()
     setCurrent({ result, fileIdx: initialFileIndex, initialSeek, passive })
   }, [])
 
@@ -185,8 +191,8 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
     setDeepLinkMode(false) // leaving the player exits full-viewport; later plays are modal
     // Close (X) = dismiss: don't restore on the next boot. Killing the app does NOT
     // go through here (the playlist persists in the snapshot → it's restored on reopen).
-    clearPlaylistSnapshot()
-  }, [])
+    if (!privatePlayback && !privateList) clearPlaylistSnapshot()
+  }, [privatePlayback, privateList])
 
   const goTo = useCallback((delta: number, passive = false) => {
     const pl = playlistRef.current
@@ -504,6 +510,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
       {current && (
         <ErrorBoundary title={i18n.t('player.loadErrorTitle')} onReset={close}>
         <Suspense fallback={null}>
+        <PrivateAudio.Provider value={privateAudio}>
         <PlayerModal
           key={currentKind === 'audio' ? 'audio' : 'video'}
           result={current.result}
@@ -530,6 +537,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
           onHome={close}
           onProgress={handleProgress}
         />
+        </PrivateAudio.Provider>
         </Suspense>
         </ErrorBoundary>
       )}
