@@ -3191,6 +3191,7 @@
       "seeders": "{{count}} seeders",
       "seenBefore": "seen before",
       "moreAvailable": "Showing {{shown}} of {{total}} groups. Use “Search on full page” to see all.",
+      "moreAvailableQueries": "Showing {{shown}} of {{total}} groups. Open the full search to see all:",
       "audioDubbed": "Dubbed",
       "audioDual": "Dual audio",
       "dubbed": "dubbed",

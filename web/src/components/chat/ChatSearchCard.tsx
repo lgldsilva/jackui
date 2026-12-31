@@ -6,6 +6,7 @@ import type { ChatIntent } from '../../api/chat'
 import type { SearchResult } from '../../api/client'
 import { formatBytes } from '../../lib/format'
 import { searchHref } from '../../lib/cardNav'
+import { normalizeText } from '../../lib/chatMatch'
 import { resultIdentity, type RankedResult, type RankedSearch, type RankReason } from '../../lib/chatRank'
 
 type ChatSearchCardProps = {
@@ -14,6 +15,7 @@ type ChatSearchCardProps = {
   readonly ranked: RankedSearch
   readonly canDownload: boolean
   readonly secondQueryFailed?: string
+  readonly resultQueries?: readonly string[]
   readonly onDownload: (result: SearchResult) => void
 }
 
@@ -67,11 +69,13 @@ export default function ChatSearchCard({
   ranked,
   canDownload,
   secondQueryFailed,
+  resultQueries,
   onDownload,
 }: ChatSearchCardProps) {
   const { t } = useTranslation()
   const { serve, uncertain, other, total } = ranked
   const found = total.serve + total.uncertain + total.other
+  const queryLinks = { primaryQuery: query, resultQueries }
   return (
     <div className="card space-y-3">
       <CardHeader query={query} tags={filterSummary(intent, t)} />
@@ -87,9 +91,9 @@ export default function ChatSearchCard({
       {found > 0 && total.serve + total.uncertain === 0 && (
         <p className="text-sm text-text-secondary">{t('chat.search.noneMatched')}</p>
       )}
-      <Section heading={t('chat.search.section.serve')} items={serve} total={total.serve} canDownload={canDownload} onDownload={onDownload} />
-      <Section heading={t('chat.search.section.uncertain')} items={uncertain} total={total.uncertain} canDownload={canDownload} onDownload={onDownload} />
-      <OthersSection items={other} total={total.other} canDownload={canDownload} onDownload={onDownload} />
+      <Section heading={t('chat.search.section.serve')} items={serve} total={total.serve} {...queryLinks} canDownload={canDownload} onDownload={onDownload} />
+      <Section heading={t('chat.search.section.uncertain')} items={uncertain} total={total.uncertain} {...queryLinks} canDownload={canDownload} onDownload={onDownload} />
+      <OthersSection items={other} total={total.other} {...queryLinks} canDownload={canDownload} onDownload={onDownload} />
     </div>
   )
 }
@@ -123,7 +127,12 @@ function CardHeader({ query, tags }: { readonly query: string; readonly tags: re
   )
 }
 
-function Section({ heading, items, total, canDownload, onDownload }: ListProps & {
+type QueryLinksProps = {
+  readonly primaryQuery: string
+  readonly resultQueries?: readonly string[]
+}
+
+function Section({ heading, items, total, primaryQuery, resultQueries, canDownload, onDownload }: ListProps & QueryLinksProps & {
   readonly heading: string
   readonly total: number
 }) {
@@ -132,13 +141,13 @@ function Section({ heading, items, total, canDownload, onDownload }: ListProps &
     <section className="space-y-1">
       <SectionHeading>{heading}</SectionHeading>
       <ResultList items={items} canDownload={canDownload} onDownload={onDownload} />
-      <MoreLine shown={items.length} total={total} />
+      <MoreLine shown={items.length} total={total} primaryQuery={primaryQuery} resultQueries={resultQueries} />
     </section>
   )
 }
 
 // Collapsed by default: the person asked for one thing, these are others.
-function OthersSection({ items, total, canDownload, onDownload }: ListProps & { readonly total: number }) {
+function OthersSection({ items, total, primaryQuery, resultQueries, canDownload, onDownload }: ListProps & QueryLinksProps & { readonly total: number }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   if (total === 0) return null
@@ -158,7 +167,7 @@ function OthersSection({ items, total, canDownload, onDownload }: ListProps & { 
       {open && (
         <>
           <ResultList items={items} canDownload={canDownload} onDownload={onDownload} />
-          <MoreLine shown={items.length} total={total} />
+          <MoreLine shown={items.length} total={total} primaryQuery={primaryQuery} resultQueries={resultQueries} />
         </>
       )}
     </section>
@@ -169,13 +178,40 @@ const SectionHeading = ({ children }: { readonly children: React.ReactNode }) =>
   <h3 className="text-xs font-semibold uppercase tracking-wide text-text-secondary">{children}</h3>
 )
 
-function MoreLine({ shown, total }: { readonly shown: number; readonly total: number }) {
+function moreQueryLinks(primaryQuery: string, resultQueries: readonly string[] | undefined): readonly string[] {
+  if (!resultQueries || resultQueries.length === 0) return []
+  const primaryNorm = normalizeText(primaryQuery)
+  return resultQueries.some((q) => normalizeText(q) !== primaryNorm) ? resultQueries : []
+}
+
+function MoreLine({ shown, total, primaryQuery, resultQueries }: QueryLinksProps & {
+  readonly shown: number
+  readonly total: number
+}) {
   const { t } = useTranslation()
   if (shown >= total) return null
+  const links = moreQueryLinks(primaryQuery, resultQueries)
+  if (links.length === 0) {
+    return (
+      <p className="text-xs text-text-muted">
+        {t('chat.search.moreAvailable', { shown, total })}
+      </p>
+    )
+  }
   return (
-    <p className="text-xs text-text-muted">
-      {t('chat.search.moreAvailable', { shown, total })}
-    </p>
+    <div className="text-xs text-text-muted flex flex-wrap items-center gap-x-2 gap-y-1">
+      <span>{t('chat.search.moreAvailableQueries', { shown, total })}</span>
+      {links.map((q) => (
+        <Link
+          key={q}
+          to={searchHref(q)}
+          className="font-medium text-[var(--accent)] hover:underline inline-flex items-center gap-1 min-h-[28px] whitespace-nowrap"
+        >
+          <ExternalLink className="w-3 h-3" aria-hidden />
+          {q}
+        </Link>
+      ))}
+    </div>
   )
 }
 

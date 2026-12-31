@@ -234,6 +234,7 @@ function renderSearchTurn(
         ranked={turn.ranked}
         canDownload={canDownload}
         secondQueryFailed={turn.secondQueryFailed}
+        resultQueries={turn.resultQueries}
         onDownload={onDownload}
       />
     </div>

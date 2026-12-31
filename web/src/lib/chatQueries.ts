@@ -58,6 +58,7 @@ export type ExecuteSearchQueriesOutput = {
   readonly raw: SearchResult[]
   readonly attemptedQueries: string[]
   readonly succeededQueries: string[]
+  readonly resultQueries: string[]
   readonly failedQueries: string[]
   readonly secondQuery?: string
   readonly secondQueryFailed?: string
@@ -115,6 +116,13 @@ export function canReuseTurnContext(
   return isCompatibleYear(userYear, saved)
 }
 
+const DROP_YEAR_RE = /\b(?:sem (?:o )?ano|qualquer ano|without (?:the )?year|any year)\b/
+
+function asksToDropYear(message: string | undefined): boolean {
+  if (!message) return false
+  return DROP_YEAR_RE.test(normalizeText(message))
+}
+
 function mentionsNormalizedTitle(message: string | undefined, title: string): boolean {
   if (!message) return false
   const target = normalizeText(title)
@@ -122,18 +130,31 @@ function mentionsNormalizedTitle(message: string | undefined, title: string): bo
   return ` ${normalizeText(message)} `.includes(` ${target} `)
 }
 
+function mentionsAnyTitle(
+  message: string | undefined,
+  saved: SavedTurnContext,
+  extraTitles: readonly string[],
+): boolean {
+  if (!message) return false
+  const titles = [saved.requestTitle, saved.title, saved.originalTitle ?? '', ...extraTitles]
+  return titles.some((title) => mentionsNormalizedTitle(message, title))
+}
+
 function resolveReusedYear(
   intentYear: number,
   userYear: number,
   saved: SavedTurnContext,
   userMessage?: string,
+  extraTitles: readonly string[] = [],
 ): number {
   const writtenYears = userMessage ? extractYears(userMessage) : []
   if (intentYear > 0 && writtenYears.includes(intentYear)) return intentYear
-  if (intentYear <= 0 || (saved.catalogYear > 0 && intentYear === saved.catalogYear)) {
-    return saved.userYear
-  }
-  return userYear
+  const isKnownOrEmpty = intentYear <= 0
+    || (saved.userYear > 0 && intentYear === saved.userYear)
+    || (saved.catalogYear > 0 && intentYear === saved.catalogYear)
+  if (!isKnownOrEmpty) return userYear
+  if (asksToDropYear(userMessage) || mentionsAnyTitle(userMessage, saved, extraTitles)) return 0
+  return saved.userYear
 }
 
 /** Restores the original requestTitle and userYear for filter-only continuations,
@@ -144,7 +165,7 @@ export function applySavedTurnQuery(
   saved: SavedTurnContext,
   userMessage?: string,
 ): { intent: ChatIntent; userYear: number } {
-  const nextYear = resolveReusedYear(intent.year, userYear, saved, userMessage)
+  const nextYear = resolveReusedYear(intent.year, userYear, saved, userMessage, [intent.title, ...intent.aliases])
   const keepTypedTitle = Boolean(saved.requestTitle) && mentionsNormalizedTitle(userMessage, intent.title)
   const nextTitle = saved.requestTitle && !keepTypedTitle ? saved.requestTitle : intent.title
   return {
@@ -219,10 +240,29 @@ function buildPartialNotices(
 
 type QueryRunState = {
   readonly succeeded: string[]
+  readonly resultQueries: string[]
   readonly failed: string[]
   raw: SearchResult[]
   ranked: RankedSearch
   lastError: unknown
+}
+
+function handleQueryError(
+  err: unknown,
+  query: string,
+  state: QueryRunState,
+  stillValid?: () => boolean,
+): 'continue' | 'stop' | 'canceled' {
+  if (isAbortError(err)) throw err
+  if (stillValid && !stillValid()) return 'canceled'
+  if (!isRecoverableQueryError(err)) {
+    if (state.succeeded.length === 0) throw err
+    state.failed.push(query)
+    return 'stop'
+  }
+  state.failed.push(query)
+  state.lastError = err
+  return 'continue'
 }
 
 async function runSingleQuery(
@@ -236,20 +276,12 @@ async function runSingleQuery(
     const batch = await input.search(query, input.signal)
     if (input.stillValid && !input.stillValid()) return 'canceled'
     state.succeeded.push(query)
+    if (batch.length > 0) state.resultQueries.push(query)
     state.raw = [...state.raw, ...batch]
     state.ranked = rank(state.raw)
     return 'continue'
   } catch (err) {
-    if (isAbortError(err)) throw err
-    if (input.stillValid && !input.stillValid()) return 'canceled'
-    if (!isRecoverableQueryError(err)) {
-      if (state.succeeded.length === 0) throw err
-      state.failed.push(query)
-      return 'stop'
-    }
-    state.failed.push(query)
-    state.lastError = err
-    return 'continue'
+    return handleQueryError(err, query, state, input.stillValid)
   }
 }
 
@@ -263,7 +295,9 @@ export async function executeSearchQueries(
     raw, input.appliedIntent, input.extraAliases, rankCandidates, input.requestIntent.title,
   )
   const attempted: string[] = []
-  const state: QueryRunState = { succeeded: [], failed: [], raw: [], ranked: rank([]), lastError: undefined }
+  const state: QueryRunState = {
+    succeeded: [], resultQueries: [], failed: [], raw: [], ranked: rank([]), lastError: undefined,
+  }
   let query: string | null = primaryQuery
 
   while (query) {
@@ -285,7 +319,8 @@ export async function executeSearchQueries(
   const notices = buildPartialNotices(primaryQuery, state.succeeded, state.failed)
   return {
     primaryQuery, ranked: state.ranked, raw: state.raw,
-    attemptedQueries: attempted, succeededQueries: state.succeeded, failedQueries: state.failed,
+    attemptedQueries: attempted, succeededQueries: state.succeeded,
+    resultQueries: state.resultQueries, failedQueries: state.failed,
     ...notices,
   }
 }

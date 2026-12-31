@@ -2087,4 +2087,218 @@ describe('ChatPage title picking (PR 3)', () => {
     await waitFor(() => expect(m.search).toHaveBeenCalled())
     expect(m.search.mock.calls[0][0]).toBe('Dune: Part Two')
   })
+
+  it('drops the year on "Duna 2021" -> "procura só Duna, sem ano" -> "e em 4K?" and keeps it dropped', async () => {
+    const duna2021 = match({ tmdbId: 438631, title: 'Duna', originalTitle: 'Dune', year: 2021, kind: 'movie' })
+    m.interpret
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Duna', year: 2021, kind: 'movie' }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Duna', year: 0, kind: 'movie' }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Duna', year: 2021, kind: 'movie', resolution: '2160p' }))
+    m.tmdbTitles.mockResolvedValueOnce([duna2021])
+    m.search.mockImplementation(async (query: string) => (
+      query === 'Duna'
+        ? [release({ title: 'Duna.2021.2160p.WEB-DL', cached: true, quality: { resolution: '2160p' } })]
+        : []
+    ))
+
+    renderChat()
+    acceptNotice()
+    send('Duna 2021')
+    expect(await screen.findByText(/no results found in sources for “duna 2021”/i)).toBeInTheDocument()
+
+    m.search.mockClear()
+    send('procura só Duna, sem ano')
+    expect(await screen.findByText('Duna.2021.2160p.WEB-DL')).toBeInTheDocument()
+    expect(m.search.mock.calls[0][0]).toBe('Duna')
+
+    m.search.mockClear()
+    send('e em 4K?')
+    await waitFor(() => expect(screen.getAllByText('Duna.2021.2160p.WEB-DL')).toHaveLength(2))
+    expect(m.search.mock.calls[0][0]).toBe('Duna')
+  })
+
+  it('drops the year on "procure Dune sem o ano" even when the interpreter echoes the saved year', async () => {
+    const duna2021 = match({ tmdbId: 438631, title: 'Duna', originalTitle: 'Dune', year: 2021, kind: 'movie' })
+    m.interpret
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Duna', year: 2021, kind: 'movie' }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Dune', year: 2021, kind: 'movie' }))
+    m.tmdbTitles.mockResolvedValueOnce([duna2021])
+    m.search.mockImplementation(async (query: string) => (
+      query === 'Dune'
+        ? [release({ title: 'Dune.2021.2160p.WEB-DL', cached: true, quality: { resolution: '2160p' } })]
+        : []
+    ))
+
+    renderChat()
+    acceptNotice()
+    send('Duna 2021')
+    expect(await screen.findByText(/no results found in sources for “duna 2021”/i)).toBeInTheDocument()
+
+    m.search.mockClear()
+    send('procure Dune sem o ano')
+    expect(await screen.findByText('Dune.2021.2160p.WEB-DL')).toBeInTheDocument()
+    expect(m.search.mock.calls[0][0]).toBe('Dune')
+  })
+
+  it('allows dropping the year after choosing "Search for what I typed" and keeps it dropped', async () => {
+    const d2021Movie = match({ tmdbId: 438631, title: 'Duna', originalTitle: 'Dune', year: 2021, kind: 'movie' })
+    const d2021Doc = match({ tmdbId: 999999, title: 'Duna', originalTitle: 'Dune', year: 2021, kind: 'tv' })
+    m.interpret
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Duna', year: 2021 }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Duna', year: 2021 }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Duna', year: 0, resolution: '2160p' }))
+    m.tmdbTitles.mockResolvedValueOnce([d2021Movie, d2021Doc])
+    m.search.mockImplementation(async (query: string) => (
+      query === 'Duna'
+        ? [release({ title: 'Duna.2021.2160p.WEB-DL', cached: true, quality: { resolution: '2160p' } })]
+        : []
+    ))
+
+    renderChat()
+    acceptNotice()
+    send('Duna 2021')
+    fireEvent.click(await screen.findByRole('button', { name: /search for what i typed/i }))
+    expect(await screen.findByText(/no results found in sources for “duna 2021”/i)).toBeInTheDocument()
+
+    m.search.mockClear()
+    send('procura só Duna, sem ano')
+    expect(await screen.findByText('Duna.2021.2160p.WEB-DL')).toBeInTheDocument()
+    expect(m.search.mock.calls[0][0]).toBe('Duna')
+
+    m.search.mockClear()
+    send('e em 4K?')
+    await waitFor(() => expect(screen.getAllByText('Duna.2021.2160p.WEB-DL')).toHaveLength(2))
+    expect(m.search.mock.calls[0][0]).toBe('Duna')
+  })
+
+  it('preserves catalog year origin across an unknown turn ("valeu") for Interestelar and Duna 2', async () => {
+    const interestelar = match({ tmdbId: 157336, title: 'Interestelar', originalTitle: 'Interstellar', year: 2014, kind: 'movie' })
+    m.interpret
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Interestelar', year: 0, kind: 'unknown' }))
+      .mockResolvedValueOnce(intent({ action: 'unknown' }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Interestelar', year: 2014, kind: 'movie', resolution: '2160p' }))
+    m.tmdbTitles.mockResolvedValueOnce([interestelar])
+    m.search.mockImplementation(async (query: string) => (
+      query === 'Interestelar'
+        ? [release({ title: 'Interestelar.2014.2160p.WEB-DL', cached: true, quality: { resolution: '2160p' } })]
+        : []
+    ))
+
+    renderChat()
+    acceptNotice()
+    send('procura Interestelar')
+    expect(await screen.findByText('Interestelar.2014.2160p.WEB-DL')).toBeInTheDocument()
+
+    send('valeu')
+    expect(await screen.findByText(/could not understand/i)).toBeInTheDocument()
+
+    m.search.mockClear()
+    send('e em 4K?')
+    await waitFor(() => expect(screen.getAllByText('Interestelar.2014.2160p.WEB-DL')).toHaveLength(2))
+    expect(m.search.mock.calls[0][0]).toBe('Interestelar')
+
+    const dune2 = match({ tmdbId: 693134, title: 'Duna: Parte Dois', originalTitle: 'Dune: Part Two', year: 2024, kind: 'movie' })
+    const dune1 = match({ tmdbId: 438631, title: 'Duna', originalTitle: 'Dune', year: 2021, kind: 'movie' })
+    m.interpret
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Duna 2', year: 0, kind: 'unknown' }))
+      .mockResolvedValueOnce(intent({ action: 'unknown' }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Duna: Parte Dois', year: 2024, kind: 'movie', resolution: '2160p' }))
+    m.tmdbTitles.mockResolvedValueOnce([dune2, dune1])
+    m.search.mockImplementation(async (query: string) => (
+      query === 'Duna 2'
+        ? [release({ title: 'Duna.2.2024.2160p.WEB-DL', cached: true, quality: { resolution: '2160p' } })]
+        : []
+    ))
+
+    send('procura Duna 2')
+    fireEvent.click(await screen.findByRole('button', { name: /duna: parte dois \(2024\), movie/i }))
+    expect(await screen.findByText('Duna.2.2024.2160p.WEB-DL')).toBeInTheDocument()
+
+    send('valeu')
+    await waitFor(() => expect(screen.getAllByText(/could not understand/i)).toHaveLength(2))
+
+    m.search.mockClear()
+    send('e em 4K?')
+    await waitFor(() => expect(screen.getAllByText('Duna.2.2024.2160p.WEB-DL')).toHaveLength(2))
+    expect(m.search.mock.calls[0][0]).toBe('Duna 2')
+  })
+
+  it('keeps context after empty suggest, clears context after non-empty suggest, and handles unknown before any search or after clear', async () => {
+    const interestelar = match({ tmdbId: 157336, title: 'Interestelar', originalTitle: 'Interstellar', year: 2014, kind: 'movie' })
+    m.interpret
+      .mockResolvedValueOnce(intent({ action: 'unknown' }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Interestelar', year: 0, kind: 'unknown' }))
+      .mockResolvedValueOnce(intent({ action: 'suggest', suggestions: [] }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Interestelar', year: 2014, kind: 'movie', resolution: '2160p' }))
+      .mockResolvedValueOnce(intent({ action: 'suggest', suggestions: [{ title: 'Arrival', year: 2016, kind: 'movie' }] }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Interestelar', year: 2014, kind: 'movie', resolution: '2160p' }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Interestelar', year: 2014, kind: 'movie', resolution: '2160p' }))
+    m.tmdbTitles.mockResolvedValue([interestelar])
+    m.search.mockImplementation(async (query: string) => (
+      query === 'Interestelar'
+        ? [release({ title: 'Interestelar.2014.2160p.WEB-DL', cached: true, quality: { resolution: '2160p' } })]
+        : []
+    ))
+
+    renderChat()
+    acceptNotice()
+
+    // unknown before any search
+    send('valeu')
+    expect(await screen.findByText(/could not understand/i)).toBeInTheDocument()
+
+    // search -> empty suggest (does not change previous) -> filter-only keeps context
+    send('procura Interestelar')
+    expect(await screen.findByText('Interestelar.2014.2160p.WEB-DL')).toBeInTheDocument()
+
+    send('sugere nada')
+    await waitFor(() => expect(screen.getAllByText(/could not understand/i)).toHaveLength(2))
+
+    m.search.mockClear()
+    send('e em 4K?')
+    await waitFor(() => expect(screen.getAllByText('Interestelar.2014.2160p.WEB-DL')).toHaveLength(2))
+    expect(m.search.mock.calls[0][0]).toBe('Interestelar')
+
+    // non-empty suggest changes previous -> clears savedContext so next search re-queries catalog
+    send('sugere um filme')
+    expect(await screen.findByRole('heading', { name: /it could be one of these/i })).toBeInTheDocument()
+
+    m.tmdbTitles.mockClear()
+    m.search.mockClear()
+    send('e em 4K?')
+    await waitFor(() => expect(m.tmdbTitles).toHaveBeenCalledTimes(1))
+    expect(m.search.mock.calls[0][0]).toBe('Interestelar 2014')
+
+    // clear resets both previousRef and savedContextRef
+    fireEvent.click(screen.getByRole('button', { name: /clear/i }))
+    expect(screen.queryByText('Interestelar.2014.2160p.WEB-DL')).not.toBeInTheDocument()
+    m.tmdbTitles.mockClear()
+    send('e em 4K?')
+    await waitFor(() => expect(m.interpret).toHaveBeenCalledTimes(7))
+    expect(m.interpret.mock.calls[6][1]).toBeUndefined()
+  })
+
+  it('offers full-search links for every query that returned results when extra queries bring more than the chat limit', async () => {
+    const interestelar = match({ tmdbId: 157336, title: 'Interestelar', originalTitle: 'Interstellar', year: 2014, kind: 'movie' })
+    const twelve = Array.from({ length: 12 }, (_, i) => {
+      const hash = i.toString(16).padStart(40, '0')
+      return release({
+        title: `Interstellar.2014.1080p.Release${i + 1}`,
+        infoHash: hash,
+        magnetUri: `magnet:?xt=urn:btih:${hash}`,
+        seeders: 100 - i,
+      })
+    })
+    m.interpret.mockResolvedValueOnce(intent({ action: 'search', title: 'Interestelar', year: 0, kind: 'movie' }))
+    m.tmdbTitles.mockResolvedValueOnce([interestelar])
+    m.search.mockImplementation(async (query: string) => (query === 'Interstellar' ? twelve : []))
+
+    renderChat()
+    acceptNotice()
+    send('procura Interestelar')
+
+    expect(await screen.findByText(/showing 10 of 12 groups/i)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Interstellar' })).toHaveAttribute('href', '/search?q=Interstellar')
+    expect(screen.queryByRole('link', { name: 'Interestelar' })).not.toBeInTheDocument()
+  })
 })

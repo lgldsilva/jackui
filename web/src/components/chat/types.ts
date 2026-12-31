@@ -63,6 +63,7 @@ export type ChatTurn =
       readonly catalogUnchecked?: boolean
       readonly secondQuery?: string
       readonly secondQueryFailed?: string
+      readonly resultQueries?: readonly string[]
     }
   | {
       readonly id: number

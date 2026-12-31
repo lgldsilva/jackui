@@ -116,6 +116,46 @@ describe('ChatSearchCard', () => {
     expect(screen.getByText('Showing 1 of 2 groups. Use “Search on full page” to see all.')).toBeInTheDocument()
   })
 
+  it('offers links for every query that returned results when fewer groups are shown and extra queries succeeded', () => {
+    const onDownload = vi.fn()
+    const items = [
+      release('Interstellar.2014.1080p.WEB-DL', { categoryId: 2000 }),
+      release('Interstellar.2014.2160p.WEB-DL', { categoryId: 2000 }),
+    ]
+    const movieIntent: ChatIntent = { ...EPISODE, title: 'Interestelar', aliases: ['Interstellar'], year: 2014, kind: 'movie', season: 0, episode: 0 }
+    render(
+      <MemoryRouter>
+        <ChatSearchCard
+          intent={movieIntent}
+          query="Interestelar"
+          ranked={rankSearchResults(items, movieIntent, [], 1)}
+          resultQueries={['Interstellar']}
+          canDownload
+          onDownload={onDownload}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText(/showing 1 of 2 groups/i)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Interstellar' })).toHaveAttribute('href', '/search?q=Interstellar')
+    expect(screen.queryByRole('link', { name: 'Interestelar' })).not.toBeInTheDocument()
+    cleanup()
+
+    render(
+      <MemoryRouter>
+        <ChatSearchCard
+          intent={movieIntent}
+          query="Interestelar"
+          ranked={rankSearchResults(items, movieIntent, [], 1)}
+          resultQueries={['Interestelar', 'Interstellar']}
+          canDownload
+          onDownload={onDownload}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('link', { name: 'Interestelar' })).toHaveAttribute('href', '/search?q=Interestelar')
+    expect(screen.getByRole('link', { name: 'Interstellar' })).toHaveAttribute('href', '/search?q=Interstellar')
+  })
+
   it('opens the download only on click', () => {
     const onDownload = renderCard([release('Ruptura.S02E03.2025.1080p.WEB-DL')])
     expect(onDownload).not.toHaveBeenCalled()

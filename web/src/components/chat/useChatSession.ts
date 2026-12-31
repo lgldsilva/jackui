@@ -51,8 +51,16 @@ type RunContext = {
 type ExecuteOpts = {
   readonly resolved?: ResolvedTitle
   readonly userYear?: number
+  readonly keepSaved?: boolean
   readonly onResolved?: (next: ResolvedTitle) => void
 }
+
+type TurnMemory = {
+  readonly previous?: ChatPrevious
+  readonly saved: SavedTurnContext | null
+}
+
+const EMPTY_TURN_MEMORY: TurnMemory = { previous: undefined, saved: null }
 
 function withoutLoading(turns: readonly ChatTurn[]): ChatTurn[] {
   return turns.filter((t) => !(t.role === 'assistant' && t.kind === 'loading'))
@@ -90,8 +98,7 @@ export function useChatSession({
   const [storedNotice, setStoredNotice] = useState(() => isNoticeAccepted(load<unknown>(NOTICE_KEY, null)))
   const [incognitoNotice, setIncognitoNotice] = useState(false)
 
-  const previousRef = useRef<ChatPrevious | undefined>(undefined)
-  const savedContextRef = useRef<SavedTurnContext | null>(null)
+  const turnMemoryRef = useRef<TurnMemory>(EMPTY_TURN_MEMORY)
   const nextIdRef = useRef(1)
   const runIdRef = useRef(0)
   const clearVersionRef = useRef(0)
@@ -113,8 +120,7 @@ export function useChatSession({
     clearVersionRef.current += 1
     cancelInFlight()
     catalog.clearCatalogState()
-    previousRef.current = undefined
-    savedContextRef.current = null
+    turnMemoryRef.current = EMPTY_TURN_MEMORY
     setTurns([])
     setDraft('')
     setDownloadTarget(null)
@@ -174,12 +180,22 @@ export function useChatSession({
     })
   }, [refreshAuthConfig, replaceLoading])
 
+  const updatePreviousMemory = useCallback((intent: ChatIntent, keepSaved: boolean) => {
+    if (!isTrackableIntent(intent)) return
+    turnMemoryRef.current = {
+      previous: toPreviousIntent(intent),
+      saved: keepSaved ? turnMemoryRef.current.saved : null,
+    }
+  }, [])
+
   const commitTurnContext = useCallback((intent: ChatIntent, resolved: ResolvedTitle, userYear: number) => {
-    savedContextRef.current = makeSavedTurnContext(intent, resolved, userYear)
+    const saved = makeSavedTurnContext(intent, resolved, userYear)
+    let previous = turnMemoryRef.current.previous
     if (resolved.chosen) {
       const identity = applyChosenTitle(intent, resolved.chosen).intent
-      if (isTrackableIntent(identity)) previousRef.current = toPreviousIntent(identity)
+      if (isTrackableIntent(identity)) previous = toPreviousIntent(identity)
     }
+    turnMemoryRef.current = { previous, saved }
   }, [])
 
   const runLibrary = useCallback(async (
@@ -240,7 +256,7 @@ export function useChatSession({
       id: ctx.loadingId, role: 'assistant', kind: 'search', intent: applied.intent,
       query: out.primaryQuery, ranked: out.ranked, chosen: resolved.chosen,
       catalogUnchecked: resolved.catalogUnchecked, secondQuery: out.secondQuery,
-      secondQueryFailed: out.secondQueryFailed,
+      secondQueryFailed: out.secondQueryFailed, resultQueries: out.resultQueries,
     })
     if (resolved.chosen) catalog.loadImdbForTurn(ctx.loadingId, resolved.chosen, ctx.myClear)
   }, [catalog.loadImdbForTurn, commitTurnContext, replaceLoading])
@@ -284,12 +300,11 @@ export function useChatSession({
     ctx: RunContext,
     opts: ExecuteOpts = {},
   ) => {
-    if (isTrackableIntent(intent)) previousRef.current = toPreviousIntent(intent)
+    updatePreviousMemory(intent, Boolean(opts.keepSaved))
     if (intent.action === 'library' || intent.action === 'search') {
       await runWithCatalog(intent, ctx, opts)
       return
     }
-    savedContextRef.current = null
     if (intent.action === 'suggest' && intent.suggestions.length > 0) {
       const initial = intent.suggestions.slice(0, MAX_SUGGESTIONS)
       const suggestionKeys = initial.map((_, idx) => `${ctx.loadingId}:${idx}`)
@@ -302,22 +317,21 @@ export function useChatSession({
       return
     }
     replaceLoading(ctx.loadingId, { id: ctx.loadingId, role: 'assistant', kind: 'unknown' })
-  }, [catalog.enrichSuggestTurn, replaceLoading, runWithCatalog])
+  }, [catalog.enrichSuggestTurn, replaceLoading, runWithCatalog, updatePreviousMemory])
 
-  const ask = useCallback(async (text: string, previous: typeof previousRef.current) => {
+  const ask = useCallback(async (text: string, previous: ChatPrevious | undefined) => {
     const ctx = beginRun('interpreting', text)
     let stage: ChatStage = 'interpreting'
     let retry: ErrorRetry = { retryText: text, retryPrevious: previous }
     try {
       const intent = await interpretChat(text, previous, ctx.controller.signal)
       if (!ctx.stillValid()) return
-      const saved = savedContextRef.current
+      const saved = turnMemoryRef.current.saved
       const userYear = resolveUserYear(intent, yearOriginFromContext(saved), text)
       const reusable = (intent.action === 'library' || intent.action === 'search')
         && canReuseTurnContext(intent, userYear, saved)
         ? saved.resolved
         : undefined
-      if (!reusable) savedContextRef.current = null
       const reused = reusable && saved
         ? applySavedTurnQuery(intent, userYear, saved, text)
         : { intent, userYear }
@@ -328,6 +342,7 @@ export function useChatSession({
       await executeIntent(reused.intent, ctx, {
         resolved: reusable,
         userYear: reused.userYear,
+        keepSaved: Boolean(reusable),
         onResolved: (resolved) => { retry = { ...retry, retryResolved: resolved } },
       })
     } catch (err) {
@@ -337,13 +352,13 @@ export function useChatSession({
     }
   }, [beginRun, executeIntent, finishRun, handleFailure])
 
-  const sendExample = useCallback((text: string) => ask(text, previousRef.current), [ask])
+  const sendExample = useCallback((text: string) => ask(text, turnMemoryRef.current.previous), [ask])
 
   const sendDraft = useCallback(async () => {
     const text = draft.trim()
     if (!text) return
     setDraft('')
-    await ask(text, previousRef.current)
+    await ask(text, turnMemoryRef.current.previous)
   }, [ask, draft])
 
   const runDirectAction = useCallback(async (
