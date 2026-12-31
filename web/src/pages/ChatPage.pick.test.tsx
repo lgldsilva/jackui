@@ -2117,11 +2117,11 @@ describe('ChatPage title picking (PR 3)', () => {
     expect(m.search.mock.calls[0][0]).toBe('Duna')
   })
 
-  it('drops the year on "procure Dune sem o ano" even when the interpreter echoes the saved year', async () => {
+  it('drops the year on "procure Dune sem o ano" typed with the original title', async () => {
     const duna2021 = match({ tmdbId: 438631, title: 'Duna', originalTitle: 'Dune', year: 2021, kind: 'movie' })
     m.interpret
       .mockResolvedValueOnce(intent({ action: 'search', title: 'Duna', year: 2021, kind: 'movie' }))
-      .mockResolvedValueOnce(intent({ action: 'search', title: 'Dune', year: 2021, kind: 'movie' }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Dune', year: 0, kind: 'movie' }))
     m.tmdbTitles.mockResolvedValueOnce([duna2021])
     m.search.mockImplementation(async (query: string) => (
       query === 'Dune'
@@ -2140,12 +2140,31 @@ describe('ChatPage title picking (PR 3)', () => {
     expect(m.search.mock.calls[0][0]).toBe('Dune')
   })
 
+  it('keeps the year when asked not to drop it, so only that film serves', async () => {
+    const y2019 = match({ tmdbId: 420818, title: 'O Rei Leão', originalTitle: 'The Lion King', year: 2019, kind: 'movie' })
+    m.interpret
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'O Rei Leão', year: 2019, kind: 'movie' }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'O Rei Leão', year: 2019, kind: 'movie', resolution: '2160p' }))
+    m.tmdbTitles.mockResolvedValueOnce([y2019])
+    m.search.mockResolvedValue([])
+
+    renderChat()
+    acceptNotice()
+    send('O Rei Leão 2019')
+    await screen.findByText(/no results found in sources for “o rei leão 2019”/i)
+
+    m.search.mockClear()
+    send('e em 4K sem tirar o ano?')
+    await waitFor(() => expect(m.search).toHaveBeenCalled())
+    expect(m.search.mock.calls[0][0]).toBe('O Rei Leão 2019')
+  })
+
   it('allows dropping the year after choosing "Search for what I typed" and keeps it dropped', async () => {
     const d2021Movie = match({ tmdbId: 438631, title: 'Duna', originalTitle: 'Dune', year: 2021, kind: 'movie' })
     const d2021Doc = match({ tmdbId: 999999, title: 'Duna', originalTitle: 'Dune', year: 2021, kind: 'tv' })
     m.interpret
       .mockResolvedValueOnce(intent({ action: 'search', title: 'Duna', year: 2021 }))
-      .mockResolvedValueOnce(intent({ action: 'search', title: 'Duna', year: 2021 }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Duna', year: 0 }))
       .mockResolvedValueOnce(intent({ action: 'search', title: 'Duna', year: 0, resolution: '2160p' }))
     m.tmdbTitles.mockResolvedValueOnce([d2021Movie, d2021Doc])
     m.search.mockImplementation(async (query: string) => (

@@ -117,13 +117,6 @@ export function canReuseTurnContext(
 }
 
 const YEAR_WORD_RE = /\b(?:ano|year)\b/
-// "sem o ano", "tira o ano", "sem filtrar pelo ano"; not "não tira o ano".
-const DROP_YEAR_RE = /(\b(?:nao|not|dont|don t) )?\b(?:sem|tir(?:a|e|ar)|remov(?:a|e|er)|ignor(?:a|e|ar)|esque(?:ca|ce|cer)|qualquer|without|any|drop|ignore)(?: (?:o|esse|este|de|do|pelo|por|filtr(?:o|ar)|restring(?:ir)?|restricao|the|that|this|by|filter(?:ing)?))* (?:ano|year)\b/
-
-function asksToDropYear(message: string): boolean {
-  const asked = DROP_YEAR_RE.exec(message)
-  return asked !== null && !asked[1]
-}
 
 function mentionsNormalizedTitle(message: string | undefined, title: string): boolean {
   if (!message) return false
@@ -156,9 +149,9 @@ function resolveReusedYear(
     || (saved.catalogYear > 0 && intentYear === saved.catalogYear)
   if (!isKnownOrEmpty) return userYear
   const message = normalizeText(userMessage ?? '')
-  if (asksToDropYear(message)) return 0
   const aboutYear = YEAR_WORD_RE.test(message)
-  // A year only repeated is the one asked for before, never the catalog's own.
+  // The interpreter answers 0 when told to drop the year. One it repeats is the
+  // year asked for before, not the catalog's own.
   if (intentYear > 0) return saved.userYear || (aboutYear ? intentYear : 0)
   // No year: a decision when the message is about the title or the year, an
   // omission when it only filters ("e em 4K?").
