@@ -38,7 +38,11 @@ function normalizeNumberToken(token: string): string {
 export function normalizeText(value: string): string {
   return stripAccents(value)
     .toLowerCase()
+    .replace(/['’]/g, '')
     .replace(/[^a-z0-9]+/g, ' ')
+    // The apostrophe left out or turned into a separator: Schindler.s, Don.t, L.A.
+    .replace(/(?<=[a-z]) ([st])(?= |$)/g, '$1')
+    .replace(/(?<=^| )([ld]) (?=[aeiouh])/g, '$1')
     .trim()
 }
 

@@ -20,6 +20,8 @@ const SE_TOKEN_RE = /(?:^|[^a-z0-9])(?:s\d{1,3}(?:[._\s-]*e\d{1,3})+(?:-\s*e?\d{
 const YEAR_RE = /(?:^|[^a-z0-9])(18[89]\d|19\d{2}|20\d{2})(?=$|[^a-z0-9])/g
 const SE_CHAIN_RE = /(?:^|[^a-z0-9])s(\d{1,3})[\s-]*(e\d{1,3}(?:\s*e\d{1,3})*)(?:-e?(\d{1,3})(?=$|[^a-z0-9]))?(?=$|[^a-z0-9])/gi
 const CROSS_RE = /(?:^|[^a-z0-9])(\d{1,2})x(\d{1,3})(?=$|[^a-z0-9])/gi
+// An episode with no season: "Naruto - 05", "EP05", "Episódio 5".
+const LONE_EPISODE_RE = /(?:\s-\s*|\b(?:e|ep|episodio|episode)\s?)(\d{1,3})(?=$|[^a-z0-9])/i
 const SEASON_RE = /\bs(\d{1,3})\b|\b(?:season|temporada)\s*(\d{1,3})\b/gi
 // "2nd season", "2ª temporada"
 const ORDINAL_SEASON_RE = /\b(\d{1,2})\s*(?:[aªº°]|st|nd|rd|th)?\s+(?:season|temporada)\b/gi
@@ -154,12 +156,28 @@ function extractSeasons(name: string): number[] {
   return [...seasons]
 }
 
+function packFit(name: string, season: number): LibraryFit {
+  const seasons = extractSeasons(name)
+  return season <= 0 || seasons.length === 0 || seasons.includes(season) ? 'maybe' : 'no'
+}
+
+function seasonFit(name: string, season: number): LibraryFit {
+  if (season <= 0) return 'yes'
+  const seasons = extractSeasons(name)
+  if (seasons.length === 0) return 'maybe'
+  return seasons.includes(season) ? 'yes' : 'no'
+}
+
 function seasonEpisodeFit(name: string, season: number, episode: number): LibraryFit {
-  if (episode <= 0) return season <= 0 || extractSeasons(name).includes(season) ? 'yes' : 'no'
+  if (episode <= 0) return seasonFit(name, season)
   const pairs = extractSeasonEpisodes(name)
-  // Without a season, a name that states no episode may be the pack it is in.
-  if (season <= 0 && pairs.length === 0) return 'maybe'
-  return pairs.some(p => p.episode === episode && (season <= 0 || p.season === season)) ? 'yes' : 'no'
+  if (pairs.length > 0) {
+    return pairs.some(p => p.episode === episode && (season <= 0 || p.season === season)) ? 'yes' : 'no'
+  }
+  const lone = LONE_EPISODE_RE.exec(stripAccents(normalizeSeparators(name, true)))
+  if (lone && Number(lone[1]) !== episode) return 'no'
+  // A name that states no episode may be the pack it is in.
+  return lone && season <= 0 ? 'yes' : packFit(name, season)
 }
 
 // Everything that is not the title: replaced by a blank, or by a mark that
@@ -180,7 +198,7 @@ function matchTargetTokens(phrase: string): string[] {
 }
 
 const PREFIX_RE = /^(?:\s*(?:\[[^\]]*\]|\([^)]*\)|www\.[\w-]+(?:\.[a-z]{2,4}){1,2}(?![a-z]))[\s._-]*)+/i
-const TITLE_END_RE = /[|[(]|(?:^|[^a-z0-9])(?:18[89]\d|19\d{2}|20\d{2}|\d{1,2}\s?(?:[aªº°]|st|nd|rd|th)?\s(?:temporada|season)|(?:temporada|season)s?\s?\d*|complet[ao]|dual|dub(?:lado|bed)?|leg(?:endado)?|nacional|multi|blu-?ray|b[dr]rip|web(?:-?dl|-?rip)?|hdtv|hdrip|dvd(?:rip)?|remux|remaster(?:ed|izado)?|extended|unrated|imax|uhd|hdr|mkv|mp4|avi|m4v|ts|webm)(?=$|[^a-z0-9])|\s-\s*\d{2,4}(?!\d)/i
+const TITLE_END_RE = /[|[(]|(?:^|[^a-z0-9])(?:18[89]\d|19\d{2}|20\d{2}|\d{1,2}\s?(?:[aªº°]|st|nd|rd|th)?\s(?:temporada|season)|(?:temporada|season)s?\s?\d*|ep(?:is[oó]dio|isode)?\s?\d{1,3}|complet[ao]|dual|dub(?:lado|bed)?|leg(?:endado)?|nacional|multi|blu-?ray|b[dr]rip|web(?:-?dl|-?rip)?|hdtv|hdrip|dvd(?:rip)?|remux|remaster(?:ed|izado)?|extended|unrated|imax|uhd|hdr|mkv|mp4|avi|m4v|ts|webm)(?=$|[^a-z0-9])|\s-\s*\d{2,4}(?!\d)/i
 
 const withoutPrefix = (name: string) => name.replace(PREFIX_RE, '')
 
@@ -212,9 +230,9 @@ function phraseMatches(phrase: string, name: string): boolean {
 }
 
 // Files that come with a film but are not the film.
-const EXTRA_FILE_RE = /\.(?:srt|ass|ssa|vtt|sub|idx|sup|nfo|txt|jpe?g|png|url|mp3|m4a|ogg|wav|wma|alac|mka)$/i
+const EXTRA_FILE_RE = /\.(?:srt|ass|ssa|vtt|sub|idx|sup|nfo|txt|jpe?g|png|webp|gif|bmp|url)$/i
 // A lone track, or the folder of a film named after its audio.
-const AUDIO_ENDING_RE = /\.(?:e?ac3|dts|aac|flac|opus)$/i
+const AUDIO_ENDING_RE = /\.(?:e?ac3|dts|aac|flac|opus|mp3|m4a|ogg|wav|wma|alac|mka)$/i
 const EXTRA_WORD_RE = /\b(?:trailers?|teasers?|samples?|amostra|featurettes?)\b/i
 const BONUS_WORD_RE = /\b(?:extras?|bonus|behind the scenes|deleted scenes|making of|interviews?|gag reel|outtakes?)\b/i
 

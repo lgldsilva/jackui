@@ -264,7 +264,17 @@ describe('trailers, samples and lone audio', () => {
     ['Duna', 2021, 'Duna (2021)-trailer.mp4', 'no'],
     ['Duna', 2021, 'Duna.2021.1080p.sample.mkv', 'no'],
     ['Duna', 2021, 'Duna_2021_Sample.mkv', 'no'],
-    ['Duna', 2021, 'Duna.2021.mp3', 'no'],
+    ['Duna', 2021, 'Duna.2021.mp3', 'maybe'],
+    ['Duna', 2021, 'Duna.2021.mka', 'maybe'],
+    ['Duna', 2021, 'Duna (2021)-poster.webp', 'no'],
+    ["Schindler's List", 1993, 'Schindlers.List.1993.1080p.mkv', 'yes'],
+    ["Schindler's List", 1993, "Schindler's.List.1993.1080p.mkv", 'yes'],
+    ['Schindler’s List', 1993, 'Schindler.s.List.1993.1080p.mkv', 'yes'],
+    ["Grey's Anatomy", 2005, 'Greys.Anatomy.2005.S01E01.mkv', 'yes'],
+    ["Don't Look Up", 2021, 'Dont.Look.Up.2021.1080p.mkv', 'yes'],
+    ["L'Avventura", 1960, 'L.Avventura.1960.mkv', 'yes'],
+    ['L.A. Confidential', 1997, 'LA.Confidential.1997.mkv', 'yes'],
+    ["Schindler's List", 1993, 'The.List.1993.mkv', 'no'],
     ['Duna', 2021, 'Duna.2021.pt-BR.ac3', 'maybe'],
     ['Duna', 2021, 'Duna.2021.Making.Of.mkv', 'maybe'],
     ['Duna', 2021, 'Duna.2021.Extras.1080p.mkv', 'maybe'],
@@ -275,5 +285,24 @@ describe('trailers, samples and lone audio', () => {
     ['9-1-1', 2018, '9-1-1.2018.S01E01.DDP5.1.mkv', 'yes'],
   ])('%s (%i) in %s: %s', (title, year, name, fit) => {
     expect(libraryFit(name, { title, aliases: [], year, season: 0, episode: 0 })).toBe(fit)
+  })
+})
+
+describe('an episode against packs and other seasons', () => {
+  it.each([
+    ['Chernobyl.2019.S01.1080p', 1, 3, 'maybe'],
+    ['Chernobyl.2019.S01-S10.1080p', 5, 3, 'maybe'],
+    ['Chernobyl.2019.S02.1080p', 1, 3, 'no'],
+    ['Chernobyl.2019.S01E01.mkv', 1, 3, 'no'],
+    ['Chernobyl.2019.S05E03.mkv', 0, 3, 'yes'],
+    ['Chernobyl.2019.1080p', 1, 0, 'maybe'],
+    ['Chernobyl.2019.1080p', 1, 3, 'maybe'],
+    ['Chernobyl - 03 [720p].mkv', 0, 3, 'yes'],
+    ['Chernobyl - 03 [720p].mkv', 1, 3, 'maybe'],
+    ['Chernobyl - 05 [720p].mkv', 0, 3, 'no'],
+    ['Chernobyl Episódio 3.mkv', 0, 3, 'yes'],
+    ['Chernobyl.EP05.mkv', 1, 3, 'no'],
+  ])('%s, season %i episode %i: %s', (name, season, episode, fit) => {
+    expect(libraryFit(name, { title: 'Chernobyl', aliases: [], year: 2019, season, episode })).toBe(fit)
   })
 })
