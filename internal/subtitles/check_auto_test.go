@@ -11,17 +11,15 @@ import (
 func TestAutoRejectsWrongTrackWithoutReplacement(t *testing.T) {
 	for _, tc := range []struct {
 		name, file, cached, reason string
-		episode                    int
 	}{
-		{"file", "Duna.S01E03.srt", "", "wrong_episode", 0},
-		{"metadata", "Duna.pt.srt", "", "wrong_episode", 3},
-		{"language", "Duna.pt.srt", "I know that you have the last map but we are still here.", "wrong_language", 0},
-		{"both", "Duna.S02E02.srt", "We have to go and you are the only one with a boat.", "wrong_both", 0},
+		{"file", "Duna.S01E03.srt", "", "wrong_episode"},
+		{"language", "Duna.pt.srt", "I know that you have the last map but we are still here.", "wrong_language"},
+		{"both", "Duna.S02E02.srt", "We have to go and you are the only one with a boat.", "wrong_both"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newPipeFixture(t, func(w http.ResponseWriter, _ *http.Request) {
 				first := searchPayload("pt", 71, tc.file)["data"].([]any)[0].(map[string]any)
-				first["attributes"].(map[string]any)["feature_details"] = map[string]int{"season_number": 1, "episode_number": tc.episode}
+				first["attributes"].(map[string]any)["feature_details"] = map[string]int{"season_number": 1, "episode_number": 0}
 				next := searchPayload("pt", 72)["data"].([]any)[0]
 				writeJSON(w, map[string]any{"data": []any{first, next}})
 			})

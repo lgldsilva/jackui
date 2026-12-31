@@ -51,8 +51,8 @@ func TestCheckAmbiguousEpisodeVetoesMetadata(t *testing.T) {
 	}
 	for _, name := range []string{"Anime.pt.srt", "Anime.5.1x264.srt", "Anime.1920x1080.srt", "Anime.x264.srt", "Anime Season 2 E.srt", "Anime.2024.srt"} {
 		target := CheckTarget{Video: "Anime.S02E01.mkv", FileName: name, Season: 1, Episode: 13}
-		if got := Check(text, target); got.Video != "other" {
-			t.Errorf("absent episode %q got %q, want other", name, got.Video)
+		if got := Check(text, target); got.Video != unknown {
+			t.Errorf("absent episode %q got %q, want unknown", name, got.Video)
 		}
 	}
 }

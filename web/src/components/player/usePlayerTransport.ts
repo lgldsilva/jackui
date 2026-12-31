@@ -42,6 +42,9 @@ export function usePlayerTransport(deps: {
   fileTypeFilter: FileType
   fileSortBySize: boolean
   fileSizeDesc: boolean
+  playbackFailed: boolean
+  sessionFailed: boolean
+  retryCurrent: () => void
   resetForFile: (idx: number, passive?: boolean) => void
   setCurrentTime: Setter<number>
   setDuration: Setter<number>
@@ -78,6 +81,10 @@ export function usePlayerTransport(deps: {
 
   const playFile = (idx: number) => {
     if (idx < 0) return
+    if (!audioMode && idx === selectedFile) {
+      if (deps.playbackFailed || deps.sessionFailed) deps.retryCurrent()
+      return
+    }
     resetForFile(idx)
   }
 

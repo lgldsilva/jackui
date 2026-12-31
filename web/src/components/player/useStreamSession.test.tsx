@@ -6,6 +6,7 @@
 // while the hash it was started for is still the current one.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, renderHook } from '@testing-library/react'
+import { api, clearMediaToken, fetchMediaToken } from '../../api/http'
 import { useStreamSession } from './useStreamSession'
 import type { SearchResult, TorrentInfo, TranscodeCapabilities } from '../../api/client'
 
@@ -17,12 +18,14 @@ const mocks = vi.hoisted(() => ({
   streamViewerClose: vi.fn(),
   subtitlesEnabled: vi.fn(),
   fetchMediaToken: vi.fn(),
-  mediaTokenRenewalPending: vi.fn(() => false),
+  postToken: vi.fn(),
   transcodeCapabilities: vi.fn(),
   pickTorrentSource: vi.fn((r: { magnetUri?: string; link?: string }) => r.magnetUri || r.link || ''),
 }))
 
-vi.mock('../../api/client', () => ({
+vi.mock('../../lib/incognito', () => ({ isIncognito: () => false }))
+vi.mock('../../api/client', async () => ({
+  ...await import('../../api/http'),
   api: { get: vi.fn(), post: vi.fn() },
   streamAdd: mocks.streamAdd,
   streamMetadata: mocks.streamMetadata,
@@ -31,7 +34,6 @@ vi.mock('../../api/client', () => ({
   streamViewerClose: mocks.streamViewerClose,
   subtitlesEnabled: mocks.subtitlesEnabled,
   fetchMediaToken: mocks.fetchMediaToken,
-  mediaTokenRenewalPending: mocks.mediaTokenRenewalPending,
   transcodeCapabilities: mocks.transcodeCapabilities,
   pickTorrentSource: mocks.pickTorrentSource,
   isLocalHash: (h: string) => h.startsWith('local-'),
@@ -112,14 +114,21 @@ function makeDeps(): Deps {
   }
 }
 
+function validToken() {
+  return 'header.' + btoa(JSON.stringify({ exp: Date.now() / 1000 + 3600 })) + '.sig'
+}
+
 beforeEach(() => {
   vi.useFakeTimers()
-  mocks.mediaTokenRenewalPending.mockReset().mockReturnValue(false)
+  vi.setSystemTime(Date.UTC(2026, 0, 1))
+  clearMediaToken()
+  mocks.postToken.mockReset().mockResolvedValue({ data: { token: validToken() } })
+  vi.spyOn(api, 'post').mockImplementation(mocks.postToken)
   mocks.streamMetadata.mockResolvedValue(null)
   mocks.streamViewerOpen.mockResolvedValue(undefined)
   mocks.streamViewerClose.mockResolvedValue(undefined)
   mocks.subtitlesEnabled.mockResolvedValue(false)
-  mocks.fetchMediaToken.mockResolvedValue('media-token')
+  mocks.fetchMediaToken.mockReset().mockImplementation(fetchMediaToken)
   mocks.transcodeCapabilities.mockResolvedValue({})
 })
 
@@ -193,14 +202,11 @@ describe('useStreamSession — progress poll staleness guard', () => {
   })
 })
 
-// T1.6: when the cached media token is about to expire, the renewal POST is
-// pending — the effect must clear the token synchronously, before the POST
-// resolves, so a freshly mounted <video src> is never built with the old
-// (nearly expired) token only to be swapped a moment later mid-playback.
+// With no cached credential and no outgoing item, clear the player token
+// synchronously so a new media element cannot start with a stale URL.
 it('clears the media token synchronously when a renewal is pending', async () => {
-  mocks.mediaTokenRenewalPending.mockReturnValue(true)
   let resolveToken: (t: string) => void = () => {}
-  mocks.fetchMediaToken.mockImplementationOnce(() => new Promise<string>(res => { resolveToken = res }))
+  mocks.postToken.mockImplementationOnce(() => new Promise<string>(res => { resolveToken = res }).then(token => ({ data: { token } })))
   const deps = makeDeps()
   renderHook((d: Deps) => useStreamSession(d), { initialProps: { ...deps, result: makeResult(HASH_A) } })
   // The POST is still in flight, yet the old token is already dropped.
@@ -210,12 +216,14 @@ it('clears the media token synchronously when a renewal is pending', async () =>
 })
 
 it('keeps the cached media token when no renewal is pending', async () => {
-  mocks.fetchMediaToken.mockResolvedValue('cached-token')
+  const cached = await fetchMediaToken()
+  mocks.postToken.mockClear()
   const deps = makeDeps()
   renderHook((d: Deps) => useStreamSession(d), { initialProps: { ...deps, result: makeResult(HASH_A) } })
   await flushMicrotasks()
   expect(deps.setMediaToken).toHaveBeenCalledTimes(1)
-  expect(deps.setMediaToken).toHaveBeenCalledWith('cached-token')
+  expect(deps.setMediaToken).toHaveBeenCalledWith(cached)
+  expect(mocks.postToken).not.toHaveBeenCalled()
 })
 
 it('stops progress polling when a torrent reaches completion', async () => {
@@ -293,7 +301,7 @@ describe('useStreamSession — viewer lease', () => {
     const { rerender } = renderHook((d: Deps) => useStreamSession(d), { initialProps: { ...deps, result: makeResult(HASH_A) } })
     await flushMicrotasks()
     expect(mocks.streamViewerOpen).toHaveBeenCalledWith(HASH_A, expect.any(String))
-    // everReadyRef needs a rerender with `info` set (selectedFile defaults to 0).
+    // Render A with a selected file so the next switch holds it on screen.
     rerender({ ...deps, result: makeResult(HASH_A), info: torrent(HASH_A, 0.5) })
     await flushMicrotasks()
 
@@ -358,7 +366,7 @@ describe('useStreamSession — viewer lease', () => {
     const { rerender } = renderHook((d: Deps) => useStreamSession(d), { initialProps: { ...deps, result: makeResult(HASH_A) } })
     await flushMicrotasks()
     expect(mocks.streamViewerOpen).toHaveBeenCalledWith(HASH_A, expect.any(String))
-    // everReadyRef needs a rerender with `info` set (selectedFile defaults to 0).
+    // Render A with a selected file so the next switch holds it on screen.
     rerender({ ...deps, result: makeResult(HASH_A), info: torrent(HASH_A, 0.5) })
     await flushMicrotasks()
 
@@ -400,7 +408,7 @@ describe('useStreamSession — viewer lease', () => {
     const { rerender } = renderHook((d: Deps) => useStreamSession(d), { initialProps: { ...deps, result: makeResult(HASH_A) } })
     await flushMicrotasks()
     expect(mocks.streamViewerOpen).toHaveBeenCalledWith(HASH_A, expect.any(String))
-    // everReadyRef needs a rerender with `info` set (selectedFile defaults to 0).
+    // Render A with a selected file so the next switch holds it on screen.
     rerender({ ...deps, result: makeResult(HASH_A), info: torrent(HASH_A, 0.5) })
     await flushMicrotasks()
 
@@ -466,7 +474,7 @@ describe('useStreamSession — viewer lease', () => {
     const { rerender } = renderHook((d: Deps) => useStreamSession(d), { initialProps: { ...deps, result: makeResult(HASH_A) } })
     await flushMicrotasks()
     expect(mocks.streamViewerOpen).toHaveBeenCalledWith(HASH_A, expect.any(String))
-    // everReadyRef needs a rerender with `info` set (selectedFile defaults to 0).
+    // Render A with a selected file so the next switch holds it on screen.
     rerender({ ...deps, result: makeResult(HASH_A), info: torrent(HASH_A, 0.5) })
     await flushMicrotasks()
 
@@ -500,7 +508,7 @@ describe('useStreamSession — viewer lease', () => {
     const { rerender } = renderHook((d: Deps) => useStreamSession(d), { initialProps: { ...deps, result: makeResult(HASH_A) } })
     await flushMicrotasks()
     expect(mocks.streamViewerOpen).toHaveBeenCalledWith(HASH_A, expect.any(String))
-    // everReadyRef needs a rerender with `info` set (selectedFile defaults to 0).
+    // Render A with a selected file so the next switch holds it on screen.
     rerender({ ...deps, result: makeResult(HASH_A), info: torrent(HASH_A, 0.5) })
     await flushMicrotasks()
 
@@ -551,4 +559,133 @@ describe('useStreamSession — viewer lease', () => {
     expect(mocks.streamViewerOpen).toHaveBeenCalledTimes(1)
     expect(mocks.streamViewerClose).toHaveBeenCalledTimes(1)
   })
+})
+
+function album(hash: string, trackCount = 6, primaryFile = 0): TorrentInfo {
+  const files = Array.from({ length: trackCount }, (_, index) => ({
+    index,
+    path: `Track ${index + 1}.mp3`,
+    size: 1000,
+    downloaded: 1000,
+    progress: 1,
+    isVideo: false,
+    isAudio: true,
+    priority: 'normal' as const,
+  }))
+  return { ...torrent(hash, 1), files, primaryFile }
+}
+
+describe('useStreamSession — retry after failed streamAdd', () => {
+  beforeEach(() => {
+    mocks.streamAdd.mockClear()
+    mocks.fetchMediaToken.mockClear()
+    mocks.streamMetadata.mockReset().mockResolvedValue(null)
+  })
+
+  it.each([
+    { label: 'primary file when initialFileIndex is omitted', initialFileIndex: undefined, expected: 0 },
+    { label: 'initialFileIndex when specified', initialFileIndex: 2, expected: 2 },
+  ])('retries B with $label instead of A track 4 and preserves the valid token', async ({ initialFileIndex, expected }) => {
+    const albumA = album(HASH_A, 6, 0)
+    const albumB = album(HASH_B, 6, 0)
+    const deps = makeDeps()
+    mocks.streamAdd.mockResolvedValueOnce(albumA)
+    const { rerender, result } = renderHook((d: Deps) => useStreamSession(d), {
+      initialProps: { ...deps, result: makeResult(HASH_A), info: null, selectedFile: -1 } as Deps,
+    })
+    await flushMicrotasks()
+    rerender({ ...deps, result: makeResult(HASH_A), info: albumA, selectedFile: 4 })
+    await flushMicrotasks()
+
+    mocks.streamAdd.mockRejectedValueOnce({ message: 'B failed' })
+    rerender({ ...deps, result: makeResult(HASH_B), info: albumA, selectedFile: 4, initialFileIndex })
+    await flushMicrotasks()
+    expect(deps.setError).toHaveBeenCalledWith('B failed')
+
+    vi.mocked(deps.setMediaToken).mockClear()
+    vi.mocked(deps.setSelectedFile).mockClear()
+    mocks.fetchMediaToken.mockClear()
+    mocks.postToken.mockClear()
+    mocks.streamAdd.mockResolvedValueOnce(albumB)
+
+    act(() => { result.current.retrySession() })
+    await flushMicrotasks()
+
+    expect(deps.setMediaToken).not.toHaveBeenCalled()
+    expect(mocks.fetchMediaToken).toHaveBeenCalledTimes(1)
+    expect(mocks.postToken).not.toHaveBeenCalled()
+    expect(deps.setSelectedFile).toHaveBeenCalledWith(expected)
+  })
+
+  it('asks for another token when the one it holds expired before the retry', async () => {
+    const deps = makeDeps()
+    mocks.streamAdd.mockRejectedValueOnce({ message: 'B failed' })
+    const { result } = renderHook((d: Deps) => useStreamSession(d), {
+      initialProps: { ...deps, result: makeResult(HASH_B), info: null, selectedFile: -1 } as Deps,
+    })
+    await flushMicrotasks()
+
+    vi.mocked(deps.setMediaToken).mockClear()
+    vi.setSystemTime(Date.now() + 61 * 60_000)
+    mocks.postToken.mockResolvedValueOnce({ data: { token: 'renewed-token' } })
+    mocks.streamAdd.mockResolvedValueOnce(album(HASH_B, 6, 0))
+    act(() => { result.current.retrySession() })
+    await flushMicrotasks()
+
+    expect(vi.mocked(deps.setMediaToken).mock.calls).toEqual(expect.arrayContaining([[''], ['renewed-token']]))
+    expect(deps.setMediaToken).toHaveBeenLastCalledWith('renewed-token')
+  })
+
+  it('reuses selectedFile when retrying B whose metadata already matches B and keeps the valid token', async () => {
+    const albumB = album(HASH_B, 6, 0)
+    const deps = makeDeps()
+    mocks.streamMetadata.mockResolvedValueOnce(albumB)
+    mocks.streamAdd.mockRejectedValueOnce({ message: 'B failed' })
+    const { rerender, result } = renderHook((d: Deps) => useStreamSession(d), {
+      initialProps: { ...deps, result: makeResult(HASH_B), info: null, selectedFile: -1, initialFileIndex: 1 } as Deps,
+    })
+    await flushMicrotasks()
+    rerender({ ...deps, result: makeResult(HASH_B), info: albumB, selectedFile: 3, initialFileIndex: 1 })
+    await flushMicrotasks()
+
+    vi.mocked(deps.setMediaToken).mockClear()
+    vi.mocked(deps.setSelectedFile).mockClear()
+    mocks.fetchMediaToken.mockClear()
+    mocks.postToken.mockClear()
+    mocks.streamAdd.mockResolvedValueOnce(albumB)
+
+    act(() => { result.current.retrySession() })
+    await flushMicrotasks()
+
+    expect(deps.setMediaToken).not.toHaveBeenCalled()
+    expect(mocks.fetchMediaToken).toHaveBeenCalledTimes(1)
+    expect(mocks.postToken).not.toHaveBeenCalled()
+    expect(deps.setSelectedFile).toHaveBeenCalledWith(3)
+  })
+})
+
+it('keeps the selected file and private request when switching the same torrent to video with a fresh token', async () => {
+  const deps = { ...makeDeps(), privatePlayback: true, result: makeResult(HASH_A), initialFileIndex: 1 }
+  const info = album(HASH_A)
+  mocks.streamAdd.mockResolvedValue(info)
+  mocks.streamViewerOpen.mockClear()
+  mocks.streamViewerClose.mockClear()
+  const { rerender } = renderHook((d: Deps) => useStreamSession(d), { initialProps: deps as Deps })
+  await flushMicrotasks()
+  rerender({ ...deps, info, selectedFile: 3 })
+  await flushMicrotasks()
+
+  mocks.postToken.mockResolvedValueOnce({ data: { token: 'fresh-video' } })
+  rerender({ ...deps, info, selectedFile: 3, audioMode: false })
+  await flushMicrotasks()
+
+  expect(mocks.streamAdd).toHaveBeenLastCalledWith(deps.result.magnetUri, 'video', HASH_A, true)
+  expect(mocks.fetchMediaToken).toHaveBeenLastCalledWith({ fresh: true })
+  expect(deps.setMediaToken).toHaveBeenLastCalledWith('fresh-video')
+  const update = vi.mocked(deps.setSelectedFile).mock.lastCall?.[0]
+  if (typeof update !== 'function') throw new Error('Expected a selection updater')
+  expect(update(3)).toBe(3)
+  expect(update(-1)).toBe(1)
+  expect(mocks.streamViewerOpen).toHaveBeenCalledTimes(1)
+  expect(mocks.streamViewerClose).not.toHaveBeenCalled()
 })

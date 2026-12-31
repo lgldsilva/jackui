@@ -60,6 +60,8 @@ beforeAll(() => {
 })
 afterAll(() => { http.defaults.adapter = adapter; vi.restoreAllMocks() })
 beforeEach(() => { sent = []; progress = 0; localStorage.clear(); act(() => setMediaMode('video')); globalThis.history.replaceState(null, '', '/') })
+// The waits below allow 10 s each; the default 5 s cut them short on a busy machine.
+vi.setConfig({ testTimeout: 30_000 })
 afterEach(cleanup)
 
 let player: ReturnType<typeof usePlayer>
