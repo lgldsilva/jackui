@@ -117,7 +117,16 @@ export function canReuseTurnContext(
 }
 
 // Years given without the four digits, as in statedYear (internal/ai).
-const YEAR_WORD_RE = /\b(?:ano|year|decadas?|decades?|anos atras|years ago)\b/
+const RELATIVE_YEAR_RES = [
+  /\b(?:ano|year|decadas?|decades?|years ago)\b/,
+  /\banos (?:atras|\d0|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa)\b/,
+  /\b\d0 ?s\b/,
+]
+
+function hasRelativeYear(message: string): boolean {
+  const text = normalizeText(message)
+  return RELATIVE_YEAR_RES.some((re) => re.test(text))
+}
 
 function writesYear(message: string, year: number): boolean {
   if (extractYears(message).includes(year)) return true
@@ -144,7 +153,7 @@ function resolveReusedYear(
   if (writesYear(userMessage, intentYear)) return intentYear
   const repeated = intentYear === saved.userYear || intentYear === saved.catalogYear
   if (!repeated) return userYear
-  return saved.userYear || (YEAR_WORD_RE.test(normalizeText(userMessage)) ? intentYear : 0)
+  return saved.userYear || (hasRelativeYear(userMessage) ? intentYear : 0)
 }
 
 /** Restores the original requestTitle and userYear for filter-only continuations,

@@ -1740,6 +1740,8 @@ describe('ChatPage title picking (PR 3)', () => {
 
   it.each([
     'procura Fight Club de 99', "procura Fight Club '99", 'procura Fight Club de 5 anos atrás', 'procura Fight Club da mesma década',
+    'procura Fight Club dos anos 90', 'procura Fight Club dos anos noventa', 'procura Fight Club 90s', "procura Fight Club 90's",
+    'procura Fight Club do ano passado', 'procura Fight Club from the nineties decade', 'procura Fight Club from 20 years ago',
   ])('keeps a year written another way in the follow-up: %s', async (followUp) => {
     const film = match({ tmdbId: 550, title: 'Clube da Luta', originalTitle: 'Fight Club', year: 1999, kind: 'movie' })
     m.interpret
