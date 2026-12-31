@@ -514,6 +514,8 @@ describe('a second number that looks like a year', () => {
     ['Blade Runner', 0, 'Blade.Runner.2049.2017.1080p.mkv', 'maybe'],
     ['Blade Runner', 0, 'Blade.Runner.2049.1080p.mkv', 'maybe'],
     ['Blade Runner', 0, 'Blade Runner 2049 - 2017.mkv', 'maybe'],
+    ['Blade Runner', 0, 'Blade Runner 2049 - 2160p.mkv', 'maybe'],
+    ['Wonder Woman', 0, 'Wonder Woman 1984 - 2020.mkv', 'maybe'],
     ['Blade Runner', 0, 'Blade.Runner.1982.1080p.mkv', 'yes'],
     ['Blade Runner 2049', 0, 'Blade.Runner.2049.2017.1080p.mkv', 'yes'],
     ['Blade Runner 2049', 2017, 'Blade.Runner.2049.2017.1080p.mkv', 'yes'],

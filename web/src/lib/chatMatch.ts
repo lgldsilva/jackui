@@ -141,12 +141,14 @@ function phraseMatches(phrase: string, name: string): boolean {
 }
 
 // "Blade.Runner.2049.2017": a year still to come, or one of two, may be part of
-// another film's title. "1994-2004" are the years of a series.
+// another film's title. "1994-2004" next to a season are the years of a series.
+const SERIES_WORD_RE = /\b(?:s\d|season|temporada|complet)/i
 function hasOddYear(name: string, phrases: readonly string[]): boolean {
-  const plain = name.replace(/(\d{4}) ?[-–] ?(\d{4})/g, (range, from, to) => (Number(from) < Number(to) ? ' ' : range))
-  const extra = phrases.map(p => extractYears(plain, extractYears(p)))
-    .reduce((least, years) => (years.length < least.length ? years : least))
-  return new Set(extra).size > 1 || extra.some(year => year > new Date().getFullYear() + 1)
+  const plain = SERIES_WORD_RE.test(name) ? name.replace(/\d{4} ?[-–] ?\d{4}/g, ' ') : name
+  return phrases.every((p) => {
+    const extra = extractYears(plain, extractYears(p))
+    return new Set(extra).size > 1 || extra.some(year => year > new Date().getFullYear() + 1)
+  })
 }
 
 // Files that come with a film but are not the film.

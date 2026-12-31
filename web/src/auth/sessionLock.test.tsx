@@ -470,6 +470,8 @@ describe('AuthProvider cross-tab & lock coordination', () => {
       expect(await findByText('alice')).toBeInTheDocument()
       receiveMagnet('magnet:?xt=urn:btih:' + 'a'.repeat(40))
       const mountsBefore = mounts
+      const folders = ['jackui:lastSavePath', 'jackui:recentSavePaths', 'jackui:lastClientId']
+      folders.forEach(key => localStorage.setItem(key, JSON.stringify('/alice/private')))
 
       localStorage.setItem('jackui:auth.access', JSON.stringify('token-b'))
       localStorage.setItem('jackui:auth.epoch', JSON.stringify('epoch-bob'))
@@ -479,6 +481,7 @@ describe('AuthProvider cross-tab & lock coordination', () => {
 
       expect(await findByText('bob')).toBeInTheDocument()
       expect(mounts).toBeGreaterThan(mountsBefore)
+      expect(folders.map(key => localStorage.getItem(key))).toEqual([null, null, null])
       expect(takeIncoming()).toEqual([])
       expect(sessionStorage.getItem('jackui.incomingMagnets')).toBeNull()
     } finally {
