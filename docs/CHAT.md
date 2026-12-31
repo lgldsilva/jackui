@@ -14,8 +14,15 @@ hash ou caminho é enviado ao provedor de IA durante a interpretação.
 |---|---|---|
 | `JACKUI_CHAT_ENABLED` | desligado | `1`/`true` ativa o recurso no nó |
 | `JACKUI_AUTH_ENABLED` | conforme servidor | Precisa estar ligada; sem autenticação o chat fica em 404 |
+| `JACKUI_CHAT_AI_BASE_URL` | vazio | Provedor só do chat, compatível com OpenAI (termina em `/v1`) |
+| `JACKUI_CHAT_AI_MODEL` | vazio | Modelo desse provedor; obrigatório junto com a URL |
+| `JACKUI_CHAT_AI_API_KEY` | vazio | Chave desse provedor, se ele exigir |
 
-Além da flag e da autenticação, o nó precisa de ao menos **um slot classificado
+Com provedor próprio, o chat usa **só ele**: sem resposta, dá erro, e o texto nunca
+vai para a cadeia de títulos. URL inválida ou modelo faltando desligam o chat. O
+custo é o que esse provedor cobrar.
+
+Sem provedor próprio, além da flag e da autenticação, o nó precisa de ao menos **um slot classificado
 como `Free`** na cadeia de IA (`internal/ai`): provedores em `freeTierProviders`
 (`ollama`, `groq`), modelos da lista gratuita do Google ou IDs terminados em
 `:free` / `-free`. Slots pagos ou de custo desconhecido nunca são chamados.
