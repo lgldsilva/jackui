@@ -292,11 +292,19 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
       const infoHash = result.infoHash || canonicalInfoHash(result.infoHash, magnet)
       const linked = await linkMatchesForPlan({
         dedup, hasFileList: !!files, wanted: [...selectedFiles], infoHash, magnet, name: result.title, session,
-        formatLinkError: (count, errors) => t('downloads.dedup.linkFailed', {
+        formatLinkError: (count, errors, requeued) => t(requeued ? 'downloads.dedup.linkFailed' : 'downloads.dedup.linkFailedRetry', {
           count, errors: errors.length > 0 ? errors.join('; ') : t('publication.errors.generic'),
         }),
       })
-      if (!linked || stopIfInterrupted(session)) return
+      if (!linked) {
+        if (interruptionOf(session) !== 'closed') showNotice('link')
+        return
+      }
+      if (!linked.plan) {
+        setDedup(null)
+        setError(linked.error)
+        return
+      }
       if (linked.plan.kind === 'files') {
         await finishInternal(files, new Set(linked.plan.indices))
       } else if (linked.plan.kind === 'whole') {
@@ -312,7 +320,7 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
         })
         setSuccess(true)
       }
-      if (linked.error) setError(linked.error)
+      if (linked.error && interruptionOf(session) !== 'closed') setError(linked.error)
     } catch (err: unknown) {
       if (stopIfInterrupted(session)) return
       setDedup(null)

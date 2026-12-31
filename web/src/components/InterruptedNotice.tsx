@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 
-export type SessionNoticeKind = 'interrupted' | 'creation' | 'batch' | 'external' | 'drive'
+export type SessionNoticeKind = 'interrupted' | 'creation' | 'batch' | 'external' | 'drive' | 'link'
 
 const NOTICE_KEYS: Record<SessionNoticeKind, string> = {
   interrupted: 'downloads.modal.interrupted',
@@ -8,6 +8,7 @@ const NOTICE_KEYS: Record<SessionNoticeKind, string> = {
   batch: 'downloads.modal.acceptedBatch',
   external: 'downloads.modal.acceptedExternal',
   drive: 'publication.direct.batchDetached',
+  link: 'downloads.modal.acceptedLink',
 }
 
 // Shown when the account or the incognito mode changed under an open download

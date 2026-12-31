@@ -109,7 +109,7 @@ beforeEach(() => {
   api.dedup.mockResolvedValue(null)
   api.create.mockResolvedValue({})
   api.batch.mockResolvedValue({ created: [] })
-  api.link.mockResolvedValue({ linked: 1, errors: [] })
+  api.link.mockResolvedValue({ linked: 1, linkedFiles: [0], errors: [] })
   api.torrent.mockResolvedValue({})
   api.publishDirect.mockResolvedValue({})
   api.publishDirectBatch.mockResolvedValue(job({ status: 'finished', total: 1, done: 1, created: 1 }))
@@ -236,7 +236,7 @@ describe('DownloadModal — explicit file indices need a resolved list', () => {
 describe('DownloadModal — dedup link failures', () => {
   it('reports the link errors and queues the unlinked file again', async () => {
     api.dedup.mockResolvedValue({ matches: [match], totalFiles: 1 })
-    api.link.mockResolvedValue({ linked: 0, errors: ['Movie.mkv: not a file'] })
+    api.link.mockResolvedValue({ linked: 0, linkedFiles: [], errors: ['Movie.mkv: not a file'] })
     const user = renderModal()
     const confirm = await confirmButton()
     await waitFor(() => expect(confirm).not.toBeDisabled())
@@ -246,5 +246,63 @@ describe('DownloadModal — dedup link failures', () => {
       count: 1, errors: 'Movie.mkv: not a file',
     }))).toBeInTheDocument()
     await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1))
+  })
+
+  const useExisting = async (user: ReturnType<typeof userEvent.setup>) => {
+    const confirm = await confirmButton()
+    await waitFor(() => expect(confirm).not.toBeDisabled())
+    await user.click(confirm)
+    await user.click(await screen.findByRole('button', { name: i18n.t('downloads.dedup.use_existing') }))
+  }
+  const matchesOf = (...indices: number[]) => indices.map(fileIndex => ({ ...match, fileIndex, relPath: `E${fileIndex}.mkv` }))
+
+  it('downloads only the file whose link failed, not the whole torrent', async () => {
+    api.metadata.mockResolvedValue(infoThree())
+    api.dedup.mockResolvedValue({ matches: matchesOf(0, 1, 2), totalFiles: 3 })
+    api.link.mockResolvedValue({ linked: 2, linkedFiles: [0, 2], errors: ['E1.mkv: not a file'] })
+    api.batch.mockResolvedValue({ created: [{}] })
+    await useExisting(renderModal())
+    await waitFor(() => expect(api.batch).toHaveBeenCalledTimes(1))
+    expect(api.batch.mock.calls[0][0].files.map((f: { fileIndex: number }) => f.fileIndex)).toEqual([1])
+    expect(api.create).not.toHaveBeenCalled()
+  })
+
+  it('downloads nothing by itself when a link failed and there is no file list', async () => {
+    api.metadata.mockResolvedValue(null)
+    api.streamAdd.mockRejectedValue(new Error('timeout'))
+    api.dedup.mockResolvedValue({ matches: matchesOf(0, 1), totalFiles: 2 })
+    api.link.mockResolvedValue({ linked: 1, linkedFiles: [0], errors: ['E1.mkv: not a file'] })
+    await useExisting(renderModal())
+    expect(await screen.findByText(i18n.t('downloads.dedup.linkFailedRetry', { count: 1, errors: 'E1.mkv: not a file' }))).toBeInTheDocument()
+    expect(api.create).not.toHaveBeenCalled()
+    expect(api.batch).not.toHaveBeenCalled()
+  })
+
+  it('says the links may exist when the mode changes while linking', async () => {
+    let finishLink!: (value: unknown) => void
+    api.dedup.mockResolvedValue({ matches: [match], totalFiles: 1 })
+    api.link.mockImplementation(() => new Promise(resolve => { finishLink = resolve }))
+    await useExisting(renderModal())
+    await waitFor(() => expect(api.link).toHaveBeenCalled())
+    setIncognito(true)
+    await act(async () => { finishLink({ linked: 1, linkedFiles: [0], errors: [] }) })
+    expect(await screen.findByText(i18n.t('downloads.modal.acceptedLink'))).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: i18n.t('downloads.dedup.use_existing') })).toBeNull()
+  })
+
+  it('keeps a link error out of the torrent opened next', async () => {
+    let finishCreate!: (value: unknown) => void
+    api.dedup.mockResolvedValue({ matches: [match], totalFiles: 1 })
+    api.link.mockResolvedValue({ linked: 0, linkedFiles: [], errors: ['Movie.mkv: not a file'] })
+    api.create.mockImplementation(() => new Promise(resolve => { finishCreate = resolve }))
+    const ui = (res: SearchResult | null) => <MemoryRouter><DownloadModal result={res} onClose={vi.fn()} /></MemoryRouter>
+    const { rerender } = render(ui(result))
+    await useExisting(userEvent.setup())
+    await waitFor(() => expect(api.create).toHaveBeenCalled())
+    rerender(ui(null))
+    rerender(ui({ ...result, title: 'Other' }))
+    await confirmButton()
+    await act(async () => { finishCreate({}) })
+    expect(screen.queryByText(/not a file/)).toBeNull()
   })
 })

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -257,6 +258,28 @@ func TestDedupLink_Endpoint(t *testing.T) {
 	got, err := st.GetByKey(context.Background(), 1, linkHashHex, 0)
 	if err != nil || got == nil || !got.Linked || got.Status != downloads.StatusCompleted {
 		t.Fatalf("linked row not created correctly: %+v err=%v", got, err)
+	}
+}
+
+// The client downloads what was not linked, so it must know which files were.
+func TestDedupLink_NamesTheLinkedFiles(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"e0.mkv", "e2.mkv"} {
+		writeFile(t, filepath.Join(dir, name), []byte("body"))
+	}
+	b := local.NewBrowser([]config.ExternalMount{{Name: "Lib", Path: dir}})
+	body := `{"infoHash":` + linkHash + `,"items":[{"fileIndex":0,"mount":"Lib","relPath":"e0.mkv"},{"fileIndex":1,"mount":"Lib","relPath":"gone.mkv"},{"fileIndex":2,"mount":"Lib","relPath":"e2.mkv"}]}`
+	c, w := dedupCtx(t, 1, "alice", body)
+	DedupLink(dedupStore(t), b, fakeSizer{0: 4, 1: 4, 2: 4})(c)
+	var resp struct {
+		LinkedFiles []int    `json:"linkedFiles"`
+		Errors      []string `json:"errors"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(resp.LinkedFiles, []int{0, 2}) || len(resp.Errors) != 1 {
+		t.Fatalf("linkedFiles=%v errors=%v", resp.LinkedFiles, resp.Errors)
 	}
 }
 

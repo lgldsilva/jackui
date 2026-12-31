@@ -248,8 +248,9 @@ export default function AddTorrentModal({ isOpen, onClose, preloadFiles, preload
       onProgress: (done, total) => { if (alive.current) setDriveProgress({ done, total }) },
     })
     if (!alive.current) return
-    if (out.stop) { setError(sessionStopMessage(t, out.stop)); return }
-    if (out.failed > 0) { setError(batchFailureMessage(t, out)); return }
+    const refused = out.failed > 0 ? batchFailureMessage(t, out) : ''
+    if (out.stop) { setError([sessionStopMessage(t, out.stop), refused].filter(Boolean).join(' ')); return }
+    if (refused) { setError(refused); return }
     if (out.created === 0) { setError(t('publication.errors.generic')); return }
     save(KEY_CLIENT, INTERNAL_ID)
     setDriveCreated(out.created)

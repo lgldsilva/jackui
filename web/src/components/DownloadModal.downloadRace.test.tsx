@@ -105,7 +105,7 @@ beforeEach(() => {
   api.dedup.mockResolvedValue(null)
   api.create.mockResolvedValue({})
   api.batch.mockResolvedValue({ created: [] })
-  api.link.mockResolvedValue({ linked: 1, errors: [] })
+  api.link.mockResolvedValue({ linked: 1, linkedFiles: [0], errors: [] })
   api.torrent.mockResolvedValue({})
   api.publishDirect.mockResolvedValue({})
   api.publishDirectBatch.mockResolvedValue({ id: 'b', status: 'finished', total: 1, done: 1, created: 1, existing: 0, skipped: 0, failed: 0, startedAt: '' })

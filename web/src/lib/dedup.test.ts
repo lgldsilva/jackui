@@ -60,36 +60,20 @@ describe('planAfterLink', () => {
 })
 
 describe('effectiveMatchesAfterLink', () => {
-  it('keeps every match when every link succeeded', () => {
-    const matches = [m({ fileIndex: 1, mount: 'Lib', relPath: 'a.mkv' })]
-    const items = [{ fileIndex: 1, mount: 'Lib', relPath: 'a.mkv' }]
-    expect(effectiveMatchesAfterLink(matches, items, { linked: 1, errors: [] })).toEqual({
-      matches, failed: 0, errors: [],
-    })
-  })
+  const matches = [
+    m({ fileIndex: 1, mount: 'Lib', relPath: 'a.mkv' }),
+    m({ fileIndex: 2, mount: 'Lib', relPath: 'b.mkv' }),
+    m({ fileIndex: 3, source: 'download' }),
+  ]
+  const items = linkableItems(matches)
 
-  it('returns unlinked files to the download plan when the link reports errors', () => {
-    const matches = [
-      m({ fileIndex: 1, mount: 'Lib', relPath: 'a.mkv' }),
-      m({ fileIndex: 2, source: 'download' }),
-    ]
-    const items = [{ fileIndex: 1, mount: 'Lib', relPath: 'a.mkv' }]
-    expect(effectiveMatchesAfterLink(matches, items, { linked: 0, errors: ['not a file'] })).toEqual({
-      matches: [matches[1]], failed: 1, errors: ['not a file'],
-    })
-  })
-
-  it('treats a linked count mismatch as a failure even without error strings', () => {
-    const matches = [
-      m({ fileIndex: 1, mount: 'Lib', relPath: 'a.mkv' }),
-      m({ fileIndex: 2, mount: 'Lib', relPath: 'b.mkv' }),
-    ]
-    const items = [
-      { fileIndex: 1, mount: 'Lib', relPath: 'a.mkv' },
-      { fileIndex: 2, mount: 'Lib', relPath: 'b.mkv' },
-    ]
-    expect(effectiveMatchesAfterLink(matches, items, { linked: 1, errors: [] })).toEqual({
-      matches: [], failed: 1, errors: [],
-    })
+  it.each([
+    [[1, 2], [1, 2, 3], 0],
+    [[2], [2, 3], 1],
+    [[], [3], 2],
+  ])('linked %j keeps %j and reports %i failed', (linked, kept, failed) => {
+    const out = effectiveMatchesAfterLink(matches, items, linked)
+    expect(out.matches.map(x => x.fileIndex)).toEqual(kept)
+    expect(out.failed).toBe(failed)
   })
 })

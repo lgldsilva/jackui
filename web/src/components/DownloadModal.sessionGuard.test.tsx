@@ -90,7 +90,7 @@ beforeEach(() => {
   api.dedup.mockResolvedValue(null)
   api.create.mockResolvedValue({})
   api.batch.mockResolvedValue({ created: [] })
-  api.link.mockResolvedValue({ linked: 1, errors: [] })
+  api.link.mockResolvedValue({ linked: 1, linkedFiles: [0], errors: [] })
   api.torrent.mockResolvedValue({})
 })
 

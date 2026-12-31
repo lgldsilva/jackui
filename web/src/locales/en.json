@@ -984,6 +984,7 @@
       "source_library": "library",
       "source_cloud": "cloud",
       "probable": "probable",
+      "linkFailedRetry": "Could not link {{count}} file(s): {{errors}}. Nothing was downloaded; try again to check what is missing.",
       "linkFailed": "Could not link {{count}} file(s): {{errors}}. They are back in the download queue."
     },
     "page": {
@@ -1334,6 +1335,7 @@
       "interrupted": "The account or the incognito mode changed and the request was interrupted. Reload to continue.",
       "acceptedCreate": "The account or incognito mode changed after sending. The request was sent and may keep running on the server; check Downloads before trying again.",
       "acceptedBatch": "The account or incognito mode changed after sending. The batch was sent and may keep running on the server; check Downloads before trying again.",
+      "acceptedLink": "The account or incognito mode changed while linking. The files may have been linked, but the rest was not requested; check Downloads before repeating.",
       "acceptedExternal": "The account or incognito mode changed after sending. The request was sent to the external client and may keep running on the server; check Downloads before trying again.",
       "reload": "Reload"
     },

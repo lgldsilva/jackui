@@ -1,4 +1,4 @@
-import type { DedupLinkItem, DedupLinkResult, DedupMatch } from '../api/client'
+import type { DedupLinkItem, DedupMatch } from '../api/client'
 
 // linkableItems are the matches the backend can turn into completed links: files
 // living on a browsable mount (library/cloud), which carry mount + relPath. A
@@ -37,30 +37,19 @@ export function planAfterLink(
   return remaining.length === 0 ? { kind: 'none' } : { kind: 'files', indices: remaining }
 }
 
-// effectiveMatchesAfterLink keeps only the matches that are safe to exclude
-// from the download after the link call. A partial or failed link may leave
-// linkable files unlinked, so they go back to the download plan instead of
-// producing a false success.
 export type LinkedMatches = {
   readonly matches: DedupMatch[]
   readonly failed: number
-  readonly errors: string[]
 }
 
+// effectiveMatchesAfterLink drops the matches whose link failed: those files
+// still have to be downloaded, and only those.
 export function effectiveMatchesAfterLink(
   matches: DedupMatch[],
   linkable: DedupLinkItem[],
-  result: DedupLinkResult,
+  linkedFiles: readonly number[],
 ): LinkedMatches {
-  const complete = result.errors.length === 0 && result.linked === linkable.length
-  if (complete) return { matches, failed: 0, errors: [] }
-  const failed = Math.max(1, linkable.length - result.linked, result.errors.length)
-  const linked = new Set(linkable.map(item => item.fileIndex))
-  // The endpoint does not say which item failed; putting every linkable match
-  // back in the queue guarantees an unlinked file is never skipped.
-  return {
-    matches: matches.filter(match => !linked.has(match.fileIndex)),
-    failed,
-    errors: result.errors,
-  }
+  const linked = new Set(linkedFiles)
+  const failed = new Set(linkable.map(item => item.fileIndex).filter(index => !linked.has(index)))
+  return { matches: matches.filter(match => !failed.has(match.fileIndex)), failed: failed.size }
 }

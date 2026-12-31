@@ -164,6 +164,25 @@ describe('AddTorrentModal opening session guard', () => {
     expect(pubApi.publishDirectBatch).not.toHaveBeenCalled()
   })
 
+  it('still names a refused torrent when the session changes later in the sequence', async () => {
+    stubResolve()
+    let finishSecond!: () => void
+    vi.mocked(pubApi.publishDirect)
+      .mockRejectedValueOnce(new Error('drive full'))
+      .mockImplementationOnce(() => new Promise((resolve) => { finishSecond = () => resolve({} as pubApi.Publication) }))
+    render(<AddTorrentModal isOpen onClose={vi.fn()} preloadFiles={twoFiles} />)
+    const user = userEvent.setup()
+    await ready()
+    await choose(user, i18n.t('downloads.dest.driveOption', { name: 'library' }))
+    await user.click(confirm())
+    await waitFor(() => expect(pubApi.publishDirect).toHaveBeenCalledTimes(2))
+    act(() => { advanceSessionEpoch() })
+    await act(async () => { finishSecond() })
+    const none = i18n.t('downloads.addTorrent.sessionNone')
+    const message = await screen.findByText(text => text.startsWith(sessionMessage('Beta', none)))
+    expect(message).toHaveTextContent('Alpha')
+  })
+
   it('stops an external-client sequence when the session changes during the first torrent', async () => {
     stubResolve()
     apiMocks.getClients.mockResolvedValue([externalClient])

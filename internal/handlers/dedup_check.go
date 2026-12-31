@@ -279,7 +279,7 @@ func DedupLink(dls *downloads.Store, b *local.Browser, sz linkFileSizer) gin.Han
 		// Each link row is persisted detached from the request: a client that hangs
 		// up mid-list must not leave an arbitrary prefix of the confirmed links.
 		lk := dedupLinker{dls: dls, b: b, sz: sz, hash: hash, username: userFromCtx(c), userID: userID, req: req}
-		linked := 0
+		linked := []int{}
 		errs := []string{}
 		for _, it := range req.Items {
 			ictx, icancel := itemCtx(c.Request.Context())
@@ -289,9 +289,9 @@ func DedupLink(dls *downloads.Store, b *local.Browser, sz linkFileSizer) gin.Han
 				errs = append(errs, err.Error())
 				continue
 			}
-			linked++
+			linked = append(linked, it.FileIndex)
 		}
-		c.JSON(http.StatusOK, gin.H{"linked": linked, "errors": errs})
+		c.JSON(http.StatusOK, gin.H{"linked": len(linked), "linkedFiles": linked, "errors": errs})
 	}
 }
 
