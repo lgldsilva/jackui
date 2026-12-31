@@ -15,25 +15,20 @@ import (
 
 // A replayed refresh token past the grace window is treated as theft: 401 AND
 // every session of the user is revoked.
-func TestRefreshOutcomeOK_ReuseRevokesAllSessions(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	store := newAuthStore(t)
-	user := createTestUser(t, store, "victim", "password1")
-	if _, err := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, false, "ua", "ip"); err != nil {
-		t.Fatal(err)
+func TestRefreshReuseRevokesAllSessions(t *testing.T) {
+	store, db := localAuthDB(t, &authTestDB{})
+	stale := seedLocalRefresh(t, store)
+	seedLocalRefresh(t, store)
+	tm := testTM()
+	if postRefresh(t, store, tm, stale).Code != http.StatusOK {
+		t.Fatal("rotation failed")
 	}
-
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest(http.MethodPost, "/api/auth/refresh", nil)
-
-	if refreshOutcomeOK(context.Background(), c, store, user, auth.RefreshReuse) {
-		t.Fatal("reuse must not be OK")
-	}
+	authSQL(t, db, "UPDATE refresh_tokens SET consumed_at = datetime('now','-1 minute') WHERE consumed_at IS NOT NULL")
+	w := postRefresh(t, store, tm, stale)
 	if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "invalid refresh token") {
 		t.Fatalf("status = %d; body %s", w.Code, w.Body.String())
 	}
-	sessions, _ := store.ListSessions(context.Background(), user.ID, "")
+	sessions, _ := store.ListSessions(t.Context(), 1, "")
 	if len(sessions) != 0 {
 		t.Errorf("sessions after reuse = %d, want 0 (all revoked)", len(sessions))
 	}
@@ -43,7 +38,7 @@ func TestRevokeSession_Success(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	store := newAuthStore(t)
 	user := createTestUser(t, store, "revoker", "password1")
-	if _, err := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, false, "ua", "ip"); err != nil {
+	if _, err := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour, UserAgent: "ua", IP: "ip"}); err != nil {
 		t.Fatal(err)
 	}
 	sessions, err := store.ListSessions(context.Background(), user.ID, "")
@@ -71,12 +66,12 @@ func TestRevokeOtherSessions_Success(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	store := newAuthStore(t)
 	user := createTestUser(t, store, "multi", "password1")
-	keep, err := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, false, "phone", "ip1")
+	keep, err := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour, UserAgent: "phone", IP: "ip1"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, ua := range []string{"laptop", "tv"} {
-		if _, err := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, false, ua, "ip2"); err != nil {
+		if _, err := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour, UserAgent: ua, IP: "ip2"}); err != nil {
 			t.Fatal(err)
 		}
 	}

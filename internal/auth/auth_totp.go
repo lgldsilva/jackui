@@ -145,16 +145,15 @@ var randomCode = randomFromAlphabet
 // GenerateBackupCodes replaces a user's backup codes with n fresh ones and
 // returns the PLAINTEXT (formatted "xxxx-xxxx") — shown once, never recoverable.
 func (s *Store) GenerateBackupCodes(ctx context.Context, userID, n int) ([]string, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	// Match login's lock order before deleting codes and checking the
+	// users foreign key on replacement.
+	var out []string
+	err := s.withUserLocked(ctx, userID, func(q dbQuerier) error {
+		var err error
+		out, err = replaceBackupCodes(ctx, q, userID, n)
+		return err
+	})
 	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	out, err := replaceBackupCodes(ctx, tx, userID, n)
-	if err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -211,16 +210,21 @@ func replaceBackupCodes(ctx context.Context, q dbQuerier, userID, n int) ([]stri
 // ConsumeBackupCode validates a code for a user and marks it used (single-use).
 // Returns true on a successful redemption.
 func (s *Store) ConsumeBackupCode(ctx context.Context, userID int, code string) bool {
+	ok, _ := consumeBackupCode(ctx, s.db, userID, code)
+	return ok
+}
+
+func consumeBackupCode(ctx context.Context, q dbQuerier, userID int, code string) (bool, error) {
 	hash := sha256Hex(normalizeBackupCode(code))
-	res, err := s.db.ExecContext(ctx,
+	res, err := q.ExecContext(ctx,
 		"UPDATE mfa_backup_codes SET used_at = CURRENT_TIMESTAMP WHERE code_hash = ? AND user_id = ? AND used_at IS NULL",
 		hash, userID,
 	)
 	if err != nil {
-		return false
+		return false, err
 	}
-	n, _ := res.RowsAffected()
-	return n > 0
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 // CountBackupCodes returns how many unused backup codes a user has left.

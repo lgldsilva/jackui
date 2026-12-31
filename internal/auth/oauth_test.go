@@ -258,3 +258,38 @@ func TestFetchGoogleUserInfoBadJSONAndHTTPError(t *testing.T) {
 
 // Compile-time guard: tokenResponse stays aligned with Google's reply shape.
 var _ = json.Marshal
+
+func TestOAuthInsertSweepsExpiredEntries(t *testing.T) {
+	for _, insert := range []string{"state", "pending"} {
+		t.Run(insert, func(t *testing.T) {
+			checkOAuthSweep(t, insert)
+		})
+	}
+}
+
+func checkOAuthSweep(t *testing.T, insert string) {
+	f := NewOAuthFlowStore()
+	f.states["old"] = oauthState{}
+	f.pending["old"] = oauthPending{}
+	f.states["current"] = oauthState{Verifier: "valid", Expires: time.Now().Add(time.Hour)}
+	f.pending["current"] = oauthPending{UserID: 1, Expires: time.Now().Add(time.Hour)}
+	if insert == "state" {
+		if _, _, err := f.NewState(true); err != nil {
+			t.Fatal(err)
+		}
+	} else if _, err := f.SavePending(2, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.states["old"]; ok {
+		t.Error("expired state retained")
+	}
+	if _, ok := f.pending["old"]; ok {
+		t.Error("expired pending code retained")
+	}
+	if v, _, ok := f.ConsumeState("current"); !ok || v != "valid" {
+		t.Error("live state removed")
+	}
+	if id, _, ok := f.PeekPending("current"); !ok || id != 1 {
+		t.Error("live code removed")
+	}
+}

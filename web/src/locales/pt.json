@@ -2522,6 +2522,8 @@
   },
   "login": {
     "invalid_code": "Código inválido, tente de novo.",
+    "too_many_attempts": "Muitas tentativas. Aguarde antes de entrar novamente.",
+    "unavailable": "Login temporariamente indisponível. Tente novamente em instantes.",
     "login_failed": "Falha no login",
     "passkey_need_user": "Informe o usuário para entrar com passkey.",
     "passkey_cancelled": "Autenticação por passkey cancelada.",
@@ -2575,6 +2577,7 @@
     "send_link": "Enviar link",
     "back": "Voltar",
     "min_6_chars": "Mínimo 6 caracteres.",
+    "max_password_bytes": "A senha pode ter até 72 bytes. Alguns caracteres ocupam mais de um byte.",
     "passwords_no_match": "As senhas não batem.",
     "reset_failed": "Falha ao redefinir.",
     "reset_done_title": "Senha redefinida",
@@ -2585,7 +2588,7 @@
     "confirm_password": "Confirmar nova senha",
     "reset_button": "Redefinir",
     "unavailable_title": "Não foi possível falar com o servidor",
-    "unavailable": "As configurações de acesso não puderam ser carregadas. Nada foi aberto sem autenticação. Verifique a conexão e tente novamente."
+    "unavailable": "Não foi possível verificar o acesso à sua conta. Nada foi aberto sem autenticação. Verifique a conexão e tente novamente."
   },
   "playlists": {
     "title": "Playlists",

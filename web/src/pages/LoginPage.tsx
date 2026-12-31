@@ -37,6 +37,8 @@ export default function LoginPage() {
       if (err?.response?.data?.mfaRequired) {
         setMfaStep(true)
         setError(totp ? t('login.invalid_code') : '')
+      } else if (err?.response?.status === 503) {
+        setError(t('login.unavailable'))
       } else {
         setError(err?.response?.data?.error || err.message || t('login.login_failed'))
       }

@@ -8,8 +8,7 @@ import (
 )
 
 // revokeAllAccess drops every credential that outlives a password: refresh
-// sessions and paired-device keys. Called whenever the password is set on
-// someone's behalf (public reset, admin set-password).
+// sessions and paired-device keys after an admin sets the password.
 func revokeAllAccess(ctx context.Context, store *auth.Store, userID int) error {
 	if err := store.RevokeAllSessions(ctx, userID); err != nil {
 		return fmt.Errorf("password set but sessions were not revoked: %w", err)
