@@ -152,7 +152,7 @@ function summariseDriveOutcomes(state: DriveRunState): DriveBatchOutcome {
       reason = out.reason
     }
   })
-  const refused = state.entries.filter(({ out }) => out.failed > 0)
+  const refused = state.entries.filter(({ out }) => out.failed > 0 || out.reason)
     .map(({ item, out }) => ({ name: item.name, reason: out.reason ?? '' }))
   return { created, failed, total, firstName, reason, ...(state.stop ? { stop: { ...state.stop, refused } } : {}) }
 }

@@ -137,7 +137,12 @@ async function submitBatch({ t, destLabel, source, indices, all, dest, seed = fa
   onProgress?.(0, indices.length)
   const { job, detached } = await watchBatch(first, getBatchJob, { onProgress, stopped })
   const created = queuedOf(job)
-  if (detached) return { created: Math.max(created, 1), failed: 0, destLabel, error: t('publication.direct.batchDetached'), detached }
+  if (detached) {
+    // The final count is unknown, a refusal already reported is not.
+    const reason = job.failed > 0 ? batchReason(t, job.firstError || 'publication unavailable') : undefined
+    const error = [reason, t('publication.direct.batchDetached')].filter(Boolean).join(' ')
+    return { created: Math.max(created, 1), failed: 0, destLabel, error, reason, detached }
+  }
   return finishedBatchOutcome(t, destLabel, job, created, indices.length)
 }
 
@@ -172,7 +177,8 @@ export function useDriveDirectSubmit() {
     if (why) return interruptedOutcome(t, destLabel, why)
     const args: SubmitArgs = {
       ...input, session, t, destLabel, source, indices: check.indices, all: check.all,
-      stopped: () => !mounted.current || interruptionOf(session) !== null,
+      // The server took the batch: a change of mode alone does not end the watch.
+      stopped: () => !mounted.current || !['incognito', null].includes(interruptionOf(session)),
     }
     const out = check.indices.length === 1 ? await submitOne(args) : await submitBatch(args)
     if (out.created > 0) bump?.()

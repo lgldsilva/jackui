@@ -225,15 +225,17 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
       result, files, selected: selectedFiles, dest: drive, seed: dest.seed, node: dest.node,
       session,
       onProgress: (done, total) => {
-        if (interruptionOf(session) === null) setDriveProgress({ done, total })
+        const why = interruptionOf(session)
+        if (why === null || why === 'incognito') setDriveProgress({ done, total })
       },
     })
     if (out.interrupted) { stopIfInterrupted(session); return }
     const why = interruptionOf(session)
     if (why === 'closed') return
     if (why) {
+      const problem = out.detached ? out.reason : out.error
+      if (problem) setError(problem)
       if (out.detached) { showNotice('drive'); return }
-      if (out.error) setError(out.error)
       showNotice(out.created > 0 ? 'creation' : 'answered')
       return
     }

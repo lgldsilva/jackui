@@ -259,17 +259,32 @@ describe('DownloadModal — Drive answers that arrive after a mode change', () =
     expect(screen.getByText(i18n.t('downloads.modal.success'))).toBeInTheDocument()
   })
 
-  it('reports a batch that ended refused, not one still running', async () => {
+  it('follows an accepted batch to its end when the mode changes', async () => {
+    api.metadata.mockResolvedValue(infoThree())
+    api.publishDirectBatch.mockResolvedValue(job({ status: 'running', total: 3, done: 1, failed: 1, firstError: 'motivo do lote' }))
+    let answer!: (value: pubApi.BatchJob) => void
+    api.getBatchJob.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+    await sendToDrive()
+    await waitFor(() => expect(api.getBatchJob).toHaveBeenCalledTimes(1), { timeout: 3_000 })
+    setIncognito(true)
+    const refused = { total: 3, failed: 1, firstError: 'motivo do lote' }
+    api.getBatchJob.mockResolvedValue(job({ ...refused, status: 'finished', done: 3, created: 2 }))
+    await act(async () => { answer(job({ ...refused, status: 'running', done: 1 })) })
+    expect(await screen.findByText(/motivo do lote/, undefined, { timeout: 3_000 })).toBeInTheDocument()
+    expect(screen.getByText(i18n.t('downloads.modal.acceptedCreate'))).toBeInTheDocument()
+    expect(screen.queryByText(i18n.t('publication.direct.batchDetached'))).toBeNull()
+  })
+
+  it('keeps a refusal already known when another session stops the watch', async () => {
     api.metadata.mockResolvedValue(infoThree())
     let answer!: (value: pubApi.BatchJob) => void
     api.publishDirectBatch.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
     await sendToDrive()
     await waitFor(() => expect(api.publishDirectBatch).toHaveBeenCalledTimes(1))
-    setIncognito(true)
-    await act(async () => { answer(job({ status: 'finished', total: 3, done: 3, failed: 3, firstError: 'motivo do lote' })) })
-    expect(await screen.findByText(i18n.t('downloads.modal.changedAfterAnswer'))).toBeInTheDocument()
-    expect(screen.queryByText(i18n.t('publication.direct.batchDetached'))).toBeNull()
-    expect(document.querySelector('.text-red-400')).not.toBeNull()
+    act(() => { advanceSessionEpoch() })
+    await act(async () => { answer(job({ status: 'running', total: 3, done: 1, failed: 1, firstError: 'motivo do lote' })) })
+    expect(await screen.findByText(/motivo do lote/)).toBeInTheDocument()
+    expect(screen.getByText(i18n.t('publication.direct.batchDetached'))).toBeInTheDocument()
   })
 })
 
