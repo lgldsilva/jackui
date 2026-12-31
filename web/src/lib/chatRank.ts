@@ -80,10 +80,17 @@ export function rankSearchResults(
     groups.set(key, arr)
   }
   const merged = [...groups.values()].map(members => mergeGroup(members, intent, ctx))
-  const ranked = applyArticleConflicts(merged, intent.year)
+  const ranked = settleLaterYears(applyArticleConflicts(merged, intent.year))
     .sort((a, b) => compareEntries(a, b, intent))
     .map(entry => entry.item)
   return splitByVerdict(ranked, limit)
+}
+
+// "The Office US 2005 S02" may be the asked series in a later year, until a live
+// name states the asked one.
+function settleLaterYears(entries: readonly MergedEntry[]): MergedEntry[] {
+  const hasExact = entries.some(e => e.year === 'exact' && e.item.rank.verdict === 'serve' && e.item.rank.seeds > 0)
+  return entries.map(e => (e.year === 'later' && hasExact ? { ...e, year: 'missing' } : e))
 }
 
 function indexHashesByListing(rows: readonly { result: SearchResult; hash: string }[]): Map<string, string> {

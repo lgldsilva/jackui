@@ -4,7 +4,7 @@ export type LibraryFit = 'yes' | 'maybe' | 'no'
 
 export const DIMENSION_RE = /(?:^|[^a-z0-9])\d{3,4}[x×]\d{3,4}p?(?=$|[^a-z0-9])/gi
 // Separate integer units from decimal sizes so "2021.10bit" or "2021.5GB" never swallows the release year.
-export const INT_UNIT_RE = /(?:^|[^a-z0-9])\d+[._\s-]*(?:kbps|mbps|kbit|mbit|khz|hz|bit|fps|gib|mib|kib|tib|gb|mb|kb|tb|ch)(?=$|[^a-z0-9])/gi
+export const INT_UNIT_RE = /(?:^|[^a-z0-9])\d+[._\s-]*(?:kbps|mbps|kbit|mbit|khz|hz|bits?|fps|gib|mib|kib|tib|gb|mb|kb|tb|ch)(?=$|[^a-z0-9])/gi
 export const DEC_UNIT_RE = /(?:^|[^a-z0-9])\d{1,3}[.,]\d{1,3}[._\s-]*(?:fps|gib|mib|kib|tib|gb|mb|kb|tb)(?=$|[^a-z0-9])/gi
 const RESOLUTION_RE = /(?:^|[^a-z0-9])(?:\d{3,4}[pi]|4k|8k|hdr10\+?)(?=$|[^a-z0-9])/gi
 const CODEC_RE = /(?:^|[^a-z0-9])(?:[hx][._\s-]?26[45]|mpeg[._\s-]?[24]|(?:e[._\s-]?)?ac[._\s-]?3|dts[._\s-]?(?:x|hd(?:[._\s-]?ma)?)|av1|vp9|hevc|avc|xvid|divx)(?=$|[^a-z0-9])/gi

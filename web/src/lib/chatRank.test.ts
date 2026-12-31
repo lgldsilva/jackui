@@ -1145,6 +1145,7 @@ describe('names a rule meant for another case used to hide', () => {
   it.each([
     ['The Office', 2001, 'The.Office.UK.2001.S01E01.1080p', 'The.Office.US.2005.S01E01.1080p', { season: 1, episode: 1 }],
     ['The Office', 2001, 'The.Office.UK.2001.S01E01.1080p', 'The.Office.US.S01E01.1080p.BluRay.x264', { season: 1, episode: 1 }],
+    ['The Office', 2001, 'The.Office.UK.2001.S02E03.1080p', 'The.Office.US.2005.S02E03.1080p', { season: 2, episode: 3 }],
     ['Cowboy Bebop', 1998, 'Cowboy.Bebop.1998.S01.1080p.BluRay', 'Cowboy.Bebop.2021.S01.1080p.NF.WEB-DL', { season: 1 }],
   ] as const)('%s of %i comes before its remake, whatever the seeds', (title, year, right, wrong, ask) => {
     const out = run({ about: '', intent: { title, year, kind: 'tv', ...ask }, first: '', releases: [
@@ -1259,6 +1260,26 @@ describe('every way of writing which episodes a name holds', () => {
       names(form(6, 10)).forEach(name => check(name, 6, 10))
       names(form(1, 10), ' Completa').forEach(name => expect(section(name, 0), name).toBe('serve'))
     }
+  })
+
+  it.each([
+    '[01-10]', '(01-10)', '01-10', '01 - 10', '(06 - 10 episódios)', '[06 - 10 eps]', '1 a 10', '1~10', '01_10', '[05]', '[05 de 12]', 'Parte 1', 'Disco 2', 'Vol. 3',
+  ])('a number nobody explains never makes a whole season: S02 %s', tail => {
+    const part = `Friends S02 ${tail} [1080p]`
+    const whole = 'Friends S02 Completa [1080p]'
+    const out = run({ about: '', intent: { title: 'Friends', kind: 'tv', season: 2 }, first: '', releases: [
+      { name: part, verdict: 'uncertain', seeds: 40, categoryId: 5000 }, { name: whole, verdict: 'serve', seeds: 5, categoryId: 5000 },
+    ] })
+    expect(out.serve.map(r => r.title)).toEqual([whole])
+  })
+
+  it.each([
+    ['The 100', 'The.100.S02.1080p.BluRay.x264'], ['24', '24.S02.1080p.WEB-DL.DDP5.1.H.264-GRP'], ['9-1-1', '9-1-1.S02.2160p.HDR10.10bit.x265'],
+    ['Friends', 'Friends.S02.1995.720p.BluRay.AAC2.0.x264'], ['Friends', 'Friends 2ª Temporada 24 Episódios Dual Áudio 5.1 1080p'],
+    ['Friends', 'Friends.S02.1080p.AMZN.WEB-DL.DD+5.1.H.264'], ['Friends', 'Friends S02 1080p 12.5 GB 10 bits'], ['Friends', 'Friends S02 1080p 23.976fps'],
+  ])('the numbers of the title and of the format change nothing: %s, %s', (title, name) => {
+    const out = run({ about: '', intent: { title, kind: 'tv', season: 2 }, first: '', releases: [{ name, verdict: 'serve', categoryId: 5000 }] })
+    expect(out.serve).toHaveLength(1)
   })
 
   it('a count is the whole season', () => {
