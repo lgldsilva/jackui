@@ -22,7 +22,11 @@ func NewChat(cfg config.ChatAIConfig, titles *Client) *Client {
 	}
 	return &Client{
 		breaker: newBreaker(),
-		http:    &http.Client{Timeout: InterpretTimeout},
+		http: &http.Client{
+			Timeout: InterpretTimeout,
+			// A redirect would send the message somewhere the owner did not name.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 		slots: []Slot{{
 			ID: chatProvider + ":" + cfg.Model, Provider: chatProvider, Model: cfg.Model,
 			BaseURL: cfg.BaseURL, apiKey: cfg.APIKey,

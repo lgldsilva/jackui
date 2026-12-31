@@ -70,6 +70,8 @@ var routeRules = []routeRule{
 	{get, "/api/tmdb/trending", Search},
 	{get, "/api/tmdb/search/tv", Search},
 	{get, "/api/tmdb/tv/:id/episodes", Search},
+	{"POST", "/api/tmdb/titles", Search},
+	{get, "/api/tmdb/titles/:kind/:id/imdb", Search},
 	{get, "/api/music/trending", Search},
 	{get, "/api/history/results", Search},
 	{get, "/api/history/cache", Search},
