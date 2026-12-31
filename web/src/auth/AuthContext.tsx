@@ -547,10 +547,15 @@ function clearTokens() {
 //     next user must not land on the previous user's last screen.
 //   - 'library.filter' — LibraryPage view filter.
 //   - 'downloads.completedFilter' — DownloadsPage completion filter.
+//   - 'lastSavePath' / 'recentSavePaths' / 'lastClientId' — folders and client of
+//     the last download (DownloadModal, AddTorrentModal): they name private paths.
 export function purgeUserScopedUiKeys() {
   remove('pinnedSearches')
   remove('lastRoute')
   remove('library.filter')
   remove('downloads.completedFilter')
+  remove('lastSavePath')
+  remove('recentSavePaths')
+  remove('lastClientId')
   remove('chat.noticeAccepted')
 }

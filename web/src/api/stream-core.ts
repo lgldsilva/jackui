@@ -91,11 +91,11 @@ export const streamAdd = async (magnet: string, kind?: 'audio' | 'video', infoHa
   return data
 }
 
-export const streamAddTorrentFile = async (file: File): Promise<TorrentInfo> => {
+export const streamAddTorrentFile = async (file: File, isPrivate = false): Promise<TorrentInfo> => {
   const fd = new FormData()
   fd.append('file', file)
   const { data } = await api.post<TorrentInfo>('/stream/add-file', fd, {
-    headers: { 'Content-Type': 'multipart/form-data' }
+    headers: { 'Content-Type': 'multipart/form-data', ...privately(isPrivate)?.headers },
   })
   return data
 }

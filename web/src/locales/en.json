@@ -1376,6 +1376,7 @@
       "driveQueued": "{{count}} publication(s) created on Google Drive — track them in Downloads.",
       "driveNoSource": "This torrent has no magnet or info hash to publish from.",
       "driveItemInvalid": "\"{{name}}\": {{reason}}",
+      "modeChanged": "The account or incognito mode changed and nothing was added. Check the current mode and add again.",
       "sessionChanged": "The account or incognito mode changed. Sent: {{sent}}. Not sent: {{skipped}}. What was already sent may keep running on the server.",
       "sessionNone": "none"
     },

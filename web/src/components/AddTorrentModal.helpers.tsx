@@ -53,7 +53,7 @@ export function renderItemStatus(item: TorrentItem, t: TFn) {
 
 // ─── Google Drive ───────────────────────────────────────────────────────────
 
-export type DriveSubmit = (input: DriveSubmitInput) => Promise<Pick<DriveSubmitOutcome, 'created' | 'failed' | 'reason' | 'interrupted'>>
+export type DriveSubmit = (input: DriveSubmitInput) => Promise<Pick<DriveSubmitOutcome, 'created' | 'failed' | 'reason' | 'interrupted' | 'detached'> & { readonly error?: string | null }>
 
 export type QueueStop = {
   readonly sent: string[]
@@ -74,6 +74,8 @@ export type DriveBatchOutcome = {
   readonly reason?: string
   // Set when the opening session changed mid-sequence and stopped the rest.
   readonly stop?: QueueStop
+  // Set when a torrent's result is incomplete: every one with a problem, and why.
+  readonly unfinished?: readonly { readonly name: string; readonly reason: string }[]
 }
 
 export type DriveBatchOptions = DirectOptions & {
@@ -154,7 +156,13 @@ function summariseDriveOutcomes(state: DriveRunState): DriveBatchOutcome {
   })
   const refused = state.entries.filter(({ out }) => out.failed > 0 || out.reason)
     .map(({ item, out }) => ({ name: item.name, reason: out.reason ?? '' }))
-  return { created, failed, total, firstName, reason, ...(state.stop ? { stop: { ...state.stop, refused } } : {}) }
+  // A torrent that ended without a full answer: stopped before its files, or
+  // still running out of sight. The counts say nothing about it.
+  const open = state.entries.some(({ out }) => out.detached || (out.failed === 0 && out.error))
+  const unfinished = open && !state.stop
+    ? state.entries.filter(({ out }) => out.error).map(({ item, out }) => ({ name: item.name, reason: out.error! }))
+    : undefined
+  return { created, failed, total, firstName, reason, ...(unfinished ? { unfinished } : {}), ...(state.stop ? { stop: { ...state.stop, refused } } : {}) }
 }
 
 // submitItemsToDrive publishes one torrent at a time (each item is a separate
@@ -270,6 +278,11 @@ export async function confirmDownloads(
     readyItems, selectedClientId, savePath, dest, session ?? captureDownloadSession(),
   )
   return out.queued
+}
+
+// Names every torrent with a problem and what is known about it.
+export function driveUnfinishedMessage(t: TFn, unfinished: NonNullable<DriveBatchOutcome['unfinished']>): string {
+  return unfinished.map(({ name, reason }) => t('downloads.addTorrent.driveItemInvalid', { name, reason })).join(' ')
 }
 
 // A batch may still be running when the list stops, so the refused ones are

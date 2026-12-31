@@ -140,6 +140,15 @@ function phraseMatches(phrase: string, name: string): boolean {
   return (words.length > 0 ? words : target).every(tok => tokens.has(tok))
 }
 
+// "Blade.Runner.2049.2017": a year still to come, or one of two, may be part of
+// another film's title. "1994-2004" are the years of a series.
+function hasOddYear(name: string, phrases: readonly string[]): boolean {
+  const plain = name.replace(/\d{4} ?[-–] ?\d{4}/g, ' ')
+  const extra = phrases.map(p => extractYears(plain, extractYears(p)))
+    .reduce((least, years) => (years.length < least.length ? years : least))
+  return new Set(extra).size > 1 || extra.some(year => year > new Date().getFullYear() + 1)
+}
+
 // Files that come with a film but are not the film.
 const EXTRA_FILE_RE = /\.(?:srt|ass|ssa|vtt|sub|idx|sup|nfo|txt|jpe?g|png|webp|gif|bmp|url)$/i
 // A lone track, or the folder of a film named after its audio.
@@ -161,6 +170,6 @@ export function libraryFit(
   const matched = phrases.some((p) => phraseMatches(p, name) && matchesYear(name, intent.year, extractYears(p)))
   if (!matched) return 'no'
   const uncertain = episode === 'maybe' || AUDIO_ENDING_RE.test(name)
-    || marks(BONUS_WORD_RE, name, phrases) || !onlyTitleWords(name, phrases)
+    || marks(BONUS_WORD_RE, name, phrases) || !onlyTitleWords(name, phrases) || hasOddYear(name, phrases)
   return uncertain ? 'maybe' : 'yes'
 }

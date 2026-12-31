@@ -18,6 +18,9 @@ describe('purgeUserScopedUiKeys', () => {
     save('lastRoute', '/library')
     save('library.filter', 'recent')
     save('downloads.completedFilter', 'done')
+    save('lastSavePath', '/alice/private')
+    save('recentSavePaths', ['/alice/private'])
+    save('lastClientId', 'qb')
     // Device/shared settings that must survive the sweep.
     save('mediaModePref', 'ask')
     localStorage.setItem('jackui_language', '"pt"')
@@ -29,6 +32,9 @@ describe('purgeUserScopedUiKeys', () => {
     expect(localStorage.getItem('jackui:lastRoute')).toBeNull()
     expect(localStorage.getItem('jackui:library.filter')).toBeNull()
     expect(localStorage.getItem('jackui:downloads.completedFilter')).toBeNull()
+    for (const key of ['lastSavePath', 'recentSavePaths', 'lastClientId']) {
+      expect(localStorage.getItem(`jackui:${key}`)).toBeNull()
+    }
     // Settings untouched.
     expect(localStorage.getItem('jackui:mediaModePref')).toBe('"ask"')
     expect(localStorage.getItem('jackui_language')).toBe('"pt"')

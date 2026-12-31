@@ -13,7 +13,7 @@ const LANGUAGE = /[ ._-](?:pt[-_]?br|pt[-_]?pt|pt|por|portuguese)(?=$|[ ._-](?:f
 const titleOf = (sidecar?: string) => stemOf(sidecar).replace(LANGUAGE, '')
 
 // 1920x1080 and 5.1x264 look like 1x02 but are a picture size and a codec.
-const EPISODE = /(?<![a-z0-9])[st](\d{1,3})[ ._-]*e(\d{1,4})|(?<!\d)(\d{1,2})x(?!26[45])(\d{2,3})(?!\d)/i
+const EPISODE = /(?:^|[^a-z0-9])[st](\d{1,3})[ ._-]*e(\d{1,4})|(?:^|\D)(\d{1,2})x(?!26[45])(\d{2,3})(?!\d)/i
 
 function episodeOf(path?: string): string | null {
   const m = EPISODE.exec(stemOf(path))
@@ -21,7 +21,9 @@ function episodeOf(path?: string): string | null {
 }
 
 // Local sidecars come without their folder: the server only lists the video's.
-const beside = (sidecar: string, video: string) => !sidecar.includes('/') || folderOf(sidecar) === folderOf(video)
+// A subtitle folder next to the video counts as the video's own.
+const beside = (sidecar: string, video: string) => !sidecar.includes('/')
+  || folderOf(sidecar).replace(/(?:^|\/)(?:subs?|subtitles?|legendas?)$/i, '') === folderOf(video)
 
 // Named after the video up to what only the video's name has: Serie.S01E02.srt
 // for Serie.S01E02.1080p.mkv.

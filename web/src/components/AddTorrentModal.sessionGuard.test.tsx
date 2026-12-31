@@ -68,6 +68,12 @@ function stubResolve(videoOnly = false) {
   })
 }
 
+const setIncognito = (on: boolean) => {
+  act(() => {
+    localStorage.setItem('jackui:incognito', JSON.stringify(on))
+    globalThis.dispatchEvent(new StorageEvent('storage', { key: 'jackui:incognito' }))
+  })
+}
 const confirm = () => screen.getByRole('button', { name: i18n.t('downloads.addTorrent.confirmDownloads') })
 async function choose(user: ReturnType<typeof userEvent.setup>, name: string) {
   const option = await screen.findByRole('option', { name })
@@ -105,6 +111,30 @@ afterEach(() => {
 })
 
 describe('AddTorrentModal opening session guard', () => {
+  it('adds nothing typed under another mode until the user confirms again', async () => {
+    const magnet = `magnet:?xt=urn:btih:${alphaHash}`
+    apiMocks.streamAdd.mockResolvedValue(info())
+    setIncognito(true)
+    render(<AddTorrentModal isOpen onClose={vi.fn()} preloadText={magnet} />)
+    const user = userEvent.setup()
+    const next = () => screen.getByRole('button', { name: i18n.t('downloads.addTorrent.configureMagnet') })
+    setIncognito(false)
+    await user.click(next())
+    expect(apiMocks.streamAdd).not.toHaveBeenCalled()
+    expect(screen.getByText(i18n.t('downloads.addTorrent.modeChanged'))).toBeInTheDocument()
+
+    await user.click(next())
+    expect(apiMocks.streamAdd).toHaveBeenCalledWith(magnet, undefined, undefined, false)
+  })
+
+  it('tells the server the mode the torrent file was added in', async () => {
+    stubResolve()
+    setIncognito(true)
+    render(<AddTorrentModal isOpen onClose={vi.fn()} preloadFiles={twoFiles} />)
+    await ready()
+    expect(apiMocks.streamAddTorrentFile).toHaveBeenCalledWith(alphaFile, true)
+  })
+
   it('stops an internal batch sequence when the session changes during the first torrent', async () => {
     stubResolve()
     let finishFirst!: () => void
@@ -164,6 +194,28 @@ describe('AddTorrentModal opening session guard', () => {
     expect(pubApi.publishDirect).toHaveBeenCalledTimes(1)
     expect(pubApi.publishDirectBatch).not.toHaveBeenCalled()
   })
+
+  it.each([
+    ['stopped before any file', { status: 'aborted' as const, error: 'sem metadados' }],
+    ['was lost from sight', null],
+  ])('does not call it a success when one torrent %s', async (_, end) => {
+    stubResolve()
+    apiMocks.streamAddTorrentFile.mockImplementation(async (f: File) => info(f.name === alphaFile.name
+      ? { infoHash: alphaHash, name: 'Alpha', files: [file(0, true), file(1, true)] }
+      : { infoHash: betaHash, name: 'Beta', files: [file(0, true)], primaryFile: 0 }))
+    const job = { id: 'b', status: 'running' as const, total: 0, done: 0, created: 0, existing: 0, skipped: 0, failed: 0, startedAt: '' }
+    vi.mocked(pubApi.publishDirectBatch).mockResolvedValue({ ...job, ...end })
+    vi.mocked(pubApi.getBatchJob).mockRejectedValue(new Error('network'))
+    vi.mocked(pubApi.publishDirect).mockResolvedValue({} as Awaited<ReturnType<typeof pubApi.publishDirect>>)
+    render(<AddTorrentModal isOpen onClose={vi.fn()} preloadFiles={twoFiles} />)
+    const user = userEvent.setup()
+    await ready()
+    await choose(user, i18n.t('downloads.dest.driveOption', { name: 'library' }))
+    await user.click(confirm())
+    const lost = i18n.t('publication.direct.batchDetached')
+    await waitFor(() => expect(document.body).toHaveTextContent(end ? 'sem metadados' : lost), { timeout: 15_000 })
+    expect(screen.queryByRole('status')).toBeNull()
+  }, 20_000)
 
   it('names what was refused and counts nothing about a batch still running', async () => {
     stubResolve()

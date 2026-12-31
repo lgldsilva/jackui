@@ -1376,6 +1376,7 @@
       "driveQueued": "{{count}} publicação(ões) criada(s) no Google Drive — acompanhe em Downloads.",
       "driveNoSource": "Este torrent não tem magnet nem info hash para publicar.",
       "driveItemInvalid": "\"{{name}}\": {{reason}}",
+      "modeChanged": "A conta ou o modo anônimo mudou e nada foi adicionado. Confira o modo atual e adicione de novo.",
       "sessionChanged": "A conta ou o modo anônimo mudou. Enviado(s): {{sent}}. Não enviado(s): {{skipped}}. O que já foi enviado pode continuar no servidor.",
       "sessionNone": "nenhum"
     },
