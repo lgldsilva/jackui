@@ -130,7 +130,9 @@ func (c *Client) Interpret(ctx context.Context, message string, previous *ChatPr
 	return nil, interpretOutcomeErr(ctx, stats)
 }
 
-var relativeYear = regexp.MustCompile(`(?i)\b(?:anos?|years?|d[eé]cadas?|decades?|[0-9]0'?s)\b`)
+// "do ano passado", "mesmo ano", "5 anos atrás", "anos 80", "década de oitenta",
+// "last year", "90s"; not the "Anos" of a title.
+var relativeYear = regexp.MustCompile(`(?i)\b(?:ano|year|d[eé]cadas?|decades?|[0-9]0'?s)\b|\banos\s+(?:atr[aá]s|[0-9]0\b|(?:vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa)\b)|\byears\s+ago\b`)
 
 // statedYear keeps a year only when the user gave it, now or in the previous
 // turn. Models add the release year on their own, and it then narrows the
@@ -139,6 +141,7 @@ func statedYear(message string, previous *ChatPrevious, year int) int {
 	if year == 0 || previous != nil && previous.Year == year {
 		return year
 	}
+	message = strings.ReplaceAll(message, "_", " ") // \b takes it for a letter
 	full := strconv.Itoa(year)
 	short := `(?i)(?:\b(?:de|do|from|of|anos)\s+['’]?|['’])` + full[2:] + `\b`
 	written := regexp.MustCompile(`\b` + full + `\b|` + short)

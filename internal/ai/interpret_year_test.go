@@ -35,6 +35,13 @@ func TestStatedYear(t *testing.T) {
 		{"DUNA DO MESMO ANO", nil, 2021, 2021},
 		{"Todo mundo em pânico no feriado mexicano", nil, 2000, 0},
 		{"Duna em 1080p", nil, 0, 0},
+		{"tenho Duna_2021_1080p?", nil, 2021, 2021},
+		{"tenho 12 Anos de Escravidão?", nil, 2013, 0},
+		{"Cem Anos de Solidão", nil, 2024, 0},
+		{"aquele filme de 5 anos atrás", nil, 2021, 2021},
+		{"Superman deste ano", nil, 2025, 2025},
+		{"a movie from two years ago", nil, 2024, 2024},
+		{"filme dos anos 90 com Keanu", nil, 1999, 1999},
 	} {
 		if got := statedYear(tc.message, tc.previous, tc.year); got != tc.want {
 			t.Errorf("statedYear(%q, %d) = %d, want %d", tc.message, tc.year, got, tc.want)
