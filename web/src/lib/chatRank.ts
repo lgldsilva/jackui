@@ -201,7 +201,9 @@ function groupYears(members: readonly Assessed[]): Assessed['evidence'] {
 // "[01-10]" beside a plain "S02" of the same torrent: it is the part.
 function partOfSeason(sorted: readonly Assessed[], intent: RankIntent): Assessment {
   const asked = effectiveSeason(intent) > 0 && intent.episode <= 0
-  if (!asked || sorted.some(m => m.assessment.verdict === 'serve' && m.assessment.complete)) return SERVE
+  if (!asked) return SERVE
+  if (sorted.some(m => m.evidence.part)) return { verdict: 'uncertain', reason: 'episodeRange' }
+  if (sorted.some(m => m.assessment.verdict === 'serve' && m.assessment.complete)) return SERVE
   return sorted.find(m => m.assessment.reason === 'episodeRange' || m.assessment.reason === 'episodeUnmarked')?.assessment ?? SERVE
 }
 

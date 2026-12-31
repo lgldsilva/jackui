@@ -21,7 +21,7 @@ const COUNT_RE = /(?:^|[^a-z0-9])\d{1,3}[._\s]*(?:epis[oó]dios|episodes|eps|esp
 // "Episódio 10 de 10" the tenth.
 const FULL_COUNT_RE = /(?:^|[^a-z0-9])((?:epis[oó]dio|episode|ep?)[._\s]*)?(\d{1,3})[._\s]?(?:de|of|\/)[._\s]?\2(?:[._\s](?:epis[oó]dios|episodes|eps))?(?=$|[^a-z0-9])/gi
 // "1 a 10 episódios": which ones, so they are rewritten the way ranges are read.
-const COUNTED_RANGE_RE = /(^|[^a-z0-9])(\d{1,3})(?:-|[._\s](?:ao?|to|at[eé])[._\s])(\d{1,3})[._\s]*(?:epis[oó]dios|episodes|eps)(?=$|[^a-z0-9])/gi
+const COUNTED_RANGE_RE = /(^|[^a-z0-9])((?:season|temporada)s?[._\s]*(?:\d{1,2}[._\s]*(?:e|,|&)[._\s]*)?)?(?:(0\d{1,2})[._\s]?-[._\s]?|(\d{1,3})(?:-|[._\s](?:ao?|to|at[eé])[._\s]))(\d{1,3})[._\s]*(?:epis[oó]dios|episodes|eps)(?=$|[^a-z0-9])/gi
 const SE_TOKEN_RE = /(?:^|[^a-z0-9])(?:[st]\d{1,3}(?:[._\s-]*e\d{1,3})+(?:-\s*e?\d{1,3})?|s\d{1,3}|\d{1,2}x\d{1,3})(?=$|[^a-z0-9])/gi
 
 // The expressions below read what plainNumbers() returns: single spaces, and a
@@ -63,14 +63,21 @@ function expandEpisodeList(epGroup: string, rangeEnd?: string): number[] {
   return episodes
 }
 
+// Audio channels never open a name: "9.1.1.2018" is the series 9-1-1.
+const spaceOpening = (name: string) => name.replace(/^\d(?:\.\d)+(?!\d)/, m => m.replaceAll('.', ' '))
+
 // Sizes, codecs and audio channels, whose numbers are not seasons or episodes.
 // Runs while the dots are there: "5.1" would become two numbers.
 function stripMeasures(name: string): string {
   return [
     DIMENSION_RE, CH_LAYOUT_RE, BARE_LAYOUT_RE, DEC_UNIT_RE, INT_UNIT_RE, RESOLUTION_RE,
     CODEC_RE, AUDIO_CODEC_CH_RE,
-  ].reduce((rest, re) => rest.replace(re, ' '), name)
-    .replace(COUNTED_RANGE_RE, '$1eps $2-$3 ')
+  ].reduce((rest, re) => rest.replace(re, ' '), spaceOpening(name))
+    // "Temporada 2 - 24 Episódios" is a season and how many it has.
+    .replace(COUNTED_RANGE_RE, (all, before, season, padded, plain, last) => {
+      const first = padded ?? plain
+      return season || Number(first) >= Number(last) ? all : `${before}eps ${first}-${last} `
+    })
     .replace(FULL_COUNT_RE, (all, word) => (word ? all : ' '))
     // Twice: in "24 Episódios - 4 DVDs" the second count hides the first.
     .replace(COUNT_RE, ' ').replace(COUNT_RE, ' ')
@@ -190,10 +197,8 @@ export function seasonEpisodeFit(name: string, season: number, episode: number):
 // Everything that is not the title: replaced by a blank, or by a mark that
 // tells where the title ended.
 export function stripTechMetadata(name: string, by = ' '): string {
-  // Audio channels never open a name: "9.1.1.2018" is the series 9-1-1.
-  const opening = name.replace(/^\d(?:\.\d)+(?!\d)/, m => m.replaceAll('.', ' '))
   return [
     DIMENSION_RE, CH_LAYOUT_RE, DEC_UNIT_RE, INT_UNIT_RE, RESOLUTION_RE,
     CODEC_RE, AUDIO_CODEC_CH_RE, AUDIO_CH_RE, SE_TOKEN_RE,
-  ].reduce((rest, re) => rest.replace(re, by), opening)
+  ].reduce((rest, re) => rest.replace(re, by), spaceOpening(name))
 }

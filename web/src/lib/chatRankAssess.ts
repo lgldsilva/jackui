@@ -38,6 +38,7 @@ export type Evidence = {
   readonly years: number[]
   readonly hasTvMarks: boolean
   readonly country: boolean
+  readonly part: boolean
 }
 export type Assessed = { readonly result: SearchResult; readonly assessment: Assessment; readonly evidence: Evidence }
 export type ArticleMatch = { readonly exact: number[]; readonly diff: number[]; readonly years: number[] }
@@ -79,17 +80,20 @@ const wrongSeason = (season: number, seasons: Seasons) =>
   season > 0 && seasons.all.size > 0 && !seasons.all.has(season)
 function marksOf(name: string, matched: readonly string[]): Marks {
   const seasons = extractSeasons(name)
-  return { seasons, pairs: extractSeasonEpisodes(name), lone: loneEpisodes(name), leftover: leftoverOf(seasons.rest, matched) }
+  return { seasons, pairs: extractSeasonEpisodes(name), lone: loneEpisodes(name), leftover: leftoverOf(name, seasons.rest, matched) }
 }
 
 const NUMBER_RE = /(?:^|[^a-z0-9])(\d{1,3})(?![a-z0-9])/gi
-const PART_RE = /(?:^|[^a-z0-9])(?:vol(?:ume)?|part[es]?|pt|dis[ck]o?|cd|dvd(?=[ ._-]|[1-4]))s?[ ._-]*\d{1,3}(?![a-z0-9])/i
+// "Vol1", "Part 2 of 2", "Pt.II", "Volume Two"; the "5.1" of "PT 5.1" is audio.
+const PART_RE = /(?:^|[^a-z0-9])(?:(?:vol(?:ume)?|parte?|pt|dis[ck]o?|cd)[ ._-]*\d{1,3}(?![a-z0-9]|[._][0-2](?![0-9]))|(?:vol(?:ume)?|parte?|pt|dis[ck]o?)[ ._-]+(?:i{1,3}|iv|vi{0,3}|one|two|three|four|um|uma|dois|duas|tr[eê]s|quatro|final)(?![a-z0-9]))/i
+const ORDINAL_PART_RE = /(?:^|[^a-z0-9])(?:\d{1,2}(?:[aªº°]|st|nd|rd|th)|primeir[ao]|segund[ao]|terceir[ao]|[uú]ltim[ao]|first|second|third|final|last)[ ._-]+(?:parte?|volume|metade|half)(?![a-z0-9])/i
+const namesPart = (text: string) => PART_RE.test(text) || ORDINAL_PART_RE.test(text)
 
 // What is left once the season, the title and the format are taken out. A bare
 // number may well be which episodes a pack holds, written in a way nobody
 // taught us to read; a volume is never the whole season.
-function leftoverOf(rest: string, matched: readonly string[]): Leftover {
-  if (PART_RE.test(rest) && !matched.some(p => PART_RE.test(p))) return 'part'
+function leftoverOf(name: string, rest: string, matched: readonly string[]): Leftover {
+  if (namesPart(name) && !matched.some(namesPart)) return 'part'
   const inTitle = matched.map(p => [...p.matchAll(NUMBER_RE)].map(m => m[1]))
   const found = [...rest.matchAll(NUMBER_RE)].map(m => m[1])
   // Each number of the title excuses one of the name: "9-1-1 S02 [01-09]".
@@ -223,6 +227,7 @@ export function assessResult(result: SearchResult, intent: RankIntent, ctx: AskC
     years: [...new Set(extractYears(name, ctx.titleYears))],
     hasTvMarks,
     country: namesCountry(name, matched),
+    part: marks.leftover === 'part',
   }
   const series = intent.kind === 'tv' || season > 0 || intent.episode > 0
     || (intent.kind !== 'movie' && (marks.seasons.all.size > 0 || marks.pairs.length > 0 || marks.lone !== null))
@@ -333,10 +338,9 @@ export function audioAssessment(flags: AudioFlags | undefined, audio: ChatAudio)
 }
 
 // "The Office US": which of the series with that name.
-const COUNTRY_RE = /[ ._(-](?:us|uk|au|nz)[ ._)-]+(?=s\d|(?:19|20)\d\d|season|temporada|\d{1,2}[ªa]?[ ._-]temporada)/i
-const COUNTRY_WORD_RE = /\b(?:us|uk|au|nz)\b/i
+const COUNTRY_RE = /(?:^|[^a-z0-9])(?:us|uk|au|nz)(?![a-z0-9])/i
 const namesCountry = (name: string, matched: readonly string[]) =>
-  COUNTRY_RE.test(name) && !matched.some(p => COUNTRY_WORD_RE.test(p))
+  COUNTRY_RE.test(name) && !matched.some(p => COUNTRY_RE.test(p))
 
 export type YearFit = 'exact' | 'fine' | 'later' | 'missing' | 'remake'
 
