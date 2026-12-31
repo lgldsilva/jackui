@@ -90,7 +90,7 @@ function OpenDownload(props: Opening) {
   if (!modal.clients.clients) return null
   if (dedup) {
     return (
-      <DedupPrompt matches={dedup.matches} totalFiles={dedup.totalFiles} busy={loading}
+      <DedupPrompt matches={dedup.matches} totalFiles={dedup.totalFiles} selectedFiles={dedup.selectedFiles} busy={loading}
         onUseExisting={actions.onUseExisting} onDownloadAll={actions.onDownloadAll} onCancel={actions.onCancel} />
     )
   }

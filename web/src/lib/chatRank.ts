@@ -25,6 +25,12 @@ export type RankInfo = {
   readonly seenBefore: boolean
 }
 
+// What is missing is only which file or audio it has, never which title it is.
+const SAME_TITLE = new Set<RankReason | undefined>([
+  undefined, 'seasonPack', 'episodePack', 'episodeRange', 'episodeUnmarked', 'maybeEpisode', 'noEpisode', 'noSeason', 'dualDub',
+])
+export const sameTitle = ({ verdict, reason }: RankInfo) => verdict !== 'other' && SAME_TITLE.has(reason)
+
 export type RankedResult = SearchResult & { readonly rank: RankInfo }
 
 export type RankedSearch = {

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+import { sameTitle } from '../../lib/chatRank'
 import type { TFunction } from 'i18next'
 import { AlertCircle, AlertTriangle, Loader2, RefreshCw } from 'lucide-react'
 import type { ChatIntent, ChatSuggestion } from '../../api/chat'
@@ -234,7 +235,7 @@ function renderSearchTurn(
         canDownload={canDownload}
         secondQueryFailed={turn.secondQueryFailed}
         resultQueries={turn.resultQueries}
-        onDownload={result => onDownload({ result, intent: turn.intent })}
+        onDownload={result => onDownload({ result, intent: { ...turn.intent, doubtful: !sameTitle(result.rank) } })}
       />
     </div>
   )

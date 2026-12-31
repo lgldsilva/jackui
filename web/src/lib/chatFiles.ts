@@ -4,9 +4,12 @@ import { effectiveSeason } from './chat'
 import { extractSeasonEpisodes, extractSeasons, loneEpisodes } from './chatEpisodes'
 import { classifyExtra, extractTitlePart, extractYears, normalizeText } from './chatMatch'
 
-export type FileIntent = Pick<ChatIntent, 'kind' | 'title' | 'aliases' | 'year' | 'season' | 'episode'>
+export type FileIntent = Pick<ChatIntent, 'kind' | 'title' | 'aliases' | 'year' | 'season' | 'episode'> & {
+  // The search itself could not tell that the result is this title.
+  readonly doubtful?: boolean
+}
 type File = Pick<StreamFile, 'index' | 'path' | 'isVideo'>
-type Match = { indices: Set<number>; reason?: 'missing' | 'ambiguous' }
+type Match = { indices: Set<number>; reason?: 'missing' | 'ambiguous' | 'doubtful' }
 type Entry = { index: number; stem: string; folders: string[]; video: boolean }
 type Episode = { season: number; numbers: number[] }
 const subtitles = new Set(['srt', 'vtt', 'ass', 'ssa', 'sub', 'smi', 'sup', 'idx'])
@@ -119,8 +122,8 @@ function episodeOf(entry: Entry): Episode | null {
   for (const folder of folders) {
     const mark = readEpisode(folder, season)
     if (!mark) continue
-    if (found && !sameEpisodes(found, mark)) return null
-    found = mark
+    if (found && !holds(mark, found)) return null
+    found ??= mark
   }
   return found
 }
@@ -129,29 +132,42 @@ function sameEpisodes(a: Episode, b: Episode) {
   return a.season === b.season && a.numbers.join(',') === b.numbers.join(',')
 }
 
+function holds(outer: Episode, inner: Episode) {
+  return outer.season === inner.season && inner.numbers.every(n => outer.numbers.includes(n))
+}
+
 function wanted(mark: Episode, intent: FileIntent) {
   if (mark.season !== intent.season) return false
-  return !intent.episode || mark.numbers.includes(intent.episode)
+  // E00 is a special or a recap, not part of the season itself.
+  return intent.episode ? mark.numbers.includes(intent.episode) : mark.numbers.some(n => n > 0)
 }
 
 type Show = { intent: FileIntent; titles: string[]; releaseMatches: boolean }
 type Candidate = { index: number; episode: Episode; named: boolean; years: Set<number> }
 
-function compatibleYear(year: number, premiere: number, season: number) {
+// A pack of several seasons names a range of years, which must hold the premiere.
+function yearsFit(part: string, titles: string[], premiere: number, season: number) {
+  const years = [...yearsOf([part], titles)]
+  if (!premiere || !years.length || years.includes(premiere)) return true
   // Later seasons can carry their own broadcast year, but never predate the series.
-  return !premiere || year === premiere || (season > 1 && year > premiere)
+  return season > 1 && Math.min(...years) > premiere
+}
+
+function shortTitle(part: string, titles: string[]) {
+  const short = normalizeText(extractTitlePart(part)) + ' '
+  return titles.some(title => normalizeText(title).startsWith(short))
 }
 
 function identifyEpisode(entry: Entry, episode: Episode, show: Show): Candidate | null {
   const { titles, intent, releaseMatches } = show
   const parts = [...entry.folders, entry.stem]
   const relevant = entry.video ? parts : parts.filter(part => !subtitleFolder(part))
-  if (!relevant.every(part => episodeTitle(part, episode.season, titles))) return null
+  const ownName = titleMatches(entry.stem, titles)
+  if (!relevant.every(part => episodeTitle(part, episode.season, titles) || (ownName && shortTitle(part, titles)))) return null
   const named = parts.some(part => titleMatches(part, titles))
   if (!releaseMatches && !named) return null
-  const years = yearsOf(parts, titles)
-  if (![...years].every(y => compatibleYear(y, intent.year, episode.season))) return null
-  return { index: entry.index, episode, named, years }
+  if (!parts.every(part => yearsFit(part, titles, intent.year, episode.season))) return null
+  return { index: entry.index, episode, named, years: yearsOf(parts, titles) }
 }
 
 function matchesVideo(sub: Candidate, video: Candidate | undefined, competing: Set<number>) {
@@ -197,21 +213,21 @@ function series(entries: Entry[], show: Show): Match {
   return { indices }
 }
 
-function empty(reason: 'missing' | 'ambiguous'): Match {
+function empty(reason: Match['reason']): Match {
   return { indices: new Set(), reason }
 }
 
 export function pickChatFiles(files: readonly File[], intent: FileIntent, release?: string): Match {
+  if (intent.doubtful) return empty('doubtful')
   const titles = [intent.title, ...intent.aliases].filter(title => normalizeText(title))
   if (!titles.length) return empty('missing')
   const entries = files.map(file => entryOf(file, titles)).filter((entry): entry is Entry => !!entry)
   const years = yearsOf(release ? [release] : [], titles)
   const season = effectiveSeason(intent)
   if (season) {
-    if (![...years].every(y => compatibleYear(y, intent.year, season))) return empty('missing')
+    if (release && !yearsFit(release, titles, intent.year, season)) return empty('missing')
     const releaseMatches = !release || titleMatches(release, titles)
-    const [premiere = 0] = years
-    const year = intent.year || (season === 1 ? premiere : 0)
+    const year = intent.year || (season === 1 && years.size ? Math.min(...years) : 0)
     return series(entries, { intent: { ...intent, season, year }, titles, releaseMatches })
   }
   if (intent.kind !== 'movie') return empty('missing')

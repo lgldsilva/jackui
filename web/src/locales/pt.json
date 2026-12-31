@@ -978,6 +978,7 @@
     "dedup": {
       "title": "Você já tem estes arquivos",
       "summary": "{{count}} de {{total}} arquivo(s) deste torrent já estão no seu acervo.",
+      "summarySelected": "{{count}} de {{total}} arquivo(s) escolhidos já estão no seu acervo.",
       "explain": "Vincule os que já existem para assistir na hora, sem rebaixar do swarm — o restante é baixado normalmente.",
       "use_existing": "Aproveitar os que já tenho",
       "download_all": "Baixar tudo mesmo assim",
@@ -1325,6 +1326,7 @@
         "failed": "Não foi possível carregar a lista de arquivos.",
         "drive": "O Google Drive precisa da lista de arquivos. Tente de novo ou escolha uma pasta local para baixar o torrent inteiro.",
         "external": "O cliente externo vai receber o torrent inteiro.",
+        "doubtful": "O chat ficou em dúvida se este resultado é o título pedido. Escolha os arquivos que quer baixar.",
         "ambiguous": "Mais de um vídeo pode corresponder ao pedido. Escolha os arquivos que quer baixar.",
         "missing": "Não foi possível identificar o vídeo pedido. Escolha os arquivos que quer baixar.",
         "total_one": "{{count}} arquivo · {{size}}",

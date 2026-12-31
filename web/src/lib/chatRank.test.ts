@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import type { AudioFlags, SearchResult } from '../api/client'
 import type { ChatRankCandidate, RankIntent, RankVerdict } from './chatRank'
-import { RANK_SECTION_LIMIT, rankSearchResults, resultIdentity } from './chatRank'
+import { RANK_SECTION_LIMIT, rankSearchResults, resultIdentity, sameTitle } from './chatRank'
 
 type Release = {
   readonly id?: string
@@ -1453,4 +1453,17 @@ describe('what one name proves is not lost beside another', () => {
     expect(list).not.toContain('The.Office.US.2005.S02E03.1080p')
     expect(list).not.toContain(undefined)
   })
+})
+
+describe('sameTitle', () => {
+  const office = { title: 'The Office', aliases: [], year: 2001, kind: 'tv' as const, season: 2, episode: 3, resolution: '' as const, audio: '' as const }
+  const both = [2001, 2005].map(year => ({ title: 'The Office', year, kind: 'tv' as const }))
+  const rankOf = (title: string) => {
+    const out = rankSearchResults([{ title, infoHash: 'a'.repeat(40), seeders: 5 } as SearchResult], office, both)
+    return [...out.serve, ...out.uncertain, ...out.other][0].rank
+  }
+  it.each([
+    ['The.Office.2001.S02E03.1080p', true], ['The.Office.2001.S02.1080p', true],
+    ['The.Office.2005.S02E03.1080p', false], ['The.Office.2005.S02.1080p', false], ['The.Office.2005.S01-S09.1080p', false],
+  ])('%s: %s', (title, expected) => expect(sameTitle(rankOf(title))).toBe(expected))
 })

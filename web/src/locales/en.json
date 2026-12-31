@@ -978,6 +978,7 @@
     "dedup": {
       "title": "You already have these files",
       "summary": "{{count}} of {{total}} file(s) in this torrent are already in your collection.",
+      "summarySelected": "{{count}} of {{total}} chosen file(s) are already in your library.",
       "explain": "Link the ones you already have to watch instantly, without re-downloading from the swarm — the rest is downloaded normally.",
       "use_existing": "Use the ones I have",
       "download_all": "Download everything anyway",
@@ -1325,6 +1326,7 @@
         "failed": "Could not load the file list.",
         "drive": "Google Drive needs a file list. Retry or choose a local folder to download the entire torrent.",
         "external": "The external client will receive the entire torrent.",
+        "doubtful": "The chat could not tell whether this result is the title you asked for. Choose the files to download.",
         "ambiguous": "More than one video could match. Select the files you want.",
         "missing": "Could not identify the requested video. Select the files you want.",
         "total_one": "{{count}} file · {{size}}",

@@ -242,8 +242,9 @@ export function assessResult(result: SearchResult, intent: RankIntent, ctx: AskC
   const assessment = worstOf([
     titleAssessment(title, name, ctx.phrases),
     mediaTypeAssessment(result, ctx.phrases),
-    content,
+    // Of equal doubts the first is shown: which title it is matters more than what the pack holds.
     yearAssessment(evidence.years, intent.year, series, ctx.otherPremieres),
+    content,
   ])
   return { result, assessment: { ...assessment, complete: assessment.verdict === 'serve' && content.complete === true }, evidence }
 }

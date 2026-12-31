@@ -164,3 +164,33 @@ it('does not ignore extra markers just because a different marker is in the titl
   expect(pick([stem + '.Sample.mkv'], show).reason).toBe('missing')
   expect(pick([stem + '.mkv', stem + '.Sample.mkv', stem + '.Trailer.srt'], show).indices).toEqual(new Set([8]))
 })
+
+it('marks nothing when the chat itself doubts that the result is the requested title', () => {
+  const found = pick(['The.Office.US.2005.S02E03.mkv'], { ...episode, title: 'The Office', aliases: [], year: 2001, doubtful: true })
+  expect(found).toEqual({ indices: new Set(), reason: 'doubtful' })
+})
+
+it('leaves an E00 special or recap out of a season request', () => {
+  expect(pick(['Severance.S02E00.Recap.mkv', 'Severance.S02E01.mkv'], { ...episode, episode: 0 }).indices).toEqual(new Set([9]))
+})
+
+// Names seen in real torrents.
+it.each([
+  ['a pack with a range of years', 'Future Man', 'Future Man S01-S03 (2017-2020) 720p', ['Season 1/Future Man S01E01 720p.mp4', 'Season 1/Future Man S01E02 720p.mp4'], 0],
+  ['the same pack when the premiere is known', 'Future Man', 'Future Man S01-S03 (2017-2020) 720p', ['Season 1/Future Man S01E01 720p.mp4', 'Season 1/Future Man S01E02 720p.mp4'], 2017],
+  ['single episodes in the folder of a pair', 'Harry Potter e a Pedra Filosofal', 'Harry.Potter.e.a.Pedra.Filosofal.S01E01-02.1080p', ['Harry.Potter.e.a.Pedra.Filosofal.S01E01.1080p.mkv', 'Harry.Potter.e.a.Pedra.Filosofal.S01E02.1080p.mkv'], 0],
+  ['a folder with the short name of the show', 'Harry Potter and the Philosophers Stone', 'Harry Potter S01 2160p', ['Harry.Potter.and.the.Philosophers.Stone.S01E01.mkv', 'Harry.Potter.and.the.Philosophers.Stone.S01E02.mkv'], 0],
+])('marks the episode in %s', (_, title, release, names, year) => {
+  const files = names.map((name, index) => ({ index, path: `${release}/${name}`, isVideo: true }))
+  const found = pickChatFiles(files, { kind: 'tv', title, aliases: [], year, season: 1, episode: 1 }, release)
+  expect([...found.indices]).toEqual([0])
+})
+
+it.each([
+  ['a folder of a longer, different title', 'The Office', 'The Office US S01', 'The.Office.S01E01.mkv', 0],
+  ['a range of years that starts after the premiere', 'The Office', 'The Office S01-S09 (2005-2013)', 'The.Office.S01E01.mkv', 2001],
+  ['a folder of another episode', 'Show', 'Show.S01E02-03', 'Show.S01E01.mkv', 0],
+])('marks nothing in %s', (_, title, release, name, year) => {
+  const files = [{ index: 0, path: `${release}/${name}`, isVideo: true }]
+  expect(pickChatFiles(files, { kind: 'tv', title, aliases: [], year, season: 1, episode: 1 }, release).indices.size).toBe(0)
+})

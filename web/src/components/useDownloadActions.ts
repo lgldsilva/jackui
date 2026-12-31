@@ -27,7 +27,8 @@ type Status = {
   error: string
   notice: SessionNoticeKind | null
   success: SuccessInfo | null
-  dedup: DedupCheckResult | null
+  // selectedFiles is set when only the chosen files were looked up.
+  dedup: (DedupCheckResult & { selectedFiles?: number }) | null
   driveProgress: DriveProgress | null
 }
 
@@ -124,10 +125,10 @@ async function download(ctx: Context) {
   if (interrupted(ctx)) return
   if (check) {
     // Linking an unrequested file would also add it to the user's downloads.
-    const matches = picker.chat && picker.files
-      ? check.matches.filter(m => picker.selected.has(m.fileIndex))
-      : check.matches
-    if (matches.length) { update({ dedup: { ...check, matches } }); return }
+    const dedup: NonNullable<Status['dedup']> = picker.chat && picker.files
+      ? { ...check, matches: check.matches.filter(m => picker.selected.has(m.fileIndex)), selectedFiles: picker.selected.size }
+      : check
+    if (dedup.matches.length) { update({ dedup }); return }
   }
   await enqueue(ctx)
 }
