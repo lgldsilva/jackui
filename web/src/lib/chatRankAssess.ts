@@ -1,7 +1,7 @@
 import type { ChatAudio, ChatIntent, ChatMediaKind } from '../api/chat'
 import type { AudioFlags, SearchResult } from '../api/client'
 import { effectiveSeason } from './chat'
-import { extractSeasonEpisodes, extractSeasons, loneEpisodes, type Seasons } from './chatEpisodes'
+import { extractSeasonEpisodes, extractSeasons, loneEpisodes, mayBeLastEpisode, type Seasons } from './chatEpisodes'
 import {
   classifyExtra, extractTitlePart, extractYears, normalizeText, normalizeTokens, onlyTitleWords, stripAccents,
 } from './chatMatch'
@@ -95,6 +95,7 @@ const namesPart = (text: string) => PART_RE.test(text) || ORDINAL_PART_RE.test(t
 // taught us to read; a volume is never the whole season.
 function leftoverOf(name: string, rest: string, matched: readonly string[]): Leftover {
   if (namesPart(name) && !matched.some(namesPart)) return 'part'
+  if (mayBeLastEpisode(name)) return 'number'
   const inTitle = matched.map(p => [...p.matchAll(NUMBER_RE)].map(m => m[1]))
   const found = [...rest.matchAll(NUMBER_RE)].map(m => m[1])
   // Each number of the title excuses one of the name: "9-1-1 S02 [01-09]".
