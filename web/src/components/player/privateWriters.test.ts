@@ -12,6 +12,7 @@ const WRITERS = {
   'only at the click of the user': [
     'castCommand', 'castStop', 'favoriteRemoveBatch', 'favoriteSetFolderBatch', 'folderCreate', 'localCacheStart',
   ],
+  'sends the video name and possibly dialogue only during public playback': ['checkSubtitle'],
   'says nothing about what the user watched': [
     'fetchMediaToken', 'resolveArt', 'streamMetadataBatch', 'streamPrefetch', 'streamViewerClose', 'streamViewerOpen',
     'usePlaybackIntent.ts',

@@ -49,9 +49,10 @@ type fakeLinksDB struct {
 	nextID int64
 	execs  []fakeExec
 
-	qErr   error  // returned by every Query while set
-	eErr   error  // returned by every Exec while set
-	onExec func() // runs mid-Exec (after the state mutation), for tests that
+	qErr    error  // returned by every Query while set
+	eErr    error  // returned by every Exec while set
+	onQuery func() // runs while Get is in progress, before it reads the row
+	onExec  func() // runs mid-Exec (after the state mutation), for tests that
 	// must cancel a context BETWEEN a successful write and the caller's
 	// next context check — database/sql refuses an Exec whose ctx is
 	// already done, so the hook is the only deterministic window.
@@ -152,6 +153,9 @@ func (c *fakeConn) Begin() (driver.Tx, error) { return nil, fmt.Errorf("transact
 func (c *fakeConn) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	c.db.mu.Lock()
 	defer c.db.mu.Unlock()
+	if c.db.onQuery != nil {
+		c.db.onQuery()
+	}
 	if c.db.qErr != nil {
 		return nil, c.db.qErr
 	}

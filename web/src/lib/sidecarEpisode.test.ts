@@ -24,6 +24,7 @@ describe('pickSidecar', () => {
     ['the same in Subs, longer video name', 'T/Serie.S01E02.1080p.mkv', ['T/Legendas/Serie.S01E01.pt.srt', 'T/Legendas/Serie.S01E02.pt.srt'], 'T/Legendas/Serie.S01E02.pt.srt'],
     ['a double episode in Subs, only close ones', 'T/Serie.S01E02-E03.mkv', ['T/Subs/Serie.S01E01.pt.srt', 'T/Subs/Serie.S01E02.pt.srt', 'T/Subs/Serie.S01E02-E03.pt.sdh.srt'], 'T/Subs/Serie.S01E02-E03.pt.sdh.srt'],
     ['a double episode, the single one listed first', 'Serie.S01E02-E03.mkv', ['Serie.S01E02.pt.srt', 'Serie.S01E02-E03.pt.sdh.srt'], 'Serie.S01E02-E03.pt.sdh.srt'],
+    ['a forced double in Portuguese', 'Serie.S01E02-E03.mkv', ['Serie.S01E02-E03.pt.forçada.srt'], undefined],
     ['a double episode, the single one only', 'Serie.S01E02-E03.mkv', ['Serie.S01E02.pt.srt'], undefined],
     ['a double episode, a subtitle with no mark', 'Serie.S01E02-E03.mkv', ['pt.srt'], 'pt.srt'],
     ['a quality after a dash is no episode', 'Serie.S01E02 - 4K.mkv', ['Serie.S01E01.pt.srt', 'Serie.S01E02.pt.srt'], 'Serie.S01E02.pt.srt'],

@@ -1,9 +1,11 @@
-import { cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { clientLog } from '../../lib/diag'
 import type { TFn } from './playerTypes'
 import TvNavigation from '../TvNavigation'
 import { bootstrapTvMode } from '../../lib/tv/tvMode'
+import { changePreference } from './playbackPreference'
+import { usePlaybackSettings } from './playerSettings'
 import { PlaybackMode } from './PlaybackMode'
 import { usePlaybackTiming } from './playbackTiming'
 
@@ -75,4 +77,17 @@ it('arrows of the remote do not change the preference', () => {
     expect(select).toHaveValue('auto')
     expect(localStorage.getItem('jackui:player.videoPreference')).toBeNull()
   } finally { localStorage.clear(); bootstrapTvMode('') }
+})
+
+it('keeps the current public mode when privacy begins and restores it after private changes', () => {
+  const { result, rerender } = renderHook((privatePlayback: boolean) => usePlaybackSettings(privatePlayback), { initialProps: false })
+  act(() => changePreference('direct'))
+  expect(result.current.preference).toBe('direct')
+  rerender(true)
+  expect(result.current.preference).toBe('direct')
+  act(() => result.current.settings!.change('compatibility'))
+  expect(result.current.preference).toBe('compatibility')
+  rerender(false)
+  expect(result.current.preference).toBe('direct')
+  expect(localStorage.getItem('jackui:player.videoPreference')).toBe('"direct"')
 })

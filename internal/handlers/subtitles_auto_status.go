@@ -10,6 +10,7 @@ import (
 
 	"github.com/lgldsilva/jackui/internal/config"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
+	"github.com/lgldsilva/jackui/internal/middleware"
 	"github.com/lgldsilva/jackui/internal/streamer"
 	"github.com/lgldsilva/jackui/internal/subtitles"
 )
@@ -20,11 +21,11 @@ import (
 // real AutoFetcher + LinksStore + OpenSubtitles client. *subtitles.AutoFetcher
 // satisfies it.
 type SubtitleAutoFetcher interface {
-	StartTorrent(s subtitles.TorrentMeta, hash metainfo.Hash, fileIdx int)
-	StartLocal(hashKey string, fileIdx int, name, path string)
-	Status(ctx context.Context, hashKey string, fileIdx int) subtitles.AutoStatus
+	StartTorrent(s subtitles.TorrentMeta, hash metainfo.Hash, fileIdx int, private ...bool)
+	StartLocal(hashKey string, fileIdx int, name, path string, private ...bool)
+	Status(ctx context.Context, hashKey string, fileIdx int, private ...bool) subtitles.AutoStatus
 	Cancel(hashKey string)
-	RefineOnComplete(s subtitles.TorrentMeta, hash metainfo.Hash, fileIdx int)
+	RefineOnComplete(s subtitles.TorrentMeta, hash metainfo.Hash, fileIdx int, private ...bool)
 }
 
 // StreamAutoHook carries the optional auto-subtitle hook for the stream-open
@@ -100,7 +101,7 @@ func SubtitlesAutoStatus(s *streamer.Streamer, meta subtitles.TorrentMeta, links
 			return
 		}
 		hashKey := target.hash.HexString()
-		st := fetcher.Status(c.Request.Context(), hashKey, target.fileIdx)
+		st := fetcher.Status(c.Request.Context(), hashKey, target.fileIdx, middleware.IsIncognito(c))
 		if st.Status == statusAutoNone {
 			maybeKickAutoFetch(c, fetcher, client, cfg, meta, target.hash, target.fileIdx, st)
 			return
@@ -161,7 +162,7 @@ func resolveSubtitleAutoTarget(c *gin.Context, s *streamer.Streamer) (subtitleAu
 func maybeKickAutoFetch(c *gin.Context, fetcher SubtitleAutoFetcher, client *subtitles.Client,
 	cfg *config.Config, meta subtitles.TorrentMeta, h metainfo.Hash, fileIdx int, st subtitles.AutoStatus) {
 	if autoFetchEnabled(cfg) && client.Enabled() {
-		fetcher.StartTorrent(meta, h, fileIdx) // async; returns immediately
+		fetcher.StartTorrent(meta, h, fileIdx, middleware.IsIncognito(c)) // async; returns immediately
 		respondSubtitleAutoStatus(c, subtitles.AutoStatus{Status: subtitles.StatusPending})
 		return
 	}
@@ -177,7 +178,7 @@ func maybeKickRefine(c *gin.Context, fetcher SubtitleAutoFetcher, links *subtitl
 	if subtitleAutoShouldRefine(st, cfg) && meta != nil && meta.Complete(h, fileIdx) {
 		if row, gerr := links.Get(c.Request.Context(), hashKey, fileIdx); gerr == nil &&
 			row != nil && row.Source != subtitles.SourceHash {
-			fetcher.RefineOnComplete(meta, h, fileIdx)
+			fetcher.RefineOnComplete(meta, h, fileIdx, middleware.IsIncognito(c))
 		}
 	}
 }

@@ -1628,6 +1628,17 @@
       "labelLoading": "Buscando...",
       "labelDefault": "Legendas",
       "autoBadge": "PT-BR (auto)",
+      "rejected": "Legenda automática descartada",
+      "language": {
+        "yes": "Idioma: confere",
+        "no": "Idioma: não confere",
+        "unknown": "Idioma: não foi possível confirmar"
+      },
+      "video": {
+        "other": "Vídeo: indício de outro episódio",
+        "suspect": "Vídeo: duração suspeita",
+        "unknown": "Vídeo: não foi possível confirmar"
+      },
       "autoApplied": "Legenda PT-BR aplicada",
       "autoFailed": "Não encontramos legenda automática",
       "autoQuota": "Cota do OpenSubtitles esgotada — tente mais tarde"

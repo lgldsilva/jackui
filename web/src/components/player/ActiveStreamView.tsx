@@ -230,6 +230,7 @@ export function ActiveStreamView(props: Readonly<{
           onPlaybackStarted={onPlaybackStarted}
           audioMode={audioMode}
           subtitleVttURL={subtitleVttURL}
+          subtitleLoaded={subs.subtitleLoaded}
           seamlessAudioIndex={seamlessAudioIndex}
           probeAudioTracks={probe?.audio}
           onHlsAudioCount={onHlsAudioCount}
@@ -318,6 +319,7 @@ export function ActiveStreamView(props: Readonly<{
           autoSource={autoSource}
           subLoading={subLoading}
           subtitleLabel={subtitleLabel}
+          subtitleCheck={subs.subtitleCheck}
           vlcURL={vlcURL}
           iinaURL={iinaURL}
           infuseURL={infuseURL}

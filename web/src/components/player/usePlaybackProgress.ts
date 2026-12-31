@@ -83,8 +83,8 @@ export function usePlaybackProgress(deps: {
     v.preservesPitch = true
     // Safari/iOS legacy attribute — not in lib.dom but still needed on older WebKit.
     ;(v as unknown as { webkitPreservesPitch?: boolean }).webkitPreservesPitch = true
-    localStorage.setItem('jackui.playbackSpeed', String(playbackSpeed))
-  }, [playbackSpeed, selectedFile, info?.infoHash])
+    if (!privatePlayback) localStorage.setItem('jackui.playbackSpeed', String(playbackSpeed))
+  }, [playbackSpeed, selectedFile, info?.infoHash, privatePlayback])
 
   // Auto-download the next file in the in-torrent queue when the current file
   // finishes streaming. Runs every time the poll updates `info` so it triggers

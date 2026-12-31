@@ -21,6 +21,15 @@ describe('purgeUserScopedUiKeys', () => {
     save('lastSavePath', '/alice/private')
     save('recentSavePaths', ['/alice/private'])
     save('lastClientId', 'qb')
+    save('sub.aaaa.0', {
+      external: '64',
+      embedded: null,
+      sidecar: null,
+      offset: 1.5,
+      picked: { language: 'en', fileName: 'Cove.S02E03.srt', release: 'Cove', season: 2, episode: 3 },
+    })
+    save('sub.bbbb.1', { external: null, embedded: 2, sidecar: null, offset: -0.5 })
+    localStorage.setItem('jackui:sub.bad.0', '{not json')
     // Device/shared settings that must survive the sweep.
     save('mediaModePref', 'ask')
     localStorage.setItem('jackui_language', '"pt"')
@@ -35,6 +44,13 @@ describe('purgeUserScopedUiKeys', () => {
     for (const key of ['lastSavePath', 'recentSavePaths', 'lastClientId']) {
       expect(localStorage.getItem(`jackui:${key}`)).toBeNull()
     }
+    expect(JSON.parse(localStorage.getItem('jackui:sub.aaaa.0')!)).toEqual({
+      external: '64', embedded: null, sidecar: null, offset: 1.5,
+    })
+    expect(JSON.parse(localStorage.getItem('jackui:sub.bbbb.1')!)).toEqual({
+      external: null, embedded: 2, sidecar: null, offset: -0.5,
+    })
+    expect(localStorage.getItem('jackui:sub.bad.0')).toBe('{not json')
     // Settings untouched.
     expect(localStorage.getItem('jackui:mediaModePref')).toBe('"ask"')
     expect(localStorage.getItem('jackui_language')).toBe('"pt"')
@@ -141,6 +157,13 @@ describe('logout sweeps user-scoped UI keys', () => {
     save('lastRoute', '/history')
     save('library.filter', 'movies')
     save('downloads.completedFilter', 'failed')
+    save('sub.aaaa.0', {
+      external: '64',
+      embedded: null,
+      sidecar: null,
+      offset: 1.5,
+      picked: { language: 'en', fileName: 'Cove.S02E03.srt', release: 'Cove', season: 2, episode: 3 },
+    })
     // …and a device setting that must survive.
     save('mediaModePref', 'audio')
 
@@ -151,6 +174,9 @@ describe('logout sweeps user-scoped UI keys', () => {
     expect(localStorage.getItem('jackui:lastRoute')).toBeNull()
     expect(localStorage.getItem('jackui:library.filter')).toBeNull()
     expect(localStorage.getItem('jackui:downloads.completedFilter')).toBeNull()
+    expect(JSON.parse(localStorage.getItem('jackui:sub.aaaa.0')!)).toEqual({
+      external: '64', embedded: null, sidecar: null, offset: 1.5,
+    })
     expect(localStorage.getItem('jackui:mediaModePref')).toBe('"audio"')
     expect(sessionStorage.getItem('jackui.incomingMagnets')).toBeNull()
     expect(takeIncoming()).toEqual([])
@@ -199,15 +225,18 @@ describe('download folders belong to one account', () => {
     expect(stored()).toEqual([null, null, null])
 
     leave()
+    save('sub.aaaa.0', { external: '64', embedded: null, sidecar: null, offset: 1.5, picked: { language: 'en', fileName: 'Cove.S02E03.srt' } })
     cleanup()
     open()
     expect(await screen.findByText('user2')).toBeInTheDocument()
     expect(stored()).not.toContain(null)
+    expect(JSON.parse(localStorage.getItem('jackui:sub.aaaa.0')!)).toHaveProperty('picked')
 
     cleanup()
     serve(3)
     open()
     expect(await screen.findByText('user3')).toBeInTheDocument()
     expect(stored()).toEqual([null, null, null])
+    expect(JSON.parse(localStorage.getItem('jackui:sub.aaaa.0')!)).toEqual({ external: '64', embedded: null, sidecar: null, offset: 1.5 })
   })
 })

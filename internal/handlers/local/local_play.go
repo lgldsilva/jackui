@@ -282,7 +282,7 @@ func LocalPlay(b *lb.Browser, lib *library.Store, fetcher ...subtitleAutoFetcher
 		// addressed by the pseudo-hash alone; the status route carries :file for
 		// wire symmetry and the web always sends 0.
 		if !isAudio && len(fetcher) > 0 && fetcher[0] != nil {
-			fetcher[0].StartLocal(localInfoHash(cacheMount(c, mount), path), 0, filepath.Base(path), abs)
+			fetcher[0].StartLocal(localInfoHash(cacheMount(c, mount), path), 0, filepath.Base(path), abs, middleware.IsIncognito(c))
 		}
 		c.JSON(http.StatusOK, resp)
 	}

@@ -29,13 +29,13 @@ type fakeLocalFetcher struct {
 	local  []string // "hashKey#fileIdx|name|path"
 }
 
-func (f *fakeLocalFetcher) StartLocal(hashKey string, fileIdx int, name, path string) {
+func (f *fakeLocalFetcher) StartLocal(hashKey string, fileIdx int, name, path string, _ ...bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.local = append(f.local, hashKey+"#"+strconvItoa(fileIdx)+"|"+name+"|"+path)
 }
 
-func (f *fakeLocalFetcher) Status(_ context.Context, _ string, _ int) subtitles.AutoStatus {
+func (f *fakeLocalFetcher) Status(_ context.Context, _ string, _ int, _ ...bool) subtitles.AutoStatus {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	// Mirror the real AutoFetcher.Status: it ALWAYS reports one of the four

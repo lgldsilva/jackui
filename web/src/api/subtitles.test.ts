@@ -1,14 +1,16 @@
 import { vi, describe, it, expect, beforeEach } from 'vitest'
 
 const getMock = vi.fn()
-vi.mock('./http', () => ({
-  api: { get: (...a: unknown[]) => getMock(...a) },
+const postMock = vi.fn()
+vi.mock('./http', async () => ({
+  privately: (await vi.importActual<typeof import('./http')>('./http')).privately,
+  api: { get: (...a: unknown[]) => getMock(...a), post: (...a: unknown[]) => postMock(...a) },
   withToken: (u: string, override?: string) =>
     `${u}${u.includes('?') ? '&' : '?'}token=${override ?? 'tok'}`,
 }))
 
 import { buildLocalHash, setLocalViewAsUser } from './local-base'
-import { subtitleAutoStatus } from './subtitles'
+import { checkSubtitle, subtitleAutoStatus } from './subtitles'
 // Locale parity check for the lane's new i18n keys (JSON import = validity proof).
 import pt from '../locales/pt.json'
 import en from '../locales/en.json'
@@ -19,6 +21,12 @@ describe('subtitleAutoStatus URL routing', () => {
   beforeEach(() => {
     getMock.mockReset()
     getMock.mockResolvedValue({ data: { status: 'none' } })
+  })
+
+  it.each([HASH, buildLocalHash('Movies', 'Show.mkv')])('marks the private poll for %s', async hash => {
+    const { signal } = new AbortController()
+    await subtitleAutoStatus(hash, 0, signal, true)
+    expect(getMock).toHaveBeenCalledWith(expect.any(String), { signal, headers: { 'X-JackUI-Incognito': '1' } })
   })
 
   it('builds /stream/:hash/:idx/subtitles/auto for torrent hashes', async () => {
@@ -159,4 +167,15 @@ describe('i18n keys for subtitle auto-status (lanes W1/W2)', () => {
     expect(ptSettings.title).toBe('Legendas')
     expect(enSettings.title).toBe('Subtitles')
   })
+})
+
+it('checks the cached file with no request to the download URL', async () => {
+  getMock.mockClear()
+  const body = { id: '81', language: 'pt', video: 'Cloud.S02E04.mkv', episode: 3 }
+  const verdict = { language: 'unknown', video: 'other' }
+  const { signal } = new AbortController()
+  postMock.mockResolvedValue({ data: verdict })
+  expect(await checkSubtitle(body, signal)).toEqual(verdict)
+  expect(postMock).toHaveBeenCalledWith('/subtitles/check', body, { signal })
+  expect(getMock).not.toHaveBeenCalled()
 })
