@@ -108,7 +108,7 @@ func TestAdminUserRoutes_InvalidID(t *testing.T) {
 func TestAdminResetPassword_WithPassword(t *testing.T) {
 	store := newAuthStore(t)
 	user := createTestUser(t, store, "alice", "oldpass1")
-	if _, err := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, false, "UA", "1.2.3.4"); err != nil {
+	if _, err := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour, UserAgent: "UA", IP: "1.2.3.4"}); err != nil {
 		t.Fatal(err)
 	}
 	r := adminUsersRouter(store, adminClaims())
@@ -143,7 +143,7 @@ func TestAdminResetPassword_ShortPassword(t *testing.T) {
 func TestAdminResetPassword_LinkMode(t *testing.T) {
 	store := newAuthStore(t)
 	user := createTestUser(t, store, "alice", "oldpass1")
-	if _, err := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, false, "", ""); err != nil {
+	if _, err := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour}); err != nil {
 		t.Fatal(err)
 	}
 	r := adminUsersRouterWithBaseURL(store, adminClaims(), "https://example.com")
@@ -180,10 +180,10 @@ func TestAdminResetPassword_LinkMode(t *testing.T) {
 func TestAdminUserSessions_ListRevokeRevokeAll(t *testing.T) {
 	store := newAuthStore(t)
 	user := createTestUser(t, store, "alice", "secret123")
-	if _, err := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, false, "Safari iPhone", "10.0.0.7"); err != nil {
+	if _, err := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour, UserAgent: "Safari iPhone", IP: "10.0.0.7"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, true, "Chrome Desktop", "10.0.0.8"); err != nil {
+	if _, err := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour, Remember: true, UserAgent: "Chrome Desktop", IP: "10.0.0.8"}); err != nil {
 		t.Fatal(err)
 	}
 	r := adminUsersRouter(store, adminClaims())
@@ -356,11 +356,11 @@ func TestChangePassword_RevokesOtherSessions(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	store := newAuthStore(t)
 	user := createTestUser(t, store, "alice", "secret123")
-	keep, err := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, false, "this device", "10.0.0.1")
+	keep, err := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour, UserAgent: "this device", IP: "10.0.0.1"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, false, "other device", "10.0.0.2"); err != nil {
+	if _, err := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour, UserAgent: "other device", IP: "10.0.0.2"}); err != nil {
 		t.Fatal(err)
 	}
 

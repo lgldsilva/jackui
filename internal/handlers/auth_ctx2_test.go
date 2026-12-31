@@ -39,7 +39,7 @@ func TestDeviceToken_ClientGone_StillPersistsKey(t *testing.T) {
 func TestLogout_ClientGone_StillRevokesRefreshToken(t *testing.T) {
 	store := newAuthStore(t)
 	user := createTestUser(t, store, "bye", "pass")
-	refresh, _ := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, false, "", "")
+	refresh, _ := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour})
 	callGone(Logout(store), http.MethodPost, "/api/auth/logout", `{"refresh":"`+refresh+`"}`, nil, nil)
 	if _, _, err := store.ValidateRefreshToken(context.Background(), refresh); err == nil {
 		t.Fatal("refresh token must be revoked even when the client dropped")
@@ -50,8 +50,8 @@ func TestSessionRevocations_ClientGone_StillRevoke(t *testing.T) {
 	store := newAuthStore(t)
 	user := createTestUser(t, store, "sess", "pass")
 	claims := &auth.Claims{UserID: user.ID, Username: user.Username, Role: auth.RoleUser}
-	keep, _ := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, false, "keep", "")
-	other, _ := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, false, "other", "")
+	keep, _ := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour, UserAgent: "keep"})
+	other, _ := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour, UserAgent: "other"})
 
 	callGone(RevokeOtherSessions(store), http.MethodPost, "/", `{"refresh":"`+keep+`"}`, nil, claims)
 	if _, _, err := store.ValidateRefreshToken(context.Background(), other); err == nil {

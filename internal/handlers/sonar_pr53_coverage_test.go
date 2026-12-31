@@ -131,10 +131,10 @@ func TestDownloadsRecheckInvalidInfoHash(t *testing.T) {
 func TestRefreshStoreAndOutcomeErrors(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	// Closed pool: the rotation itself errors → 500.
+	// Closed pool: the rotation itself errors → 503, so the client keeps the session.
 	w := invokeCoverageHandler(t, Refresh(closedAuthStore(t), nil), http.MethodPost, "/api/auth/refresh", `{"refresh":"tok"}`)
-	if w.Code != http.StatusInternalServerError {
-		t.Fatalf("closed store status = %d, want %d", w.Code, http.StatusInternalServerError)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("closed store status = %d, want %d", w.Code, http.StatusServiceUnavailable)
 	}
 
 	// Live store, unknown token: outcome RefreshInvalid → 401.

@@ -6,7 +6,7 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import type { InternalAxiosRequestConfig } from 'axios'
 import { AuthProvider, useAuth } from './AuthContext'
 import { advanceSessionEpoch, resetSessionLockStateForTests } from './sessionLock'
-import { api } from '../api/http'
+import { api, fetchMediaToken } from '../api/http'
 import { save } from '../lib/storage'
 import { enablePush, isPushEnabled, PUSH_CHANGED_EVENT, releasePushOnSignOut, syncPush } from '../lib/push'
 import { FakePushBrowser, endpointId } from '../test/fakePush'
@@ -381,5 +381,30 @@ describe('late or failed clean-up', () => {
     await vi.advanceTimersByTimeAsync(100)
     expect(browser.sub).not.toBeNull()
     expect(calls).toEqual([])
+  })
+})
+
+describe('authentication database outage', () => {
+  it('keeps the session on a 503 during restore and retries without rotating the cookie', async () => {
+    save('auth.access', 'alice')
+    down = url => url === '/auth/me' ? 503 : null
+    app()
+    await waitFor(() => expect(screen.queryByRole('alert') || calls.includes('/auth/refresh')).toBeTruthy(), { timeout: 4000 })
+    expect(calls).not.toContain('/auth/refresh')
+    expect(calls).not.toContain('/auth/logout')
+    expect(localStorage.getItem('jackui:auth.access')).toBe(JSON.stringify('alice'))
+    down = () => null
+    await act(async () => { screen.getByRole('button').click() })
+    await is('alice')
+  })
+
+  it('does not sign out or rotate on a 503 while requesting a media token', async () => {
+    await aliceWithPush()
+    down = url => url === '/auth/media-token' ? 503 : null
+    await expect(fetchMediaToken()).rejects.toMatchObject({ response: { status: 503 } })
+    await is('alice')
+    expect(owners()).toEqual([USERS.alice])
+    expect(calls).not.toContain('/auth/logout')
+    expect(calls).not.toContain('/auth/refresh')
   })
 })

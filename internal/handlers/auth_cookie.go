@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/lgldsilva/jackui/internal/auth"
 )
 
 // RefreshCookieName / RefreshCookiePath scope the httpOnly refresh cookie
@@ -22,16 +23,6 @@ const (
 // and production terminates TLS at the reverse proxy. A plain-HTTP LAN client
 // would silently drop the cookie — the documented deployments are the
 // https:// domain or localhost.
-
-// cookieTTL is the cookie lifetime: it mirrors the refresh token's sliding
-// window (24h normal / 30d remember) so an idle browser stops carrying it
-// once the server-side session is gone anyway.
-func cookieTTL(remember bool) time.Duration {
-	if remember {
-		return refreshTTLRemember
-	}
-	return refreshTTLNormal
-}
 
 // setRefreshCookie writes the httpOnly refresh cookie. SameSite=Strict: the
 // cookie is only read by same-origin fetches to /api/auth, never by
@@ -79,6 +70,6 @@ func refreshFromCookie(c *gin.Context) string {
 // writeTokens emits the standard token bundle plus the httpOnly refresh
 // cookie. Bodies are unchanged so native clients keep the body-based flow.
 func writeTokens(c *gin.Context, resp tokenResp, remember bool) {
-	setRefreshCookie(c, resp.Refresh, cookieTTL(remember))
+	setRefreshCookie(c, resp.Refresh, auth.RefreshTTL(remember))
 	c.JSON(http.StatusOK, resp)
 }
