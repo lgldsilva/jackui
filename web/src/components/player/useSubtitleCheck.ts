@@ -1,0 +1,109 @@
+import { useEffect, useState, type Dispatch, type SetStateAction } from 'react'
+import {
+  checkSubtitle, isLocalHash, type CheckRequest, type SidecarSubtitle,
+  type StreamProbe, type SubtitleCheck, type TorrentInfo,
+} from '../../api/client'
+import { effectiveSubtitle } from './effectiveSubtitle'
+import { emptySubtitle, type SubtitleChoice } from './playerHooks'
+
+type Options = {
+  choice: SubtitleChoice
+  setChoice: Dispatch<SetStateAction<SubtitleChoice>>
+  selectedFile: number
+  info: TorrentInfo | null
+  sidecars: SidecarSubtitle[]
+  probe?: StreamProbe | null
+  originals: WeakMap<TextTrackCue, { start: number; end: number }>
+}
+
+export function rejectionCheck(reason?: string): SubtitleCheck | undefined {
+  switch (reason) {
+    case 'wrong_both': return { language: 'no', video: 'other' }
+    case 'wrong_language': return { language: 'no', video: 'unknown' }
+    case 'wrong_episode': return { language: 'unknown', video: 'other' }
+  }
+}
+
+const maxBytes = 2 * 1024 * 1024
+
+function timestamp(time: number) {
+  return new Date(time * 1000).toISOString().slice(11, 23)
+}
+
+// A track load is the only source of extracted cues. Never fetch its URL again.
+function loadedVtt(cues: TextTrackCueList, originals: Options['originals']) {
+  const lines = ['WEBVTT']
+  const encoder = new TextEncoder()
+  let bytes = 6
+  for (const cue of cues) {
+    const original = originals.get(cue)
+    const start = original?.start ?? cue.startTime
+    const end = original?.end ?? cue.endTime
+    const text = (cue as VTTCue).text
+    if (!text || !(start >= 0 && end > start && end < 86400)) continue
+    if (text.length > maxBytes) return ''
+    const line = timestamp(start) + ' --> ' + timestamp(end) + '\n' + text
+    bytes += 2 + encoder.encode(line).length
+    if (bytes > maxBytes) return ''
+    lines.push(line)
+  }
+  return lines.length > 1 ? lines.join('\n\n') : ''
+}
+
+function sidecarReady(opts: Options, index: number) {
+  const sidecar = opts.sidecars.find(s => s.index === index)
+  if (!sidecar || !['srt', 'vtt'].includes(sidecar.format) || sidecar.size <= 0 || sidecar.size > maxBytes) return
+  if (opts.info && isLocalHash(opts.info.infoHash)) return sidecar
+  const file = opts.info?.files.find(f => f.index === index)
+  if (file && file.size === sidecar.size && file.downloaded >= file.size) return sidecar
+}
+
+function requestFor(choice: SubtitleChoice, cues: TextTrackCueList | undefined, source: {
+  video: string; duration?: number; language?: string; fileName?: string
+}, originals: Options['originals']): CheckRequest | null {
+  if (choice.autoSub) return { ...source, id: choice.autoSub.id, language: choice.autoSub.language }
+  if (!cues) return null
+  if (choice.subActive) {
+    const { language, fileName, release, season, episode } = choice.picked ?? {}
+    return { ...source, id: choice.subActive, language, fileName, release, season, episode }
+  }
+  const text = loadedVtt(cues, originals)
+  return text ? { ...source, text } : null
+}
+
+export function useSubtitleCheck(opts: Options) {
+  const { choice, setChoice, info, probe, originals } = opts
+  const [loaded, setLoaded] = useState<{ choice: SubtitleChoice; cues: TextTrackCueList }>()
+  const [answer, setAnswer] = useState<{ choice: SubtitleChoice; check: SubtitleCheck }>()
+  const sub = effectiveSubtitle(choice)
+  const sidecar = sub?.kind === 'sidecar' ? sidecarReady(opts, sub.id) : undefined
+  const track = probe?.subtitles.find(s => s.index === choice.embeddedSub)
+  const video = info?.files.find(f => f.index === opts.selectedFile)?.path.split(/[\\/]/).pop()
+  const duration = probe?.durationSec
+  const language = sidecar?.language ?? track?.language
+  const fileName = sidecar?.path.split(/[\\/]/).pop() ?? track?.title
+  const ready = sub?.kind !== 'sidecar' || !!sidecar
+  const cues = loaded?.choice === choice ? loaded.cues : undefined
+  useEffect(() => {
+    if (!video || !ready) return
+    const request = requestFor(choice, cues, { video, duration, language, fileName }, originals)
+    if (!request) return
+    const controller = new AbortController()
+    checkSubtitle(request, controller.signal).then(check => {
+      if (controller.signal.aborted) return
+      if (choice.manual || (check.language !== 'no' && check.video !== 'other')) {
+        setAnswer({ choice, check })
+        return
+      }
+      // Settle this file so dropping a bad track cannot restart the auto poller.
+      setChoice(prev => prev !== choice ? prev : { ...emptySubtitle, key: prev.key, subOffset: 0, manual: true, check })
+    }).catch(() => { /* Playback does not depend on verification. */ })
+    return () => controller.abort()
+  }, [choice, cues, ready, video, duration, language, fileName, originals, setChoice])
+  return {
+    subtitleCheck: answer?.choice === choice ? answer.check : choice.check ?? null,
+    subtitleLoaded: (cues: TextTrackCueList | null) => {
+      if (cues && sub && sub.kind !== 'custom' && !choice.autoSub) setLoaded({ choice, cues })
+    },
+  }
+}

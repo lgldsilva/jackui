@@ -1622,6 +1622,17 @@
       "labelLoading": "Searching...",
       "labelDefault": "Subtitles",
       "autoBadge": "PT-BR (auto)",
+      "rejected": "Automatic subtitle skipped",
+      "language": {
+        "yes": "Language: matches",
+        "no": "Language: mismatch",
+        "unknown": "Language: unknown"
+      },
+      "video": {
+        "other": "Video: possible different episode",
+        "suspect": "Video: duration looks unusual",
+        "unknown": "Video: unknown"
+      },
       "autoApplied": "PT-BR subtitle applied",
       "autoFailed": "No automatic subtitle found",
       "autoQuota": "OpenSubtitles quota exhausted — try later"

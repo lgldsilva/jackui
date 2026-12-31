@@ -230,7 +230,7 @@ export default function PlayerModal({
 
   // Subtitle cluster (external/embedded/sidecar/custom tracks, OpenSubtitles
   // panel, sync offset). probe stays here (shared) and is fed in via setProbe.
-  const subs = useSubtitles({ videoRef, videoError, info, selectedFile, serverReady, result, mediaToken, setProbe, autoFetchEnabled: subtitleSettings?.auto_fetch ?? false })
+  const subs = useSubtitles({ videoRef, videoError, probe, info, selectedFile, serverReady, result, mediaToken, setProbe, autoFetchEnabled: subtitleSettings?.auto_fetch ?? false })
   const {
     subActive, embeddedSub, customSubURL, localEmbeddedVttURL, sidecarIdx,
     resetSubtitles, resetSubtitlesForFile,

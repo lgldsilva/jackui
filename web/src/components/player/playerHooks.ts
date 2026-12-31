@@ -8,6 +8,8 @@ import { pickSidecar } from '../../lib/sidecarEpisode'
 import { findIntroSkip, shouldShowSkipIntro } from '../../lib/skipIntro'
 import type { MediaChapter } from '../../api/stream-types'
 import {
+  Subtitle,
+  SubtitleCheck,
   StreamProbe,
   TorrentInfo,
   TranscodeCapabilities,
@@ -24,7 +26,10 @@ import { effectiveSubtitle, type SubtitleSources } from './effectiveSubtitle'
 
 // Per-file subtitle choice persisted in localStorage (mirrors the type in
 // PlayerModal). Kept local to avoid a circular import.
+type SubtitleMetadata = Pick<Subtitle, 'language' | 'fileName' | 'release' | 'season' | 'episode'>
+
 type SubChoiceLite = {
+  readonly picked?: SubtitleMetadata
   readonly external: string | null
   readonly embedded: number | null
   readonly sidecar: number | null
@@ -297,6 +302,7 @@ export function useMediaSession({ videoRef, info, selectedFile, playlistName, on
 type SubtitleOffsetOpts = SubtitleSources & {
   readonly videoError?: boolean
   readonly fileKey?: string
+  readonly mediaToken?: string
   readonly videoRef: RefObject<HTMLVideoElement>
   readonly localEmbeddedVttURL: string
   readonly subOffset: number
@@ -350,7 +356,8 @@ export function useSubtitleOffset(opts: SubtitleOffsetOpts) {
         el.removeEventListener('load', onLoad)
       }
     }
-  }, [videoRef, opts.videoError, opts.fileKey, sub?.kind, sub?.id, localEmbeddedVttURL, subOffset])
+  }, [videoRef, opts.videoError, opts.fileKey, opts.mediaToken, sub?.kind, sub?.id, localEmbeddedVttURL, subOffset])
+  return originals
 }
 
 type TrackProbeOpts = {
@@ -414,17 +421,28 @@ function savedSubtitleChoice(key: string) {
   // Older versions could save several competing tracks. Restore only the
   // one the player actually showed, together with its offset.
   const sub = effectiveSubtitle({ subActive: saved.external, embeddedSub: saved.embedded, sidecarIdx: saved.sidecar })
-  return sub && { sub, offset: saved.offset || 0 }
+  return sub && { sub, offset: saved.offset || 0, picked: saved.picked }
 }
 
-function restoreChoice(key: string) {
+export type SubtitleChoice = typeof emptySubtitle & {
+  key: string
+  manual: boolean
+  subOffset: number
+  picked?: SubtitleMetadata
+  check?: SubtitleCheck
+}
+
+function restoreChoice(key: string): SubtitleChoice {
   const saved = key && savedSubtitleChoice(key)
-  const choice = { ...emptySubtitle, key, manual: !!saved, subOffset: 0 }
+  const choice: SubtitleChoice = { ...emptySubtitle, key, manual: !!saved, subOffset: 0 }
   if (!saved) return choice
   const { sub, offset } = saved
   if (sub.kind === 'sidecar') choice.sidecarIdx = sub.id
   if (sub.kind === 'embedded') choice.embeddedSub = sub.id
-  if (sub.kind === 'external') choice.subActive = sub.id
+  if (sub.kind === 'external') {
+    choice.subActive = sub.id
+    choice.picked = saved.picked
+  }
   choice.subOffset = offset
   return choice
 }
@@ -435,11 +453,11 @@ export function useSubtitleChoicePersist(info: TorrentInfo | null, selectedFile:
   // Switch the whole choice before committing effects, even when the caller
   // resets and changes selectedFile in the same React batch.
   if (choice.key !== key) setChoice(restoreChoice(key))
-  const { subActive, embeddedSub, sidecarIdx, subOffset } = choice
+  const { subActive, embeddedSub, sidecarIdx, subOffset, picked } = choice
   useEffect(() => {
     if (!key || choice.key !== key) return
-    save<SubChoiceLite>(key, { external: subActive, embedded: embeddedSub, sidecar: sidecarIdx, offset: subOffset })
-  }, [key, choice.key, subActive, embeddedSub, sidecarIdx, subOffset])
+    save<SubChoiceLite>(key, { external: subActive, embedded: embeddedSub, sidecar: sidecarIdx, offset: subOffset, picked })
+  }, [key, choice.key, subActive, embeddedSub, sidecarIdx, subOffset, picked])
   return [choice, setChoice] as const
 }
 

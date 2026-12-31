@@ -135,6 +135,7 @@ func (a *AutoFetcher) StartTorrent(s TorrentMeta, hash metainfo.Hash, fileIdx in
 	a.start(fetchKey{key, fileIdx}, func(ctx context.Context, langs string) {
 		a.run(ctx, key, fileIdx, langs, func(ctx context.Context) (SearchOpts, string) {
 			if opts, ok := a.tier1Torrent(ctx, s, hash, fileIdx, langs); ok {
+				opts.videoName = s.Name(hash, fileIdx)
 				return opts, SourceHash
 			}
 			return a.tier2(ctx, s.Name(hash, fileIdx), langs)
@@ -152,6 +153,7 @@ func (a *AutoFetcher) StartLocal(hashKey string, fileIdx int, name, path string)
 	a.start(fetchKey{hashKey, fileIdx}, func(ctx context.Context, langs string) {
 		a.run(ctx, hashKey, fileIdx, langs, func(ctx context.Context) (SearchOpts, string) {
 			if opts, ok := a.tier1Local(path, langs); ok {
+				opts.videoName = name
 				return opts, SourceHash
 			}
 			return a.tier2(ctx, name, langs)
@@ -368,7 +370,14 @@ func (a *AutoFetcher) searchDownloadPersist(ctx context.Context, hashKey string,
 	if ctx.Err() != nil {
 		return
 	}
-	if _, err := a.client.Download(pick.ID); err != nil {
+	reason, err := a.client.downloadChecked(pick, opts.videoName)
+	if reason != "" {
+		if !reSearch {
+			_ = a.links.MarkFailed(ctx, hashKey, fileIdx, reason)
+		}
+		return
+	}
+	if err != nil {
 		if !reSearch {
 			a.markFailure(ctx, hashKey, fileIdx, err)
 		}
@@ -391,7 +400,7 @@ func (a *AutoFetcher) refine(ctx context.Context, s TorrentMeta, hash metainfo.H
 	if err != nil || row == nil {
 		return
 	}
-	if row.Source == SourceHash || row.HashRefined {
+	if row.Status != StatusReady || row.Source == SourceHash || row.HashRefined {
 		return // already frame-exact, or refinement already attempted
 	}
 	id := hashKey + "#" + strconv.Itoa(fileIdx)
@@ -426,7 +435,7 @@ func (a *AutoFetcher) refine(ctx context.Context, s TorrentMeta, hash metainfo.H
 		a.markRefineFailure(ctx, hashKey, fileIdx)
 		return
 	}
-	if _, err := a.client.Download(pick.ID); err != nil {
+	if reason, err := a.client.downloadChecked(pick, s.Name(hash, fileIdx)); err != nil || reason != "" {
 		a.markRefineFailure(ctx, hashKey, fileIdx)
 		return
 	}
@@ -481,6 +490,7 @@ func (a *AutoFetcher) tier2(ctx context.Context, name, langs string) (SearchOpts
 	q := parser.Parse(name)
 	opts := SearchOpts{
 		Query:     cleanVideoTitle(name),
+		videoName: name,
 		Season:    q.Season,
 		Episode:   q.Episode,
 		Languages: langs,

@@ -135,6 +135,9 @@ func (c *Client) Enabled() bool {
 }
 
 type Subtitle struct {
+	FileName     string `json:"fileName,omitempty"`
+	Season       int    `json:"season,omitempty"`
+	Episode      int    `json:"episode,omitempty"`
 	ID           string `json:"id"`
 	Language     string `json:"language"`
 	Release      string `json:"release"`
@@ -162,6 +165,7 @@ type Subtitle struct {
 
 // SearchOpts is the union of all OpenSubtitles search parameters we support.
 type SearchOpts struct {
+	videoName     string // Kept separate from the query, which may omit the episode.
 	Query         string
 	MovieHash     string // OS file hash; best signal for exact-match
 	MovieBytesize int64  // required alongside MovieHash
@@ -239,6 +243,10 @@ func (c *Client) search(q url.Values) ([]Subtitle, error) {
 	var parsed struct {
 		Data []struct {
 			Attributes struct {
+				Feature struct {
+					Season  int `json:"season_number"`
+					Episode int `json:"episode_number"`
+				} `json:"feature_details"`
 				Language        string `json:"language"`
 				Release         string `json:"release"`
 				URL             string `json:"url"`
@@ -271,6 +279,9 @@ func (c *Client) search(q url.Values) ([]Subtitle, error) {
 		}
 		out = append(out, Subtitle{
 			ID:            strconv.Itoa(d.Attributes.Files[0].FileID),
+			FileName:      d.Attributes.Files[0].FileName,
+			Season:        d.Attributes.Feature.Season,
+			Episode:       d.Attributes.Feature.Episode,
 			Language:      d.Attributes.Language,
 			Release:       d.Attributes.Release,
 			URL:           d.Attributes.URL,

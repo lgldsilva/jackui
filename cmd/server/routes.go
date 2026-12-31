@@ -902,6 +902,7 @@ func registerSubtitleRoutes(api *gin.RouterGroup, deps *appDeps) {
 	// settings routes.
 	api.GET("/settings/subtitles", handlers.SubtitlesGetSettings(deps.cfg))
 	api.GET("/subtitles/search", handlers.SubtitlesSearch(deps.subtitleClient, deps.cfg))
+	api.POST("/subtitles/check", handlers.SubtitlesCheck(deps.subtitleClient))
 	api.GET("/subtitles/download/:fileId", handlers.SubtitlesDownload(deps.subtitleClient))
 	api.GET("/subtitles/enabled", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"enabled": deps.subtitleClient.Enabled()})

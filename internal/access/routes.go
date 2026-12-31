@@ -125,6 +125,7 @@ var routeRules = []routeRule{
 	{anyMethod, "/api/library/*", History},
 	{get, "/api/preview/*", Play},
 	{get, "/api/subtitles/*", Play},
+	{"POST", "/api/subtitles/check", Play},
 	{get, "/api/lyrics", Play},
 	{get, "/api/settings/subtitles", Play},
 	{get, "/api/recommendations", Play},

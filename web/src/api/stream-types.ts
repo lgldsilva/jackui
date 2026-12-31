@@ -153,6 +153,7 @@ export type MediaChapter = {
 }
 
 export type StreamProbe = {
+  durationSec?: number
   playMethod?: 'direct' | 'transcode'
   reason?: string
   videoWidth?: number

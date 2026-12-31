@@ -57,6 +57,9 @@ export type Subtitle = {
   id: string
   language: string
   release: string
+  fileName?: string
+  season?: number
+  episode?: number
   url: string
   uploaderName: string
   downloads: number
@@ -180,4 +183,24 @@ export const subtitleAutoStatus = async (
       ? { ...data.subtitle, vttUrl: withToken(data.subtitle.vttUrl) }
       : undefined,
   }
+}
+
+export type SubtitleCheck = {
+  language: 'yes' | 'no' | 'unknown'
+  video: 'other' | 'suspect' | 'unknown'
+}
+
+export type CheckRequest = {
+  video: string
+  duration?: number
+  language?: string
+  fileName?: string
+  release?: string
+  season?: number
+  episode?: number
+} & ({ id: string } | { text: string })
+
+export async function checkSubtitle(request: CheckRequest, signal: AbortSignal) {
+  const { data } = await api.post<SubtitleCheck>('/subtitles/check', request, { signal })
+  return data
 }
