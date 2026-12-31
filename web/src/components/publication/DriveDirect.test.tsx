@@ -196,6 +196,14 @@ describe('useDriveDirectSubmit', () => {
     expect(out.error).toBe(i18n.t('publication.direct.batchAborted', { done: 1, total: 3, reason: 'cancelled' }))
   })
 
+  it('counts only what the server confirmed when it loses sight of a batch', async () => {
+    vi.mocked(pubApi.publishDirectBatch).mockResolvedValue(job({ status: 'running', total: 2, done: 0, created: 0 }))
+    vi.mocked(pubApi.getBatchJob).mockRejectedValue(new Error('network'))
+    const { result: hook } = renderHook(() => useDriveDirectSubmit())
+    const out = await hook.current({ result, files, selected: new Set([0, 1]), dest })
+    expect(out).toMatchObject({ created: 0, failed: 0, detached: true, error: i18n.t('publication.direct.batchDetached') })
+  }, 20_000)
+
   it('maps a refused batch request to the shared reasons', async () => {
     vi.mocked(pubApi.publishDirectBatch).mockRejectedValue(axiosErr(503))
     const { result: hook } = renderHook(() => useDriveDirectSubmit())

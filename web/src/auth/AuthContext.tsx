@@ -192,6 +192,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
       api.get<AuthUser>('/auth/me')
         .then(({ data }) => {
           if (active && isSessionEpochCurrent(syncEpoch)) {
+            claimDownloadPrefs(data)
             setUser(data)
             setSessionVersion((v) => v + 1)
           }
@@ -240,7 +241,10 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
       setChatEnabled(cfg.chatEnabled)
       if (cfg.enabled && mePromise) {
         const restored = await restoreUser(await mePromise, restoreEpoch)
-        if (restored && isSessionEpochCurrent(restoreEpoch)) setUser(restored)
+        if (restored && isSessionEpochCurrent(restoreEpoch)) {
+          claimDownloadPrefs(restored)
+          setUser(restored)
+        }
       }
       setLoading(false)
     }
@@ -273,6 +277,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
     clearMediaToken()
     invalidateSWR()
     setIncomingSession(advanceSessionEpoch())
+    claimDownloadPrefs(nextUser)
     setUser(nextUser)
     setLoading(false)
   }, [])
@@ -517,6 +522,19 @@ function doRefresh(generation: number, epoch: string): Promise<void> {
   })
 }
 
+// Folders and client of the last download (DownloadModal, AddTorrentModal).
+function forgetDownloadPrefs() {
+  for (const key of ['lastSavePath', 'recentSavePaths', 'lastClientId']) remove(key)
+}
+
+// A sign-out is not the only way an account ends (older versions kept these
+// keys, a failed restore shows the login page), so they carry their owner.
+function claimDownloadPrefs(user: AuthUser) {
+  if (load<number | null>('downloadPrefs.owner', null) === user.id) return
+  forgetDownloadPrefs()
+  save('downloadPrefs.owner', user.id)
+}
+
 function clearTokens() {
   remove(ACCESS_KEY)
   remove(REFRESH_KEY)
@@ -550,12 +568,10 @@ function clearTokens() {
 //   - 'lastSavePath' / 'recentSavePaths' / 'lastClientId' — folders and client of
 //     the last download (DownloadModal, AddTorrentModal): they name private paths.
 export function purgeUserScopedUiKeys() {
+  forgetDownloadPrefs()
   remove('pinnedSearches')
   remove('lastRoute')
   remove('library.filter')
   remove('downloads.completedFilter')
-  remove('lastSavePath')
-  remove('recentSavePaths')
-  remove('lastClientId')
   remove('chat.noticeAccepted')
 }

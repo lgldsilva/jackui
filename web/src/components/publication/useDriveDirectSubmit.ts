@@ -141,7 +141,7 @@ async function submitBatch({ t, destLabel, source, indices, all, dest, seed = fa
     // The final count is unknown, a refusal already reported is not.
     const reason = job.failed > 0 ? batchReason(t, job.firstError || 'publication unavailable') : undefined
     const error = [reason, t('publication.direct.batchDetached')].filter(Boolean).join(' ')
-    return { created: Math.max(created, 1), failed: 0, destLabel, error, reason, detached }
+    return { created, failed: 0, destLabel, error, reason, detached }
   }
   return finishedBatchOutcome(t, destLabel, job, created, indices.length)
 }
@@ -181,7 +181,7 @@ export function useDriveDirectSubmit() {
       stopped: () => !mounted.current || !['incognito', null].includes(interruptionOf(session)),
     }
     const out = check.indices.length === 1 ? await submitOne(args) : await submitBatch(args)
-    if (out.created > 0) bump?.()
+    if (out.created > 0 || out.detached) bump?.()
     return out
   }, [t, bump, mounted])
 }

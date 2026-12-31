@@ -143,7 +143,7 @@ function phraseMatches(phrase: string, name: string): boolean {
 // "Blade.Runner.2049.2017": a year still to come, or one of two, may be part of
 // another film's title. "1994-2004" are the years of a series.
 function hasOddYear(name: string, phrases: readonly string[]): boolean {
-  const plain = name.replace(/\d{4} ?[-–] ?\d{4}/g, ' ')
+  const plain = name.replace(/(\d{4}) ?[-–] ?(\d{4})/g, (range, from, to) => (Number(from) < Number(to) ? ' ' : range))
   const extra = phrases.map(p => extractYears(plain, extractYears(p)))
     .reduce((least, years) => (years.length < least.length ? years : least))
   return new Set(extra).size > 1 || extra.some(year => year > new Date().getFullYear() + 1)

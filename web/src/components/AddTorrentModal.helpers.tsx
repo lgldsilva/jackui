@@ -130,7 +130,7 @@ async function runDriveStep(ctx: DriveRunContext, index: number): Promise<void> 
   }
   ctx.state.base += selectedCount(item)
   ctx.state.entries.push({ item, out })
-  if (out.created > 0) ctx.state.sent.push(item.name)
+  if (out.created > 0 || out.detached) ctx.state.sent.push(item.name)
   const after = interruptionOf(ctx.session)
   if (after && after !== 'closed') {
     ctx.state.stop = stoppedState(ctx.state, ctx.items, index + 1, after)

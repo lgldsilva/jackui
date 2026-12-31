@@ -513,6 +513,7 @@ describe('a second number that looks like a year', () => {
   it.each([
     ['Blade Runner', 0, 'Blade.Runner.2049.2017.1080p.mkv', 'maybe'],
     ['Blade Runner', 0, 'Blade.Runner.2049.1080p.mkv', 'maybe'],
+    ['Blade Runner', 0, 'Blade Runner 2049 - 2017.mkv', 'maybe'],
     ['Blade Runner', 0, 'Blade.Runner.1982.1080p.mkv', 'yes'],
     ['Blade Runner 2049', 0, 'Blade.Runner.2049.2017.1080p.mkv', 'yes'],
     ['Blade Runner 2049', 2017, 'Blade.Runner.2049.2017.1080p.mkv', 'yes'],

@@ -26,11 +26,15 @@ const beside = (sidecar: string, video: string) => !sidecar.includes('/')
   || folderOf(sidecar).replace(/(?:^|\/)(?:subs?|subtitles?|legendas?)$/i, '') === folderOf(video)
 
 // Named after the video up to what only the video's name has: Serie.S01E02.srt
-// for Serie.S01E02.1080p.mkv.
+// for Serie.S01E02.1080p.mkv, but not for the double Serie.S01E02-E03.mkv.
+const MORE_EPISODES = /^[ ._[(-]+(?:(?:[st]\d{1,3}[ ._-]?)?e\d|\d{1,2}x\d)|^ ?- ?\d{1,3}(?![\dp])/
+
 function shortName(sidecar: string, video: string): boolean {
   const title = titleOf(sidecar)
   const stem = stemOf(video)
-  return episodeOf(sidecar) !== null && stem.startsWith(title) && /^[ ._[(-]/.test(stem.slice(title.length))
+  if (episodeOf(sidecar) === null || !stem.startsWith(title)) return false
+  const rest = stem.slice(title.length)
+  return /^[ ._[(-]/.test(rest) && !MORE_EPISODES.test(rest)
 }
 
 // The server's first Portuguese subtitle is its best guess for this video. It

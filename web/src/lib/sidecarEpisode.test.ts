@@ -22,6 +22,8 @@ describe('pickSidecar', () => {
     ['a range in a shared folder, another episode', 'Serie.S01E01-E10/Serie.S01E01.mkv', ['Serie.S01E01-E10/Subs/S01E02.pt.srt'], undefined],
     ['this episode in Subs, another listed first', 'T/Serie.S01E02.mkv', ['T/Subs/Serie.S01E01.pt.srt', 'T/Subs/Serie.S01E02.pt.srt'], 'T/Subs/Serie.S01E02.pt.srt'],
     ['the same in Subs, longer video name', 'T/Serie.S01E02.1080p.mkv', ['T/Legendas/Serie.S01E01.pt.srt', 'T/Legendas/Serie.S01E02.pt.srt'], 'T/Legendas/Serie.S01E02.pt.srt'],
+    ['a double episode in Subs, only close ones', 'T/Serie.S01E02-E03.mkv', ['T/Subs/Serie.S01E01.pt.srt', 'T/Subs/Serie.S01E02.pt.srt', 'T/Subs/Serie.S01E02-E03.pt.sdh.srt'], undefined],
+    ['a double episode written short', 'Serie.S01E02-03.mkv', ['Serie.S01E01.pt.srt', 'Serie.S01E02.pt.srt'], undefined],
     ['the Subs of another folder', 'T/Serie.S01E02.mkv', ['T/Serie.S01E01.pt.srt', 'U/Subs/Serie.S01E02.pt.srt'], undefined],
     ['the server knows the season folder', 'S02/01 [1080p].mkv', ['S02/01.pt.srt', 'S01/S01E01.pt.srt'], 'S02/01.pt.srt'],
     ['the same name in the wrong season folder', 'S02/01.mkv', ['S02/S02E01.pt.srt', 'S01/01.pt.srt'], 'S02/S02E01.pt.srt'],
