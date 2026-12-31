@@ -5,12 +5,17 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
+	"github.com/lgldsilva/jackui/internal/middleware"
 	"github.com/lgldsilva/jackui/internal/subtitles"
 )
 
 func SubtitlesCheck(client *subtitles.Client) gin.HandlerFunc {
 	var cache subtitles.CheckCache
 	return func(c *gin.Context) {
+		if middleware.IsIncognito(c) {
+			c.JSON(http.StatusOK, subtitles.Verdict{Language: "unknown", Video: "unknown"})
+			return
+		}
 		var request struct {
 			subtitles.CheckTarget
 			ID   string `json:"id"`

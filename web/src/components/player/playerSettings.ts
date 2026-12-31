@@ -1,12 +1,13 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState, type MutableRefObject } from 'react'
 import { load, save } from '../../lib/storage'
 import { changePreference, usePlaybackPreference, type PlaybackPreference } from './playbackPreference'
 
 export type AudioState = { muted: boolean; volume: number }
-export type AudioSession = { value: AudioState; set: (next: AudioState) => void }
 type Mode = { value: PlaybackPreference; change: (next: PlaybackPreference) => void }
 export const PrivateSettings = createContext<Mode | null>(null)
-export const PrivateAudio = createContext<AudioSession | null>(null)
+// The provider owns the memory across Cinema/Music remounts. Only the
+// modal knows whether the media still playing is private.
+export const PrivateAudio = createContext<MutableRefObject<AudioState | null> | null>(null)
 
 export const MUTED_KEY = 'player.muted'
 export const VOLUME_KEY = 'player.volume'
@@ -75,12 +76,9 @@ export function useSpeed(isPrivate: boolean) {
   })
 }
 
-export function usePrivateAudio(isPrivate: boolean): AudioSession | null {
-  const [value, set] = useSessionValue(isPrivate, readPersistedAudio)
-  return useMemo(() => isPrivate ? { value, set } : null, [isPrivate, value, set])
-}
-
 export function usePlaybackSettings(isPrivate: boolean) {
+  const audio = useContext(PrivateAudio)
+  useEffect(() => { if (audio && !isPrivate) audio.current = null }, [audio, isPrivate])
   const saved = usePlaybackPreference()
   const [value, change] = useSessionValue(isPrivate, () => saved)
   const settings = useMemo(() => isPrivate ? { value, change } : null, [isPrivate, value, change])

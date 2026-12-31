@@ -1,5 +1,7 @@
 import {
   PrivateAudio,
+  PrivateSettings,
+  type AudioState,
   MUTED_KEY,
   VOLUME_KEY,
   clampVolume,
@@ -22,7 +24,7 @@ export { MUTED_KEY, VOLUME_KEY, clampVolume, readPersistedAudio, writePersistedA
 //
 // The ref is an HTMLMediaElement so the same hook serves the <video> and the
 // gapless engine's <audio>.
-export function usePersistedVolume({ mediaRef, forceMuted = false, elementKey }: {
+type VolumeOptions = {
   readonly mediaRef: RefObject<HTMLMediaElement | null>
   /**
    * The gapless engine plays audio through its own <audio>, so the <video> MUST
@@ -32,17 +34,19 @@ export function usePersistedVolume({ mediaRef, forceMuted = false, elementKey }:
   readonly forceMuted?: boolean
   /** Changes whenever the element is remounted, re-running the restore. */
   readonly elementKey?: string
-}): void {
-  const privateAudio = useContext(PrivateAudio)
-  const audioRef = useRef(privateAudio?.value)
-  audioRef.current = privateAudio?.value
+}
+
+export function usePersistedVolume({ mediaRef, forceMuted = false, elementKey }: VolumeOptions): void {
+  const local = useRef<AudioState | null>(null)
+  const memory = useContext(PrivateAudio) ?? local
+  const privateAudio = useContext(PrivateSettings) ? memory : null
 
   useEffect(() => {
     const el = mediaRef.current
     if (!el) return
 
     const apply = () => {
-      const { muted, volume } = privateAudio ? audioRef.current! : readPersistedAudio()
+      const { muted, volume } = privateAudio?.current ?? readPersistedAudio()
       el.volume = volume
       el.muted = forceMuted || muted
     }
@@ -54,11 +58,7 @@ export function usePersistedVolume({ mediaRef, forceMuted = false, elementKey }:
         writePersistedAudio(el.muted, el.volume)
         return
       }
-      const next = { muted: el.muted, volume: clampVolume(el.volume) }
-      const prev = audioRef.current
-      if (prev && prev.muted === next.muted && prev.volume === next.volume) return
-      audioRef.current = next
-      privateAudio.set(next)
+      privateAudio.current = { muted: el.muted, volume: clampVolume(el.volume) }
     }
     // `loadstart` re-applies when only the src swaps (no remount, so no new key).
     el.addEventListener('volumechange', onVolumeChange)

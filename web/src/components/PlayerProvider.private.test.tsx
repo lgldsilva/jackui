@@ -348,3 +348,97 @@ it('keeps private mute and volume in memory across files and audio/video without
     removals.mockRestore()
   }
 })
+
+function holdAlbum(original: typeof http.defaults.adapter, hash: string, pending: Promise<never>) {
+  if (typeof original !== 'function') throw new Error('missing test adapter')
+  return ((config) => {
+    if (config.url === '/stream/add') return pending
+    if (config.url === '/stream/metadata/' + hash) return Promise.reject(new Error('no metadata'))
+    return original(config)
+  }) satisfies typeof original
+}
+
+it('holds private audio while another album is pending or fails, until public audio takes over', async () => {
+  const muted = 'jackui:player.muted'
+  const volume = 'jackui:player.volume'
+  localStorage.setItem(muted, 'false')
+  localStorage.setItem(volume, '0.8')
+  mount(true)
+  act(() => { setMediaMode('audio'); player.playSingle(title(HASH), 0) })
+  await waitFor(() => expect(document.querySelector('audio')?.src).toContain(HASH))
+  const song = document.querySelector('audio')!
+  expect.soft(new URL(song.src).searchParams.get('incognito')).toBe('1')
+  fireEvent.playing(song)
+  song.muted = true
+  song.volume = 0.2
+  fireEvent.volumeChange(song)
+  act(() => setIncognito(false))
+  const original = http.defaults.adapter
+  let fail!: (err: Error) => void
+  const pending = new Promise<never>((_, reject) => { fail = reject })
+  const missing = 'c'.repeat(40)
+  const writes = vi.spyOn(Storage.prototype, 'setItem')
+  try {
+    http.defaults.adapter = holdAlbum(original, missing, pending)
+    act(() => player.playSingle(title(missing), 0))
+    await act(async () => {})
+    expect.soft([song.muted, song.volume]).toEqual([true, 0.2])
+    await act(async () => fail(new Error('album unavailable')))
+    expect(document.querySelector('audio')?.src).toContain(HASH)
+    expect.soft([song.muted, song.volume]).toEqual([true, 0.2])
+    song.volume = 0.3
+    fireEvent.volumeChange(song)
+    expect.soft(writes.mock.calls.filter(([key]) => key === muted || key === volume)).toEqual([])
+    expect.soft([localStorage.getItem(muted), localStorage.getItem(volume)]).toEqual(['false', '0.8'])
+  } finally {
+    http.defaults.adapter = original
+    writes.mockRestore()
+  }
+  act(() => player.playSingle(title(OTHER), 0))
+  await waitFor(() => expect(document.querySelector('audio')?.src).toContain(OTHER))
+  expect(document.querySelector('audio')).toMatchObject({ muted: false, volume: 0.8 })
+})
+
+it('marks direct playback and automatic subtitle polls private after the switch is off', async () => {
+  const original = http.defaults.adapter
+  if (typeof original !== 'function') throw new Error('missing test adapter')
+  http.defaults.adapter = async config => {
+    const response = await original(config)
+    if (config.url === '/settings/subtitles') response.data = { auto_fetch: true }
+    if (config.url?.startsWith('/stream/probe/')) response.data = { audio: [], subtitles: [] }
+    return response
+  }
+  try {
+    await start(true)
+    act(() => setIncognito(false))
+    act(() => player.playSingle(title(HASH), 1))
+    await waitFor(() => expect(document.querySelector('video')?.src).toContain(HASH + '/1'))
+    expect.soft(new URL((await video()).src).searchParams.get('incognito')).toBe('1')
+    const poll = () => sent.find(s => s.call === 'get /stream/' + HASH + '/1/subtitles/auto')
+    await waitFor(() => expect(poll()).toBeDefined())
+    expect(poll()?.incognito).toBe(true)
+  } finally {
+    http.defaults.adapter = original
+  }
+})
+
+it.each([
+  ['audio', true], ['audio', false], ['video', true], ['video', false],
+] as const)('keeps the direct %s position when enabling incognito (paused=%s)', async (mode, paused) => {
+  mount(false)
+  act(() => { setMediaMode(mode); player.playSingle(title(HASH), 0) })
+  await waitFor(() => expect(document.querySelector(mode)?.src).toContain(HASH))
+  const media = document.querySelector(mode)!
+  media.currentTime = 30
+  fireEvent.playing(media)
+  fireEvent.timeUpdate(media)
+  if (paused) fireEvent.pause(media)
+  vi.mocked(media.pause).mockClear()
+  act(() => setIncognito(true))
+  expect(new URL(media.src).searchParams.get('incognito')).toBe('1')
+  // Browsers reset the playhead when the new src loads. jsdom doesn't.
+  media.currentTime = 0
+  fireEvent.loadedMetadata(media)
+  expect.soft(media.currentTime).toBe(30)
+  expect(media.pause).toHaveBeenCalledTimes(paused ? 1 : 0)
+})

@@ -2,7 +2,8 @@ import { vi, describe, it, expect, beforeEach } from 'vitest'
 
 const getMock = vi.fn()
 const postMock = vi.fn()
-vi.mock('./http', () => ({
+vi.mock('./http', async () => ({
+  privately: (await vi.importActual<typeof import('./http')>('./http')).privately,
   api: { get: (...a: unknown[]) => getMock(...a), post: (...a: unknown[]) => postMock(...a) },
   withToken: (u: string, override?: string) =>
     `${u}${u.includes('?') ? '&' : '?'}token=${override ?? 'tok'}`,
@@ -20,6 +21,12 @@ describe('subtitleAutoStatus URL routing', () => {
   beforeEach(() => {
     getMock.mockReset()
     getMock.mockResolvedValue({ data: { status: 'none' } })
+  })
+
+  it.each([HASH, buildLocalHash('Movies', 'Show.mkv')])('marks the private poll for %s', async hash => {
+    const { signal } = new AbortController()
+    await subtitleAutoStatus(hash, 0, signal, true)
+    expect(getMock).toHaveBeenCalledWith(expect.any(String), { signal, headers: { 'X-JackUI-Incognito': '1' } })
   })
 
   it('builds /stream/:hash/:idx/subtitles/auto for torrent hashes', async () => {

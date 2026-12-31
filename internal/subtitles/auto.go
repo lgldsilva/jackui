@@ -86,6 +86,14 @@ type fetchKey struct {
 	fileIdx int
 }
 
+// Only a public request may add a check to a shared download. Private
+// requests never take it away or create a separate decision.
+type fetchJob struct {
+	cancel     context.CancelFunc
+	private    bool
+	committing chan struct{} // private download decided, waiting for its legacy write
+}
+
 // AutoFetcher owns the automatic subtitle lifecycle for played items. All
 // Start/Refine methods are async and idempotent per (hash, fileIdx); Cancel
 // aborts in-flight work; Status exposes the persisted or in-flight state.
@@ -96,7 +104,7 @@ type AutoFetcher struct {
 	settings func() (langs string, autoFetch bool)
 
 	mu       sync.Mutex
-	inflight map[fetchKey]context.CancelFunc
+	inflight map[fetchKey]fetchJob
 
 	refineMu sync.Mutex
 	refined  map[string]bool // process-local guard so failed refinements never loop
@@ -115,7 +123,7 @@ func NewAutoFetcher(client *Client, links *LinksStore, tmdb MatchResolver,
 		links:       links,
 		tmdb:        tmdb,
 		settings:    settings,
-		inflight:    make(map[fetchKey]context.CancelFunc),
+		inflight:    make(map[fetchKey]fetchJob),
 		refined:     make(map[string]bool),
 		hashBudget:  defaultHashBudget,
 		fetchBudget: defaultFetchBudget,
@@ -127,7 +135,7 @@ func NewAutoFetcher(client *Client, links *LinksStore, tmdb MatchResolver,
 // (default 60s) and returns immediately. Repeated calls while a fetch is
 // in-flight, or after a decision is persisted, issue zero OpenSubtitles
 // requests.
-func (a *AutoFetcher) StartTorrent(s TorrentMeta, hash metainfo.Hash, fileIdx int) {
+func (a *AutoFetcher) StartTorrent(s TorrentMeta, hash metainfo.Hash, fileIdx int, private ...bool) {
 	if s == nil {
 		return
 	}
@@ -140,13 +148,13 @@ func (a *AutoFetcher) StartTorrent(s TorrentMeta, hash metainfo.Hash, fileIdx in
 			}
 			return a.tier2(ctx, s.Name(hash, fileIdx), langs)
 		})
-	})
+	}, private...)
 }
 
 // StartLocal kicks off the auto-fetch for a local file that is COMPLETE on
 // disk: tier 1 hashes the file directly, and only an unreadable (or too
 // small) file falls back to the tier-2 title search.
-func (a *AutoFetcher) StartLocal(hashKey string, fileIdx int, name, path string) {
+func (a *AutoFetcher) StartLocal(hashKey string, fileIdx int, name, path string, private ...bool) {
 	if hashKey == "" {
 		return
 	}
@@ -158,7 +166,7 @@ func (a *AutoFetcher) StartLocal(hashKey string, fileIdx int, name, path string)
 			}
 			return a.tier2(ctx, name, langs)
 		})
-	})
+	}, private...)
 }
 
 // Status reports the current decision for (hashKey, fileIdx): the in-flight
@@ -172,14 +180,20 @@ func (a *AutoFetcher) StartLocal(hashKey string, fileIdx int, name, path string)
 // player keeps showing them. Only NEW fetches are gated by auto-fetch; a
 // pending/failed row — lifecycle state of an active fetcher — reports "none"
 // while the feature is off, as does a missing row.
-func (a *AutoFetcher) Status(ctx context.Context, hashKey string, fileIdx int) AutoStatus {
+func (a *AutoFetcher) Status(ctx context.Context, hashKey string, fileIdx int, private ...bool) AutoStatus {
 	if a == nil || a.links == nil {
 		return AutoStatus{Status: statusNone}
 	}
-	if a.busy(fetchKey{hashKey, fileIdx}) {
+	key := fetchKey{hashKey, fileIdx}
+	public := len(private) > 0 && !private[0]
+	if public && a.publicPending(ctx, key) || !public && a.busy(key) {
 		return AutoStatus{Status: StatusPending}
 	}
 	row, err := a.links.Get(ctx, hashKey, fileIdx)
+	// A private fetch may have started between the map lookup and Get.
+	if public && row != nil && row.Status == StatusPending && !a.publicPending(ctx, key) {
+		row, err = a.links.Get(ctx, hashKey, fileIdx)
+	}
 	if err != nil || row == nil {
 		return AutoStatus{Status: statusNone}
 	}
@@ -208,9 +222,9 @@ func (a *AutoFetcher) Cancel(hashKey string) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	for k, cancel := range a.inflight {
+	for k, job := range a.inflight {
 		if k.hashKey == hashKey {
-			cancel()
+			job.cancel()
 		}
 	}
 }
@@ -223,7 +237,7 @@ func (a *AutoFetcher) Cancel(hashKey string) {
 // Refinement only updates the persisted row — it NEVER swaps a subtitle that
 // a player session already applied; the refined result takes effect on the
 // NEXT session for this item.
-func (a *AutoFetcher) RefineOnComplete(s TorrentMeta, hash metainfo.Hash, fileIdx int) {
+func (a *AutoFetcher) RefineOnComplete(s TorrentMeta, hash metainfo.Hash, fileIdx int, private ...bool) {
 	if s == nil || !s.Complete(hash, fileIdx) {
 		return
 	}
@@ -233,12 +247,12 @@ func (a *AutoFetcher) RefineOnComplete(s TorrentMeta, hash metainfo.Hash, fileId
 	key := hash.HexString()
 	a.start(fetchKey{key, fileIdx}, func(ctx context.Context, langs string) {
 		a.refine(ctx, s, hash, fileIdx, key, langs)
-	})
+	}, private...)
 }
 
 // start is the shared async entry: it enforces the auto-fetch gate, dedups
 // concurrent work per (hashKey, fileIdx) and runs work on a bounded context.
-func (a *AutoFetcher) start(k fetchKey, work func(ctx context.Context, langs string)) {
+func (a *AutoFetcher) start(k fetchKey, work func(ctx context.Context, langs string), private ...bool) {
 	if a == nil || work == nil {
 		return
 	}
@@ -247,7 +261,7 @@ func (a *AutoFetcher) start(k fetchKey, work func(ctx context.Context, langs str
 		return // RF: no rows, no API calls when auto-fetch is off
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), a.fetchBudget)
-	if !a.begin(k, cancel) {
+	if !a.begin(k, cancel, private...) {
 		cancel()
 		return // a fetch for this item is already running
 	}
@@ -370,18 +384,17 @@ func (a *AutoFetcher) searchDownloadPersist(ctx context.Context, hashKey string,
 	if ctx.Err() != nil {
 		return
 	}
-	reason, err := a.client.downloadChecked(pick, opts.videoName)
-	if reason != "" {
-		if !reSearch {
-			_ = a.links.MarkFailed(ctx, hashKey, fileIdx, reason)
-		}
-		return
+	reason, err := a.downloadChecked(fetchKey{hashKey, fileIdx}, pick, opts.videoName)
+	if reSearch && (err != nil || reason != "") {
+		return // a failed re-search keeps the prior ready row
 	}
 	if err != nil {
-		if !reSearch {
-			a.markFailure(ctx, hashKey, fileIdx, err)
-		}
-		return // a failed re-search keeps the prior ready row
+		a.markFailure(ctx, hashKey, fileIdx, err)
+		return
+	}
+	if reason != "" {
+		_ = a.links.MarkFailed(ctx, hashKey, fileIdx, reason)
+		return
 	}
 	_ = a.links.MarkReady(ctx, hashKey, fileIdx, pick.ID, pick.Language, langs,
 		pick.HearingImp, pick.Forced, a.client.CachePath(pick.ID), source)
@@ -403,21 +416,9 @@ func (a *AutoFetcher) refine(ctx context.Context, s TorrentMeta, hash metainfo.H
 	if row.Status != StatusReady || row.Source == SourceHash || row.HashRefined {
 		return // already frame-exact, or refinement already attempted
 	}
-	id := hashKey + "#" + strconv.Itoa(fileIdx)
-	a.refineMu.Lock()
-	if a.refined[id] {
-		a.refineMu.Unlock()
+	if !a.beginRefinement(hashKey, fileIdx) {
 		return
 	}
-	a.refined[id] = true
-	a.refineMu.Unlock()
-	// The in-memory guard above covers loops within this process; MarkRefined
-	// persists hash_refined on the EXISTING row for every refinement failure
-	// (hash unavailable, search error, no results, download error), so the
-	// single attempt is consumed exactly once across restarts. The old
-	// decision keeps every other column — the current session keeps playing
-	// the previous subtitle; the outcome lands on the next one.
-
 	// Tier 1 only: the real hash, now that the file is complete. If the hash
 	// is unavailable the previous decision stands.
 	opts, ok := a.tier1Torrent(ctx, s, hash, fileIdx, langs)
@@ -435,12 +436,25 @@ func (a *AutoFetcher) refine(ctx context.Context, s TorrentMeta, hash metainfo.H
 		a.markRefineFailure(ctx, hashKey, fileIdx)
 		return
 	}
-	if reason, err := a.client.downloadChecked(pick, s.Name(hash, fileIdx)); err != nil || reason != "" {
+	if reason, err := a.downloadChecked(fetchKey{hashKey, fileIdx}, pick, s.Name(hash, fileIdx)); err != nil || reason != "" {
 		a.markRefineFailure(ctx, hashKey, fileIdx)
 		return
 	}
 	_ = a.links.MarkReady(ctx, hashKey, fileIdx, pick.ID, pick.Language, langs,
 		pick.HearingImp, pick.Forced, a.client.CachePath(pick.ID), SourceHash)
+}
+
+// The in-memory guard covers loops within this process. MarkRefined persists
+// a failed attempt on the existing row so it also survives restarts.
+func (a *AutoFetcher) beginRefinement(hashKey string, fileIdx int) bool {
+	id := hashKey + "#" + strconv.Itoa(fileIdx)
+	a.refineMu.Lock()
+	defer a.refineMu.Unlock()
+	if a.refined[id] {
+		return false
+	}
+	a.refined[id] = true
+	return true
 }
 
 // tier1Torrent computes the OpenSubtitles hash of the ACTIVE torrent file
@@ -537,13 +551,14 @@ func (a *AutoFetcher) markRefineFailure(ctx context.Context, hashKey string, fil
 // begin registers the item as in-flight, storing its cancel func. Returns
 // false when work is already in flight — the caller must not spawn a
 // duplicate goroutine.
-func (a *AutoFetcher) begin(k fetchKey, cancel context.CancelFunc) bool {
+func (a *AutoFetcher) begin(k fetchKey, cancel context.CancelFunc, private ...bool) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if _, busy := a.inflight[k]; busy {
+	isPrivate := len(private) > 0 && private[0]
+	if a.joinLocked(k, !isPrivate) {
 		return false
 	}
-	a.inflight[k] = cancel
+	a.inflight[k] = fetchJob{cancel: cancel, private: isPrivate}
 	return true
 }
 
@@ -551,6 +566,9 @@ func (a *AutoFetcher) begin(k fetchKey, cancel context.CancelFunc) bool {
 func (a *AutoFetcher) end(k fetchKey) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if done := a.inflight[k].committing; done != nil {
+		close(done)
+	}
 	delete(a.inflight, k)
 }
 
@@ -559,6 +577,37 @@ func (a *AutoFetcher) busy(k fetchKey) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	_, ok := a.inflight[k]
+	return ok
+}
+
+// Once a private download has finished, the decision is closed. A public
+// poll arriving during that write reads the committed result instead of
+// joining a search that can no longer be checked. Never wait under mu.
+func (a *AutoFetcher) publicPending(ctx context.Context, k fetchKey) bool {
+	a.mu.Lock()
+	busy := a.joinLocked(k, true)
+	done := a.inflight[k].committing
+	a.mu.Unlock()
+	if done == nil {
+		return busy
+	}
+	select {
+	case <-done:
+		return false
+	case <-ctx.Done():
+		return true
+	}
+}
+
+// A public status poll is itself a request for the automatic subtitle,
+// even if it sees pending and therefore never calls Start. Internal observers
+// that pass no flag only read the current status.
+func (a *AutoFetcher) joinLocked(k fetchKey, public bool) bool {
+	job, ok := a.inflight[k]
+	if ok && job.private && public && job.committing == nil {
+		job.private = false
+		a.inflight[k] = job
+	}
 	return ok
 }
 

@@ -231,6 +231,7 @@ export function useSubtitles(opts: UseSubtitlesOpts) {
   })
 
   useSubtitleAutoFetch({
+    privatePlayback: opts.privatePlayback,
     info, selectedFile, serverReady,
     isVideoFile: !!info?.files[selectedFile]?.isVideo,
     autoFetchEnabled: autoFetchEnabled && !choice.autoSettled, manualPicked: choice.manual,

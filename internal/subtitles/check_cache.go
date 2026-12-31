@@ -7,10 +7,21 @@ import (
 	"sync"
 )
 
-func (c *Client) downloadChecked(pick *Subtitle, video string) (string, error) {
-	vtt, err := c.Download(pick.ID)
+func (a *AutoFetcher) downloadChecked(key fetchKey, pick *Subtitle, video string) (string, error) {
+	vtt, err := a.client.Download(pick.ID)
 	if err != nil {
 		return "", err
+	}
+	// Decide after the download, so a concurrent public play or poll wins.
+	a.mu.Lock()
+	job := a.inflight[key]
+	if job.private {
+		job.committing = make(chan struct{})
+		a.inflight[key] = job
+	}
+	a.mu.Unlock()
+	if job.private {
+		return "", nil
 	}
 	target := CheckTarget{Video: video, Language: pick.Language, FileName: pick.FileName, Release: pick.Release, Season: pick.Season, Episode: pick.Episode, Forced: pick.Forced}
 	return Check(vtt, target).rejection(), nil

@@ -2,7 +2,7 @@
 // the .srt/.vtt sidecars that live INSIDE the torrent (or next to the local file).
 // Detects the local pseudo info-hash and routes to /api/local/*. Extracted from
 // client.ts (god-file, #417).
-import { api, withToken } from './http'
+import { api, privately, withToken } from './http'
 import { isLocalHash, parseLocalHash, localQS, withViewAs } from './local'
 
 // ─── Sidecar subtitles inside torrent ──────────────────────────────────────
@@ -168,11 +168,12 @@ export const subtitleAutoStatus = async (
   hash: string,
   fileIdx: number,
   signal?: AbortSignal,
+  privatePlayback = false,
 ): Promise<SubtitleAutoStatus> => {
   const url = isLocalHash(hash)
     ? withViewAs(`/local/subtitles/auto/${hash}/${fileIdx}`)
     : `/stream/${hash}/${fileIdx}/subtitles/auto`
-  const { data } = await api.get<SubtitleAutoStatus>(url, { signal })
+  const { data } = await api.get<SubtitleAutoStatus>(url, { signal, ...privately(privatePlayback) })
   return {
     ...data,
     // Backend sends reason: "" when there is nothing to report; the frozen

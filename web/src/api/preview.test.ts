@@ -88,3 +88,9 @@ describe('previewArchiveList', () => {
     expect(l).toEqual({ format: '', entries: [], truncated: false })
   })
 })
+
+it('keeps the private mark on a companion file served by the torrent stream', () => {
+  const url = new URL(previewRawURL(HASH, 2, undefined, true), location.origin)
+  expect(url.searchParams.get('incognito')).toBe('1')
+  expect(url.searchParams.get('token')).toBe('tok')
+})

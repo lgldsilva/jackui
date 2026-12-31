@@ -41,7 +41,7 @@ func TestCheckRequiresDialogue(t *testing.T) {
 
 func TestCheckAmbiguousEpisodeVetoesMetadata(t *testing.T) {
 	text := vttFromCues("Olá!")
-	for _, name := range []string{"Anime.S02E01 [13].pt.srt", "Anime.S02E01v2.pt.srt", "Anime.S02E01-E02", "Anime.S01E13.S02E01", "Anime.2x01v2"} {
+	for _, name := range []string{"Anime.S01E00.S01E03", "Anime.S02E01 [13].pt.srt", "Anime.S02E01v2.pt.srt", "Anime.S02E01-E02", "Anime.S01E13.S02E01", "Anime.2x01v2"} {
 		for _, target := range []CheckTarget{{FileName: name}, {Release: name}} {
 			target.Video, target.Season, target.Episode = "Anime.S02E01.mkv", 1, 13
 			if got := Check(text, target); got.Video != unknown {
@@ -60,17 +60,14 @@ func TestCheckAmbiguousEpisodeVetoesMetadata(t *testing.T) {
 func TestCheckCommonEpisodeSpellings(t *testing.T) {
 	text := vttFromCues("Olá!")
 	spellings := []string{
-		"S02E01",
-		"s2e1",
-		"S02 E01",
-		"S02 E 01",
-		"S02.E01",
-		"S02.E.01",
-		"S02-E01",
+		"S02E01", "s2e1", "S02 E01", "S02 E 01",
+		"S02.E01", "S02.E.01", "S02-E01",
 		"2x01",
 		"2 x 01",
 		"T02E01",
 		"Season 2 Episode 1",
+		"Season 2 E 01",
+		"Temporada 2 E 01",
 		"Temporada 2 Episódio 1",
 		"2ª Temporada Episódio 1",
 	}
@@ -93,7 +90,10 @@ func TestCheckCommonEpisodeSpellings(t *testing.T) {
 			}
 		})
 	}
-	for _, name := range []string{"Anime.1920x1080.srt", "Anime.x264.srt", "Anime.5.1x264.srt", "Anime Season 2 E.srt", "Anime.2024.srt"} {
+}
+
+func TestCheckNonEpisodeNames(t *testing.T) {
+	for _, name := range []string{"Temporadas 2 e 3", "Temporada 2 e 3", "Anime.1920x1080.srt", "Anime.x264.srt", "Anime.5.1x264.srt", "Anime Season 2 E.srt", "Anime.2024.srt"} {
 		if mark := episodeOf(name); mark.episode != 0 || mark.ambiguous {
 			t.Errorf("negative control episodeOf(%q) = %+v, want absent", name, mark)
 		}
@@ -112,6 +112,26 @@ func TestCheckUncertainRegionalWords(t *testing.T) {
 		}
 		if got := Check(text, CheckTarget{Language: tc.lang}); got.Language != unknown {
 			t.Errorf("%s: %s got %q, want unknown", tc.lang, tc.first, got.Language)
+		}
+	}
+}
+
+func TestCheckIgnoresCodecsBeforeCountingEpisodes(t *testing.T) {
+	for _, video := range []string{
+		"Serie.S01E02.WEB-DL.DDP5.1.x264.mkv",
+		"Serie.S01E02.WEB-DL.DDP5.1.x265.mkv",
+		"Serie.S01E02.WEB-DL.DDP5.1.x 264.mkv",
+		"Serie.S01 E 02.x264.mkv",
+		"Serie.S01E02.1.x264.mkv",
+		"Serie.S01E02.DDP5.1.x265_group.mkv",
+		"Serie.1.x264.1.x265.S01E02.mkv",
+	} {
+		if mark := episodeOf(video); mark != (episodeMarker{season: 1, episode: 2}) {
+			t.Errorf("%q = %+v, want S01E02", video, mark)
+		}
+		target := CheckTarget{Video: video, FileName: "Serie.S01E03.pt.srt"}
+		if got := Check(vttFromCues("Olá!"), target); got.Video != "other" {
+			t.Errorf("%q: got %s, want other", video, got.Video)
 		}
 	}
 }

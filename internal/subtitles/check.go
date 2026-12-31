@@ -125,7 +125,8 @@ func (t CheckTarget) hasConsistentEpisodeMismatch(video episodeMarker) bool {
 	return mismatch
 }
 
-var episodeMark = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:[st]([0-9]{1,3})[ ._-]*e[ ._-]*([0-9]{1,4})|([0-9]{1,2})[ ._-]*x[ ._-]*([0-9]{2,3})|(?:season|temporada)[ ._-]*([0-9]{1,3})[ ._-]+(?:episode|epis[oóÓ]dio|ep\.?)[ ._-]*([0-9]{1,4})|([0-9]{1,3})[ªaºo]?[ ._-]*temporada[ ._-]+(?:epis[oóÓ]dio|ep\.?)[ ._-]*([0-9]{1,4}))`)
+var episodeMark = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:[st]([0-9]{1,3})[ ._-]*e[ ._-]*([0-9]{1,4})|([0-9]{1,2})[ ._-]*x[ ._-]*([0-9]{2,3})|(?:season|temporada)[ ._-]*([0-9]{1,3})[ ._-]+e[ ._-]*([0-9]{2,4})|(?:season|temporada)[ ._-]*([0-9]{1,3})[ ._-]+(?:episode|epis[oóÓ]dio|ep\.?)[ ._-]*([0-9]{1,4})|([0-9]{1,3})[ªaºo]?[ ._-]*temporada[ ._-]+(?:epis[oóÓ]dio|ep\.?)[ ._-]*([0-9]{1,4}))`)
+
 var continuation = regexp.MustCompile(`(?i)^(?:[a-z0-9]|[^a-z0-9]+(?:and |to |até |a |e |y )?e?[0-9]{1,3}(?:[^a-z0-9]|$))`)
 
 func episodePair(match []int) (seasonIdx, epIdx int, isX bool) {
@@ -137,27 +138,41 @@ func episodePair(match []int) (seasonIdx, epIdx int, isX bool) {
 	return -1, -1, false
 }
 
-func episodeOf(name string) episodeMarker {
-	name = path.Base(strings.ReplaceAll(name, "\\", "/"))
-	marks := episodeMark.FindAllStringSubmatchIndex(name, 2)
-	if len(marks) != 1 {
-		return episodeMarker{ambiguous: len(marks) > 1}
-	}
-	m := marks[0]
-	if continuation.MatchString(name[m[1]:]) {
-		return episodeMarker{ambiguous: true}
-	}
+// Audio channel + codec (DDP5.1.x264) is neither an episode nor a range.
+func parseEpisodeMark(name string, m []int) (episodeMarker, bool) {
 	seasonIdx, epIdx, isX := episodePair(m)
 	if seasonIdx < 0 {
-		return episodeMarker{}
+		return episodeMarker{}, false
 	}
-	if isX {
-		codec := name[m[epIdx]:m[epIdx+1]]
-		if codec == "264" || codec == "265" {
-			return episodeMarker{}
-		}
+	raw := name[m[epIdx]:m[epIdx+1]]
+	if isX && (raw == "264" || raw == "265") {
+		return episodeMarker{}, false
 	}
 	season, _ := strconv.Atoi(name[m[seasonIdx]:m[seasonIdx+1]])
-	episode, _ := strconv.Atoi(name[m[epIdx]:m[epIdx+1]])
-	return episodeMarker{season: season, episode: episode}
+	episode, _ := strconv.Atoi(raw)
+	return episodeMarker{season: season, episode: episode}, true
+}
+
+func episodeOf(name string) episodeMarker {
+	name = path.Base(strings.ReplaceAll(name, "\\", "/"))
+	var found episodeMarker
+	seen := false
+	for {
+		m := episodeMark.FindStringSubmatchIndex(name)
+		if m == nil {
+			break
+		}
+		mark, valid := parseEpisodeMark(name, m)
+		if seen && (valid || continuation.MatchString(name[:m[0]])) {
+			return episodeMarker{ambiguous: true}
+		}
+		if valid {
+			found, seen = mark, true
+		}
+		name = name[m[1]:]
+	}
+	if seen && continuation.MatchString(name) {
+		return episodeMarker{ambiguous: true}
+	}
+	return found
 }

@@ -20,3 +20,20 @@ it('keeps a category correction on its own torrent', () => {
   act(() => h.result.current.setOverrideCategory(null))
   expect(h.result.current.overrideCategory).toBeNull()
 })
+
+it('marks a private player download that uses the stream endpoint', async () => {
+  const downloadFileDirect = vi.fn().mockResolvedValue({ success: true })
+  vi.stubGlobal('electronAPI', { downloadFileDirect })
+  try {
+    const torrent = info('a'.repeat(40))
+    torrent.files = [{ path: 'movie.mkv' } as TorrentInfo['files'][number]]
+    const { result } = renderHook(() => usePlayerDownloads({
+      info: torrent, result: null, selectedFile: 0, notifyError: vi.fn(), privatePlayback: true,
+    }))
+    await act(async () => result.current.handleLocalDownload())
+    expect(downloadFileDirect).toHaveBeenCalledOnce()
+    expect(new URL(downloadFileDirect.mock.calls[0][0], location.origin).searchParams.get('incognito')).toBe('1')
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})

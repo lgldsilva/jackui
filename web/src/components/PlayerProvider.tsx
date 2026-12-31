@@ -23,7 +23,7 @@ import {
 } from './player/providerHelpers'
 import { PLAY_HINT_PARAMS } from '../lib/cardNav'
 import { playbackKey, usePrivateList, usePrivatePlayback } from './player/usePrivatePlayback'
-import { PrivateAudio, usePrivateAudio } from './player/playerSettings'
+import { PrivateAudio, type AudioState } from './player/playerSettings'
 
 // Re-exported so the provider module keeps its original public surface.
 export { parsePositiveInt, parsePositiveFloat, parseFileIndex } from './player/providerHelpers'
@@ -97,7 +97,8 @@ export function usePlayer(): PlayerAPI {
 export default function PlayerProvider({ children }: { readonly children: ReactNode }) {
   const [current, setCurrent] = useState<{ passive?: boolean; result: SearchResult; fileIdx?: number; initialSeek?: number } | null>(null)
   const privatePlayback = usePrivatePlayback(playbackKey(current?.result), current?.passive)
-  const privateAudio = usePrivateAudio(!!current && privatePlayback)
+  const privateAudio = useRef<AudioState | null>(null)
+  useEffect(() => { if (!current) privateAudio.current = null }, [current])
   const [playlist, setPlaylist] = useState<PlaylistState | null>(null)
   const privateList = usePrivateList(playlist?.items ?? null, privatePlayback)
   const [repeat, setRepeat] = useState<RepeatMode>('none')

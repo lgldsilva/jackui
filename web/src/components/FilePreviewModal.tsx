@@ -30,6 +30,7 @@ import ArchiveViewer from './viewer/ArchiveViewer'
 import EpubViewer from './viewer/EpubViewer'
 
 type FilePreviewModalProps = {
+  readonly privatePlayback?: boolean
   readonly infoHash: string
   readonly fileIdx: number
   readonly filePath: string
@@ -62,6 +63,7 @@ const KIND_ICON: Record<ViewerKind, typeof FileText> = {
 const TEXT_LIKE_KINDS = new Set<ViewerKind>(['text', 'code', 'markdown', 'mermaid', 'csv', 'json', 'html'])
 
 export default function FilePreviewModal({
+  privatePlayback,
   infoHash,
   fileIdx,
   filePath,
@@ -76,7 +78,7 @@ export default function FilePreviewModal({
 }: FilePreviewModalProps) {
   const { t } = useTranslation()
   const kind = detectViewerKind(filePath)
-  const rawURL = previewRawURL(infoHash, fileIdx)
+  const rawURL = previewRawURL(infoHash, fileIdx, undefined, privatePlayback)
   const fileName = filePath.split('/').at(-1) ?? filePath
   const Icon = KIND_ICON[kind]
   const localLoc = parseLocalHash(infoHash)

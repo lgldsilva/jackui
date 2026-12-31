@@ -5,6 +5,7 @@ import {
   TorrentInfo,
   streamFileURL,
   playerExportURL,
+  playbackURL,
   downloadLocalFileDirect,
   classifyCategory,
   isLocalHash,
@@ -20,6 +21,7 @@ export function usePlayerDownloads(deps: {
   result: SearchResult | null
   selectedFile: number
   notifyError: (err: unknown) => void
+  privatePlayback?: boolean
 }) {
   const { info, result, selectedFile, notifyError } = deps
   const canExport = useCanExport()
@@ -124,7 +126,7 @@ export function usePlayerDownloads(deps: {
       const name = file.path.split('/').pop() || info.name
       const apiPath = playerExportURL(info.infoHash, streamFileURL(info.infoHash, selectedFile))
       const categoryArg = effectiveCategory === 'default' ? undefined : effectiveCategory
-      await downloadLocalFileDirect(apiPath, name, categoryArg)
+      await downloadLocalFileDirect(playbackURL(apiPath, deps.privatePlayback), name, categoryArg)
     } catch (err) {
       notifyError(err)
     } finally {

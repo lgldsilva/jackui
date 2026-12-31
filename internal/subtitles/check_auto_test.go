@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"os"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 func TestAutoRejectsWrongTrackWithoutReplacement(t *testing.T) {
@@ -121,4 +123,70 @@ func TestAutoDoesNotRejectMatchingNameWithAbsoluteMetadata(t *testing.T) {
 	if st.Status != StatusReady || st.FileID != "82" {
 		t.Fatalf("matching episode rejected due to absolute metadata: %+v", st)
 	}
+}
+
+func TestAutoPublicStartJoinsPrivateDownload(t *testing.T) {
+	started, release := make(chan struct{}, 1), make(chan struct{})
+	f := newPipeFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		started <- struct{}{}
+		<-release
+		writeJSON(w, searchPayload("pt", 99, "Show.S01E03.srt"))
+	})
+	f.a.StartTorrent(f.meta, f.hash, 0, true)
+	select {
+	case <-started:
+		f.a.StartTorrent(f.meta, f.hash, 0)
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("search never started")
+	}
+	close(release)
+	waitIdle(t, f.a)
+	if row := f.fdb.snapshot(f.key, 0); row == nil || row.Reason != "wrong_episode" {
+		t.Fatalf("public start lost: %+v", row)
+	}
+}
+
+func TestPublicStatusJoinsSearchStartedDuringRead(t *testing.T) {
+	links, db := newFakeLinksStore(t)
+	a := NewAutoFetcher(nil, links, nil, func() (string, bool) { return "pt", true })
+	key := fetchKey{"item", 0}
+	if err := links.UpsertPending(t.Context(), key.hashKey, 0, "pt"); err != nil {
+		t.Fatal(err)
+	}
+	db.onQuery = func() { a.begin(key, func() {}, true) }
+	defer a.end(key)
+	st := a.Status(t.Context(), key.hashKey, 0, false)
+	if st.Status != StatusPending || a.inflight[key].private {
+		t.Fatalf("public poll missed the concurrent search: status=%s private=%v", st.Status, a.inflight[key].private)
+	}
+}
+
+func TestPublicStatusDuringPrivateCommit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		links, _ := newFakeLinksStore(t)
+		c := New("test", "", "", t.TempDir())
+		if err := os.WriteFile(c.CachePath("71"), []byte("WEBVTT"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		a := NewAutoFetcher(c, links, nil, nil)
+		key := fetchKey{"item", 0}
+		a.begin(key, func() {}, true)
+		pick := &Subtitle{ID: "71", FileName: "S01E02.srt"}
+		if reason, err := a.downloadChecked(key, pick, "S01E01"); reason != "" || err != nil {
+			t.Fatalf("private download: %s %v", reason, err)
+		}
+		// After the decision, a new poll must see its result. It cannot
+		// promote a download whose decision has already been made.
+		result := make(chan AutoStatus, 1)
+		go func() { result <- a.Status(t.Context(), key.hashKey, 0, false) }()
+		synctest.Wait()
+		if err := links.MarkReady(t.Context(), key.hashKey, 0, "71", "pt", "pt", false, false, "", SourceQuery); err != nil {
+			t.Fatal(err)
+		}
+		a.end(key)
+		if got := <-result; got.Status != StatusReady || got.FileID != "71" {
+			t.Fatalf("poll joined a closed decision: %+v", got)
+		}
+	})
 }

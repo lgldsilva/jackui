@@ -9,7 +9,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/anacrolix/torrent/metainfo"
 	"github.com/gin-gonic/gin"
+	"github.com/lgldsilva/jackui/internal/middleware"
 	"github.com/lgldsilva/jackui/internal/subtitles"
 )
 
@@ -61,5 +63,30 @@ func TestSubtitleCheckCacheOnly(t *testing.T) {
 	}
 	if _, err := client.Download("12"); err == nil || transport.calls.Load() != 1 {
 		t.Fatalf("expected refusing transport to intercept Download fallback, err=%v calls=%d", err, transport.calls.Load())
+	}
+}
+
+func TestPrivateSubtitleCheck(t *testing.T) {
+	r := gin.New()
+	r.Use(middleware.Incognito())
+	r.POST("/check", SubtitlesCheck(nil))
+	rec := httptest.NewRecorder()
+	body := `{"video":"Show.S01E02","episode":3,"text":"WEBVTT"}`
+	r.ServeHTTP(rec, httptest.NewRequest("POST", "/check?incognito=1", strings.NewReader(body)))
+	if rec.Code != 200 || rec.Body.String() != `{"language":"unknown","video":"unknown"}` {
+		t.Fatalf("private verdict: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestPrivateSubtitleStreamPlaylist(t *testing.T) {
+	r := gin.New()
+	r.Use(middleware.Incognito())
+	r.GET("/", func(c *gin.Context) {
+		c.String(200, buildStreamURL(c, metainfo.Hash{}, 0))
+	})
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest("GET", "/?incognito=1&token=media", nil))
+	if !strings.Contains(rec.Body.String(), "incognito=1") || !strings.Contains(rec.Body.String(), "token=media") {
+		t.Fatal(rec.Body.String())
 	}
 }

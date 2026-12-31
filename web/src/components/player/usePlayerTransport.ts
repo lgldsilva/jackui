@@ -1,5 +1,5 @@
 import { useMemo, useCallback } from 'react'
-import { TorrentInfo } from '../../api/client'
+import { playbackURL, TorrentInfo } from '../../api/client'
 import { clientLog } from '../../lib/diag'
 import { nextTrack, prevTrack } from '../../lib/trackTransport'
 import { useKeyboardShortcuts, useMediaSession, useMediaQueue } from './playerHooks'
@@ -145,7 +145,7 @@ export function usePlayerTransport(deps: {
   // no gapless/crossfade, no HLS.js, no <track>. The only difference between
   // a local source (rclone/disk) and torrent is the URL.
   const inPlaylist = !!playlist && playlist.items.length > 1
-  const audioDirectSrc = useAudioDirectUrl(info, selectedFile, mediaToken, serverReady)
+  const audioDirectSrc = playbackURL(useAudioDirectUrl(info, selectedFile, mediaToken, serverReady), deps.privatePlayback)
   const activeMediaRef = audioMode ? audioRef : videoRef
 
   // Aggregated playlist sidebar (track list across items). The skeleton

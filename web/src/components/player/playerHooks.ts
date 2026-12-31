@@ -539,6 +539,7 @@ export function subtitleAutoPollDelayMs(attempt: number): number {
 }
 
 type SubtitleAutoFetchOpts = {
+  readonly privatePlayback?: boolean
   readonly info: TorrentInfo | null
   readonly selectedFile: number
   readonly serverReady: boolean
@@ -573,7 +574,7 @@ type SubtitleAutoFetchOpts = {
 // drop in-flight answers from a torrent/file that is no longer current.
 export function useSubtitleAutoFetch(opts: SubtitleAutoFetchOpts): void {
   const {
-    info, selectedFile, serverReady, isVideoFile, autoFetchEnabled, manualPicked,
+    info, selectedFile, serverReady, isVideoFile, autoFetchEnabled, manualPicked, privatePlayback,
     subActive, embeddedSub, sidecarIdx, customSubURL, onReady, onFailed,
   } = opts
   // sessionKey identifies the (torrent, file) the current effect run belongs to.
@@ -604,7 +605,9 @@ export function useSubtitleAutoFetch(opts: SubtitleAutoFetchOpts): void {
 
     const tick = async (attempt: number): Promise<void> => {
       try {
-        const status = await subtitleAutoStatus(info!.infoHash!, selectedFile, controller.signal)
+        const status = privatePlayback
+          ? await subtitleAutoStatus(info!.infoHash!, selectedFile, controller.signal, true)
+          : await subtitleAutoStatus(info!.infoHash!, selectedFile, controller.signal)
         if (stale()) return
         if (status.status === 'ready') {
           const best = rankAutoSubtitles(status.subtitle ? [status.subtitle] : [])[0]
@@ -660,7 +663,7 @@ export function useSubtitleAutoFetch(opts: SubtitleAutoFetchOpts): void {
     // info/selectedFile are captured via sessionKey; callbacks are stable setters
     // from the owner. Same disable rationale as the other subtitle effects here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionKey, serverReady, isVideoFile, autoFetchEnabled, manualPicked, subActive, embeddedSub, sidecarIdx, customSubURL])
+  }, [sessionKey, serverReady, isVideoFile, autoFetchEnabled, privatePlayback, manualPicked, subActive, embeddedSub, sidecarIdx, customSubURL])
 }
 
 type HevcBackstopOpts = {

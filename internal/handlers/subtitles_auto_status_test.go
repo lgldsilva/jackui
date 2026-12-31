@@ -31,19 +31,19 @@ type fakeAutoFetcher struct {
 	local     []string // hashKey#idx|name|path per StartLocal
 }
 
-func (f *fakeAutoFetcher) StartTorrent(_ subtitles.TorrentMeta, h metainfo.Hash, fileIdx int) {
+func (f *fakeAutoFetcher) StartTorrent(_ subtitles.TorrentMeta, h metainfo.Hash, fileIdx int, _ ...bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.started = append(f.started, h.HexString()+"#"+strconv.Itoa(fileIdx))
 }
 
-func (f *fakeAutoFetcher) StartLocal(hashKey string, fileIdx int, name, path string) {
+func (f *fakeAutoFetcher) StartLocal(hashKey string, fileIdx int, name, path string, _ ...bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.local = append(f.local, hashKey+"#"+strconv.Itoa(fileIdx)+"|"+name+"|"+path)
 }
 
-func (f *fakeAutoFetcher) Status(_ context.Context, hashKey string, fileIdx int) subtitles.AutoStatus {
+func (f *fakeAutoFetcher) Status(_ context.Context, hashKey string, fileIdx int, _ ...bool) subtitles.AutoStatus {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	// Mirror the real AutoFetcher.Status: it ALWAYS reports one of the four
@@ -61,7 +61,7 @@ func (f *fakeAutoFetcher) Cancel(hashKey string) {
 	f.cancelled = append(f.cancelled, hashKey)
 }
 
-func (f *fakeAutoFetcher) RefineOnComplete(_ subtitles.TorrentMeta, h metainfo.Hash, fileIdx int) {
+func (f *fakeAutoFetcher) RefineOnComplete(_ subtitles.TorrentMeta, h metainfo.Hash, fileIdx int, _ ...bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.refined = append(f.refined, h.HexString()+"#"+strconv.Itoa(fileIdx))
