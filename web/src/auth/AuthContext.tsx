@@ -144,15 +144,19 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
         original._retry = true
         try {
           await refreshTokens()
-          if (isStaleSessionRequest(original)) throw error
-          const access = load<string>(ACCESS_KEY, '')
-          original.headers.Authorization = `Bearer ${access}`
-          return await api(original)
         } catch (refreshErr) {
           if (httpStatusOf(refreshErr) === 503) throw refreshErr
-          const rejected = refreshAuthFailed(refreshErr) || isAuthRejection(httpStatusOf(refreshErr))
-          if (rejected && !isStaleSessionRequest(original)) await logoutIfEpoch(original.sessionEpoch)
+          if (refreshAuthFailed(refreshErr) && !isStaleSessionRequest(original)) await logoutIfEpoch(original.sessionEpoch)
           throw error
+        }
+        if (isStaleSessionRequest(original)) throw error
+        original.headers.Authorization = `Bearer ${load<string>(ACCESS_KEY, '')}`
+        try {
+          return await api(original)
+        } catch (retryErr) {
+          // A 403 only refuses this request; the session was just renewed.
+          if (httpStatusOf(retryErr) === 401 && !isStaleSessionRequest(original)) await logoutIfEpoch(original.sessionEpoch)
+          throw retryErr
         }
       },
     )
@@ -426,8 +430,10 @@ let refreshInFlight: { generation: number; epoch: string; promise: Promise<void>
 // during a deploy, network blip, 5xx) survived all retries → keep the session;
 // the next request recovers once the backend is back.
 class RefreshError extends Error {
-  constructor(readonly authFailed: boolean) {
+  readonly response?: { readonly status: number }
+  constructor(readonly authFailed: boolean, status?: number) {
     super(authFailed ? 'refresh rejected' : 'refresh failed transiently')
+    if (status !== undefined) this.response = { status }
   }
 }
 
@@ -513,7 +519,7 @@ function doRefresh(generation: number, epoch: string): Promise<void> {
       } catch (e) {
         assertRefreshSession(generation, epoch)
         if (isAuthRejection(httpStatusOf(e))) throw new RefreshError(true)
-        if (attempt === REFRESH_MAX_ATTEMPTS - 1) throw new RefreshError(false)
+        if (attempt === REFRESH_MAX_ATTEMPTS - 1) throw new RefreshError(false, httpStatusOf(e))
         await new Promise((r) => setTimeout(r, refreshBackoffMs(attempt)))
       }
     }

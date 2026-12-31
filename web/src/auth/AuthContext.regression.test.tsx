@@ -111,6 +111,34 @@ describe('stale session bootstrap (no refresh-token recursion)', () => {
     expect(localStorage.getItem('jackui:auth.access')).toBe(JSON.stringify('rotated'))
   })
 
+  it('keeps the session when the retried request is only forbidden', async () => {
+    localStorage.setItem('jackui:auth.access', JSON.stringify('expired'))
+    mocks.setRoute(url => {
+      if (url === '/auth/config') return { status: 200, data: { enabled: true } }
+      if (url === '/auth/me') return { status: 200, data: { id: 1, username: 'ana', role: 'user' } }
+      if (url === '/auth/refresh') return { status: 200, data: { access: 'rotated' } }
+      if (url === '/settings') return { status: mocks.calls.get('/settings') === 1 ? 401 : 403, data: {} }
+      return { status: 404, data: {} }
+    })
+    render(<AuthProvider><Probe /></AuthProvider>)
+    expect(await screen.findByText('ana')).toBeInTheDocument()
+    await expect(mocks.apiMock.get('/settings')).rejects.toMatchObject({ response: { status: 403 } })
+    expect(mocks.calls.get('/auth/logout')).toBeUndefined()
+    expect(localStorage.getItem('jackui:auth.access')).toBe(JSON.stringify('rotated'))
+    expect(screen.getByText('ana')).toBeInTheDocument()
+  })
+
+  it('offers a retry instead of the login page when the refresh itself is unavailable', async () => {
+    localStorage.setItem('jackui:auth.access', JSON.stringify('expired'))
+    mocks.setRoute(url => {
+      if (url === '/auth/config') return { status: 200, data: { enabled: true } }
+      return { status: url === '/auth/me' ? 401 : 503, data: {} }
+    })
+    render(<AuthProvider><Probe /></AuthProvider>)
+    expect(await screen.findByRole('alert', {}, { timeout: 8000 })).toBeInTheDocument()
+    expect(localStorage.getItem('jackui:auth.access')).toBe(JSON.stringify('expired'))
+  }, 15_000)
+
   it('finishes loading when a deploy error is followed by a rejected refresh', async () => {
     localStorage.setItem('jackui:auth.access', JSON.stringify('expired'))
     mocks.setRoute(url => {

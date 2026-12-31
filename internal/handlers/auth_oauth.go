@@ -247,9 +247,12 @@ func (h *GoogleOAuthHandlers) rejectOAuthMFA(c *gin.Context, user *auth.User, to
 		httpshared.RespondErrorMessageFields(c, http.StatusUnauthorized, "MFA code required", gin.H{"mfaRequired": true})
 		return true
 	}
-	secret, _, _ := h.store.GetTOTPSecret(c.Request.Context(), user.ID)
-	// Replay-aware validation (records the matched step), same as the login flow.
-	if !h.store.ValidateTOTPForUser(user.ID, secret, totp) && !h.store.ConsumeBackupCode(c.Request.Context(), user.ID, totp) {
+	valid, err := h.store.VerifyLoginMFA(c.Request.Context(), user.ID, totp)
+	if err != nil {
+		httpshared.RespondErrorMessage(c, http.StatusServiceUnavailable, "authentication temporarily unavailable")
+		return true
+	}
+	if !valid {
 		httpshared.RespondErrorMessageFields(c, http.StatusUnauthorized, "invalid MFA code", gin.H{"mfaRequired": true})
 		return true
 	}

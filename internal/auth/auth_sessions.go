@@ -177,21 +177,48 @@ func (s *Store) RevokeSession(ctx context.Context, userID int, id string) error 
 // RevokeOtherSessions deletes every session for a user EXCEPT the caller's own
 // (identified by currentPlain). Returns how many were dropped.
 func (s *Store) RevokeOtherSessions(ctx context.Context, userID int, currentPlain string) (int, error) {
-	res, err := s.db.ExecContext(ctx,
-		"DELETE FROM refresh_tokens WHERE user_id = ? AND token_hash != ?",
-		userID, sha256Hex(currentPlain),
-	)
-	if err != nil {
-		return 0, err
-	}
-	n, _ := res.RowsAffected()
-	return int(n), nil
+	var n int64
+	err := s.withUserLocked(ctx, userID, func(q dbQuerier) error {
+		res, err := q.ExecContext(ctx, "DELETE FROM refresh_tokens WHERE user_id = ? AND token_hash != ?", userID, sha256Hex(currentPlain))
+		if err != nil {
+			return err
+		}
+		n, err = res.RowsAffected()
+		return err
+	})
+	return int(n), err
 }
 
 // RevokeAllSessions deletes every session for a user (used when an admin disables
 // the account so existing logins can't keep refreshing).
 func (s *Store) RevokeAllSessions(ctx context.Context, userID int) error {
-	return revokeAllSessions(ctx, s.db, userID)
+	return s.withUserLocked(ctx, userID, func(q dbQuerier) error { return revokeAllSessions(ctx, q, userID) })
+}
+
+func (s *Store) withUserLocked(ctx context.Context, userID int, change func(dbQuerier) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockUser(ctx, tx, userID); err != nil {
+		return err
+	}
+	if err := change(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// lockUser serializes every multi-session change of one account, in the order
+// rotation uses: the user row first, then its sessions.
+func lockUser(ctx context.Context, q dbQuerier, userID int) error {
+	var id int
+	err := q.QueryRowContext(ctx, "SELECT id FROM users WHERE id = ? FOR UPDATE", userID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil // nobody rotates the sessions of a deleted account
+	}
+	return err
 }
 
 func revokeAllSessions(ctx context.Context, q dbQuerier, userID int) error {
