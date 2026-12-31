@@ -239,12 +239,14 @@ export function useChatSession({
     }
   }, [beginRun, executeIntent, finishRun, handleFailure])
 
-  const sendMessage = useCallback(async (rawText: string) => {
-    const text = rawText.trim()
+  const sendExample = useCallback((text: string) => ask(text, previousRef.current), [ask])
+
+  const sendDraft = useCallback(async () => {
+    const text = draft.trim()
     if (!text) return
     setDraft('')
     await ask(text, previousRef.current)
-  }, [ask])
+  }, [ask, draft])
 
   const runDirectAction = useCallback(async (intent: ChatIntent, label?: string) => {
     const stage: ChatStage = intent.action === 'library' ? 'library' : 'search'
@@ -281,7 +283,7 @@ export function useChatSession({
     turns, draft, setDraft, busy,
     noticeAccepted: incognito ? incognitoNotice : storedNotice,
     acceptNotice, downloadTarget, setDownloadTarget,
-    sendMessage, runDirectAction, retryTurn, intentFromSuggestion,
+    sendDraft, sendExample, runDirectAction, retryTurn, intentFromSuggestion,
     resetConversation, stop: cancelInFlight,
   }
 }

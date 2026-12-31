@@ -32,7 +32,7 @@ export default function ChatPage() {
 
   const handleExample = (text: string) => {
     if (!chat.noticeAccepted) return
-    void chat.sendMessage(text)
+    void chat.sendExample(text)
   }
 
   return (
@@ -92,7 +92,7 @@ export default function ChatPage() {
         <ChatComposer
           value={chat.draft}
           onChange={chat.setDraft}
-          onSubmit={() => void chat.sendMessage(chat.draft)}
+          onSubmit={() => void chat.sendDraft()}
           onStop={chat.stop}
           busy={chat.busy}
           disabled={!chat.noticeAccepted}

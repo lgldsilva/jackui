@@ -67,6 +67,8 @@ responde `404`. Ao receber `404`, a tela relê `/api/auth/config`.
   filtro, mostra os grupos com aviso. O botão **Baixar** só aparece com permissão
   `downloads` e apenas abre o `DownloadModal` existente — nada é enfileirado sem
   confirmação.
+- **Títulos de uma palavra** (`Up`, `It`): o nome do arquivo, até o ano ou a primeira
+  marca técnica, só pode ter palavras do título, dos apelidos ou de ligação.
 - **Sugestões (`suggest`):** até 6 títulos com pôster via `tmdbMatch` (somente
   com permissão `play`). **Tenho?** só aparece com permissão `downloads`.
 - **Conversa em memória:** até 50 turnos. Trocar de conta, alternar modo

@@ -1,38 +1,17 @@
 import type { ChatIntent } from '../api/chat'
+import { MARKER_RE, NUMBER_WORDS, STOP_WORDS, normalizeTokens, stripAccents } from './chatText'
 
-const NUMBER_WORDS: Readonly<Record<string, string>> = {
-  i: '1', ii: '2', iii: '3', iv: '4', v: '5',
-  vi: '6', vii: '7', viii: '8', ix: '9', x: '10',
-  xi: '11', xii: '12', xiii: '13', xiv: '14', xv: '15',
-  xvi: '16', xvii: '17', xviii: '18', xix: '19', xx: '20',
-  um: '1', uma: '1', dois: '2', duas: '2', tres: '3', quatro: '4', cinco: '5',
-  seis: '6', sete: '7', oito: '8', nove: '9', dez: '10',
-  onze: '11', doze: '12', treze: '13', quatorze: '14', catorze: '14', quinze: '15',
-  dezesseis: '16', dezessete: '17', dezoito: '18', dezenove: '19', vinte: '20',
-  one: '1', two: '2', three: '3', four: '4', five: '5',
-  six: '6', seven: '7', eight: '8', nine: '9', ten: '10',
-  eleven: '11', twelve: '12', thirteen: '13', fourteen: '14', fifteen: '15',
-  sixteen: '16', seventeen: '17', eighteen: '18', nineteen: '19', twenty: '20',
-}
-
-const STOP_WORDS: ReadonlySet<string> = new Set([
-  'a', 'o', 'as', 'os', 'e', 'de', 'da', 'do', 'das', 'dos', 'em', 'no', 'na', 'nos', 'nas',
-  'the', 'an', 'of', 'and', 'in', 'to', 'for', 'on', 'at', 'by', 'with',
-  'la', 'le', 'les', 'el', 'los', 'las', 'un', 'una',
-])
-
-// Regex keeps both EN/PT release markers in one matcher and avoids literal UI-word false positives in check-i18n.
-const MARKER_RE = /^(?:part[e]?|pt|temporada|season|temp|episodio|episode|ep|capitulo|chapter|volume|vol|filme|movie|serie|series|complete|completa|collection|trilogy)$/
+export { normalizeText, normalizeTokens, stripAccents } from './chatText'
 
 const DIMENSION_RE = /(?:^|[^a-z0-9])\d{3,4}[x×]\d{3,4}p?(?=$|[^a-z0-9])/gi
 // Separate integer units from decimal sizes so "2021.10bit" or "2021.5GB" never swallows the release year.
 const INT_UNIT_RE = /(?:^|[^a-z0-9])\d+[._\s-]*(?:kbps|mbps|kbit|mbit|khz|hz|bit|fps|gib|mib|kib|tib|gb|mb|kb|tb|ch)(?=$|[^a-z0-9])/gi
 const DEC_UNIT_RE = /(?:^|[^a-z0-9])\d{1,3}[.,]\d{1,3}[._\s-]*(?:fps|gib|mib|kib|tib|gb|mb|kb|tb)(?=$|[^a-z0-9])/gi
 const RESOLUTION_RE = /(?:^|[^a-z0-9])(?:\d{3,4}[pi]|4k|8k|hdr10\+?)(?=$|[^a-z0-9])/gi
-const CODEC_RE = /(?:^|[^a-z0-9])(?:[hx][._\s-]?26[45]|mpeg[._\s-]?[24]|e[._\s-]?ac[._\s-]?3|dts[._\s-]?(?:x|hd(?:[._\s-]?ma)?)|av1|vp9|hevc|avc|xvid|divx)(?=$|[^a-z0-9])/gi
+const CODEC_RE = /(?:^|[^a-z0-9])(?:[hx][._\s-]?26[45]|mpeg[._\s-]?[24]|(?:e[._\s-]?)?ac[._\s-]?3|dts[._\s-]?(?:x|hd(?:[._\s-]?ma)?)|av1|vp9|hevc|avc|xvid|divx)(?=$|[^a-z0-9])/gi
 const AUDIO_CODEC_CH_RE = /(?:^|[^a-z0-9])(?:aac|ac3|eac3|ddp?|dd\+|dts|truehd|atmos|flac|opus|lpcm|pcm)[._\s-]*[1-9](?:[._\s-][0-9])?(?:[._\s-][0-9])?(?:ch)?(?=$|[^a-z0-9])/gi
 // Runs before the integer units, which would eat the "0ch" and leave a title number.
-const CH_LAYOUT_RE = /(?:^|[^a-z0-9])(?:[579][._\s]1[._\s][246]|[1-9][._\s]\d)ch(?=$|[^a-z0-9])/gi
+const CH_LAYOUT_RE = /(?:^|[^a-z0-9])(?:[579][._\s]1[._\s][246]|[1-9][._\s]\d)[._\s-]*ch(?=$|[^a-z0-9])/gi
 const AUDIO_CH_RE = /(?:^|[^a-z0-9])[1-9]\.[0-9](?:\.[0-9])?(?:ch)?(?=$|[^a-z0-9])/gi
 const SE_TOKEN_RE = /(?:^|[^a-z0-9])(?:s\d{1,3}(?:[._\s-]*e\d{1,3})+(?:-\s*e?\d{1,3})?|s\d{1,3}|\d{1,2}x\d{1,3})(?=$|[^a-z0-9])/gi
 
@@ -45,32 +24,6 @@ const ORDINAL_SEASON_RE = /\b(\d{1,2})\s*(?:[aªº°]|st|nd|rd|th)?\s+(?:season|
 // "S01-S10", "season 1-5", "temporadas 1 a 5"
 const SEASON_RANGE_RE = /\b(?:s|seasons?\s*|temporadas?\s*)(\d{1,2})\s*(?:-|to|a)\s*(?:s|seasons?\s*|temporadas?\s*)?(\d{1,2})\b/gi
 const MAX_EPISODE_RANGE = 100
-
-export function stripAccents(value: string): string {
-  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-}
-
-function normalizeNumberToken(token: string): string {
-  if (/^\d+$/.test(token)) {
-    const n = Number(token)
-    if (n >= 1 && n <= 20) return String(n)
-    return token
-  }
-  return NUMBER_WORDS[token] ?? token
-}
-
-export function normalizeText(value: string): string {
-  return stripAccents(value)
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim()
-}
-
-export function normalizeTokens(value: string): string[] {
-  const clean = normalizeText(value)
-  if (!clean) return []
-  return clean.split(/\s+/).map(normalizeNumberToken)
-}
 
 function isIgnorableKeywordToken(raw: string): boolean {
   const norm = stripAccents(raw).toLowerCase()
@@ -207,17 +160,13 @@ function matchesSeasonEpisode(name: string, season: number, episode: number): bo
   return extractSeasons(name).includes(season)
 }
 
-function stripTechMetadata(name: string): string {
-  return name
-    .replace(DIMENSION_RE, ' ')
-    .replace(CH_LAYOUT_RE, ' ')
-    .replace(DEC_UNIT_RE, ' ')
-    .replace(INT_UNIT_RE, ' ')
-    .replace(RESOLUTION_RE, ' ')
-    .replace(CODEC_RE, ' ')
-    .replace(AUDIO_CODEC_CH_RE, ' ')
-    .replace(AUDIO_CH_RE, ' ')
-    .replace(SE_TOKEN_RE, ' ')
+// Everything that is not the title: replaced by a blank, or by a mark that
+// tells where the title ended.
+function stripTechMetadata(name: string, by = ' '): string {
+  return [
+    DIMENSION_RE, CH_LAYOUT_RE, DEC_UNIT_RE, INT_UNIT_RE, RESOLUTION_RE,
+    CODEC_RE, AUDIO_CODEC_CH_RE, AUDIO_CH_RE, SE_TOKEN_RE,
+  ].reduce((rest, re) => rest.replace(re, by), name)
 }
 
 function matchTargetTokens(phrase: string): string[] {
@@ -226,19 +175,37 @@ function matchTargetTokens(phrase: string): string[] {
   return core.length > 0 ? core : tokens
 }
 
+const PREFIX_RE = /^(?:\s*(?:\[[^\]]*\]|\([^)]*\)|www\.[\w-]+(?:\.[a-z]{2,4}){1,2}(?![a-z]))[\s._-]*)+/i
+const TITLE_END_RE = /[|[(]|(?:^|[^a-z0-9])(?:18[89]\d|19\d{2}|20\d{2}|\d{1,2}\s?(?:[aªº°]|st|nd|rd|th)?\s(?:temporada|season)|(?:temporada|season)s?\s?\d*|complet[ao]|dual|dub(?:lado|bed)?|leg(?:endado)?|nacional|multi|blu-?ray|b[dr]rip|web(?:-?dl|-?rip)?|hdtv|hdrip|dvd(?:rip)?|remux|remaster(?:ed|izado)?|extended|unrated|imax|uhd|hdr|mkv|mp4|avi|m4v|ts|webm)(?=$|[^a-z0-9])|\s-\s*\d{2,4}(?!\d)/i
+
+const withoutPrefix = (name: string) => name.replace(PREFIX_RE, '')
+
 // "2012" is also the year of every film of 2012: a title made only of numbers
 // has to come first in the name, after a group tag or a word like "Filme".
 function startsWithTokens(name: string, target: readonly string[]): boolean {
-  const tokens = normalizeTokens(name.replace(/^(?:\s*(?:\[[^\]]*\]|\([^)]*\))[\s._-]*)+/, ''))
+  const tokens = normalizeTokens(withoutPrefix(name))
   const start = tokens.findIndex(tok => !MARKER_RE.test(tok))
   return target.every((tok, i) => tokens[start + i] === tok)
 }
 
-function phraseMatchesCandidate(phrase: string, name: string, tokens: ReadonlySet<string>): boolean {
+// "Up" is also a word of "Up in the Air": a one-word title must not share the
+// name with words that belong neither to it nor to its aliases.
+function onlyTitleWords(name: string, phrases: readonly string[]): boolean {
+  const marked = normalizeSeparators(stripTechMetadata(withoutPrefix(name), '|'), true)
+  const known = new Set(phrases.flatMap(normalizeTokens))
+  return normalizeTokens(marked.split(TITLE_END_RE)[0])
+    .every(tok => known.has(tok) || tok === '1' || STOP_WORDS.has(tok) || MARKER_RE.test(tok))
+}
+
+function phraseMatches(phrase: string, name: string, phrases: readonly string[]): boolean {
   const target = matchTargetTokens(phrase)
   if (target.length === 0) return false
-  if (target.every(tok => /^\d+$/.test(tok))) return startsWithTokens(name, target)
-  return target.every(tok => tokens.has(tok))
+  const plain = stripTechMetadata(name)
+  if (target.every(tok => /^\d+$/.test(tok))) return startsWithTokens(plain, target)
+  const words = target.filter(tok => !STOP_WORDS.has(tok))
+  const tokens = new Set(normalizeTokens(plain))
+  if (words.length !== 1) return target.every(tok => tokens.has(tok))
+  return tokens.has(words[0]) && onlyTitleWords(name, phrases)
 }
 
 export function matchesLibraryFile(
@@ -246,11 +213,9 @@ export function matchesLibraryFile(
   intent: Pick<ChatIntent, 'title' | 'year' | 'season' | 'episode'> & { readonly aliases?: readonly string[] },
 ): boolean {
   if (!matchesSeasonEpisode(name, intent.season, intent.episode)) return false
-  const plain = stripTechMetadata(name)
-  const candidateTokens = new Set(normalizeTokens(plain))
   const phrases = [intent.title, ...(intent.aliases ?? [])]
   return phrases.some((p) => (
-    phraseMatchesCandidate(p, plain, candidateTokens)
+    phraseMatches(p, name, phrases)
     && matchesYear(name, intent.year, extractYears(p))
   ))
 }

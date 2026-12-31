@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatIntent } from '../api/chat'
@@ -443,6 +443,10 @@ describe('ChatPage', () => {
     expect(await screen.findByText('Alien.1979.1080p')).toBeInTheDocument()
     expect(screen.queryByText(/searching sources/i)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /stop/i })).not.toBeInTheDocument()
+
+    await act(async () => { firstSearch.resolve([result({ title: 'Duna.2021.1080p' })]) })
+    expect(screen.queryByText('Duna.2021.1080p')).not.toBeInTheDocument()
+    expect(screen.getByText('Alien.1979.1080p')).toBeInTheDocument()
   })
 
   it('updates previous intent after valid interpretation even when search fails, names the failed stage, and retries only that stage', async () => {
@@ -547,5 +551,19 @@ describe('ChatPage', () => {
     send('e em 4K?')
     expect(await screen.findByText('Alien.1979.2160p')).toBeInTheDocument()
     expect(m.interpret.mock.calls[1][1]).toMatchObject({ title: 'Alien' })
+  })
+
+  it('keeps the draft when an example is clicked, on the empty page and after an unknown answer', async () => {
+    m.interpret.mockResolvedValue(intent({ action: 'unknown' }))
+    renderChat()
+    await acceptNotice()
+    const box = screen.getByRole('textbox')
+    fireEvent.change(box, { target: { value: 'Tenho Ruptura S02?' } })
+    for (const calls of [1, 2]) {
+      fireEvent.click(screen.getAllByRole('button', { name: /2\?/ })[0])
+      await waitFor(() => expect(screen.getAllByText(/could not understand/i)).toHaveLength(calls))
+      expect(m.interpret).toHaveBeenCalledTimes(calls)
+      expect(box).toHaveValue('Tenho Ruptura S02?')
+    }
   })
 })

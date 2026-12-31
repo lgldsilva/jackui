@@ -188,3 +188,30 @@ describe('numeric titles and channel layouts', () => {
     expect(matchesLibraryFile(name, { title: 'Ruptura', aliases: [], year: 0, season: 2, episode: 0 })).toBe(true)
   })
 })
+
+describe('one-word titles', () => {
+  it.each([
+    ['Up', ['Altas Aventuras'], 2009, 'Up.in.the.Air.2009.1080p.mkv', false],
+    ['It', ['It: A Coisa'], 2017, 'It.Comes.at.Night.2017.1080p.BluRay.x264.mkv', false],
+    ['The Matrix', [], 0, 'The.Matrix.Reloaded.2003.mkv', false],
+    ['Up', ['Altas Aventuras'], 2009, 'Up.2009.1080p.mkv', true],
+    ['Up', ['Up: Altas Aventuras'], 2009, 'Up.Altas.Aventuras.2009.DUAL.mkv', true],
+    ['It', ['It: A Coisa'], 2017, 'It.2017.1080p.BluRay.x264-GRUPO.mkv', true],
+    ['It', [], 2017, 'It.Chapter.One.2017.mkv', true],
+    ['The Matrix', [], 1999, 'Matrix (1999) Dublado.mkv', true],
+    ['Duna', ['Dune'], 2021, 'Duna - Dune (2021).mkv', true],
+    ['Duna', ['Dune'], 2021, 'WWW.SITE.COM - Duna.2021.mkv', true],
+    ['Duna', ['Dune'], 2021, '[Grupo] Duna Parte Um (2021) [1080p].mkv', true],
+    ['Duna', [], 0, 'Duna Filme Completo Dublado.mkv', true],
+    ['Duna', [], 0, 'Duna.DUAL.WEB-DL.1080p.mkv', true],
+    ['Naruto', [], 0, '[Grupo] Naruto - 05 [720p].mkv', true],
+    ['Alien 3', [], 0, 'Alien.1979.1080p.AC-3.5.1CH.mkv', false],
+    ['Duna 2', [], 0, 'Duna.2021.1080p.BluRay.2.0 CH.x264.mkv', false],
+  ])('%s %j (%i) in %s: %s', (title, aliases, year, name, expected) => {
+    expect(matchesLibraryFile(name, { title, aliases, year, season: 0, episode: 0 })).toBe(expected)
+  })
+
+  it.each(['Ruptura.S02E03.Quem.Vive.1080p.mkv', 'Ruptura 2ª Temporada E03 S02E03.mkv', 'Ruptura.Severance.S02E03.mkv'])('series: %s', (name) => {
+    expect(matchesLibraryFile(name, { title: 'Ruptura', aliases: ['Severance'], year: 2022, season: 2, episode: 3 })).toBe(true)
+  })
+})
