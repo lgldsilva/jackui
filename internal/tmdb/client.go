@@ -83,6 +83,8 @@ type Client struct {
 	// ratingTried dedupes OMDb backfill attempts (by IMDb id) within a process so
 	// a title with no IMDb rating isn't re-queried on every card render.
 	ratingTried sync.Map
+
+	titlesCache titlesCache
 }
 
 const trendingTTL = 6 * time.Hour
@@ -407,6 +409,10 @@ func (c *Client) searchMulti(ctx context.Context, title string, year int) (*Matc
 }
 
 func (c *Client) doSearchMulti(ctx context.Context, title string, year int) (*multiSearchResp, error) {
+	return c.doSearch(ctx, "/search/multi", title, year)
+}
+
+func (c *Client) doSearch(ctx context.Context, path, title string, year int) (*multiSearchResp, error) {
 	q := url.Values{}
 	q.Set("api_key", c.apiKey)
 	q.Set("query", title)
@@ -415,7 +421,10 @@ func (c *Client) doSearchMulti(ctx context.Context, title string, year int) (*mu
 	if year > 0 {
 		q.Set("year", strconv.Itoa(year))
 	}
-	req, _ := http.NewRequestWithContext(ctx, "GET", apiBase+"/search/multi?"+q.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiBase+path+"?"+q.Encode(), nil)
+	if err != nil {
+		return nil, httpretry.RedactURL(err)
+	}
 	resp, err := httpretry.Do(ctx, c.http, req, httpretry.Policy{})
 	if err != nil {
 		return nil, err
