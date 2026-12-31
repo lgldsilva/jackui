@@ -578,7 +578,7 @@ describe('a pack is never one episode', () => {
   const parts = ['26 Episódios', '26 de 26', '26/26 episódios', '[26 of 26]', '2025', '2 Áudios', '2 Legendas', '4 DVDs', 'Dual Áudio', '5.1', '10 bits', '1080p', 'PTBR', '100%', '18+', '6 canais']
   const tails = parts.flatMap(a => [a, ...parts.filter(b => b !== a).map(b => `${a}|${b}`)])
   it.each(heads.flatMap(head => [' – ', ' - ', ' '].map(by => [head, by])))('%s, joined by "%s"', (head, by) => {
-    const names = tails.flatMap(tail => ['', '.mkv'].map(end => `Dark ${head}${by}${tail.replace('|', by)}${end}`))
+    const names = tails.flatMap(tail => ['', '.mkv'].map(end => `Dark ${head}${by}${tail.replaceAll('|', by)}${end}`))
     expect(names.filter(name => seasonEpisodeFit(name, 2, 5) !== 'maybe')).toEqual([])
   })
   it.each(['S02 - 10 Episódios - 2025 1080p', 'S02 – 100% – 1080p', 'S02 – 18+', 'S02 – 6 canais', 'Season 1-3 – 2 channels', 'S02 – 10 Episódios – 2 Áudios – 2 Legendas', 'Temporadas 1 - 3 de 3', 'Temporadas 1 e 2 – 19 de 19 Episódios'])('says how many, not which: %s', name => {
