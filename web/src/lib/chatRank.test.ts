@@ -1165,10 +1165,22 @@ describe('names a rule meant for another case used to hide', () => {
     const out = run({ about: '', intent: { title: 'Friends', kind: 'tv', season: 2 }, first: '', releases: [
       { name: `Friends S02 ${dash} 05 [1080p].mkv`, verdict: 'other', seeds: 40, ...TV },
       { name: 'Friends S02 Completa 1080p', verdict: 'serve', seeds: 5, ...TV },
+      { name: `Friends S02 ${dash} Episódio 10 de 10 [1080p].mkv`, verdict: 'other', seeds: 40, ...TV },
+      { name: `Friends S02 Completa ${dash} 01 a 10 [1080p]`, verdict: 'serve', seeds: 3, ...TV },
       { name: `Friends S01${dash}S10 Complete 1080p`, verdict: 'uncertain', ...TV },
     ] })
-    expect([out.serve, out.uncertain, out.other].map(list => list.length)).toEqual([1, 1, 1])
-    expect(out.serve[0].title).toBe('Friends S02 Completa 1080p')
+    const titles = (list: readonly { title: string }[]) => list.map(r => r.title).sort()
+    expect(titles(out.serve)).toEqual([`Friends S02 Completa ${dash} 01 a 10 [1080p]`, 'Friends S02 Completa 1080p'].sort())
+    expect(titles(out.uncertain)).toEqual([`Friends S01${dash}S10 Complete 1080p`])
+    expect(titles(out.other)).toEqual([`Friends S02 ${dash} 05 [1080p].mkv`, `Friends S02 ${dash} Episódio 10 de 10 [1080p].mkv`].sort())
+  })
+
+  it('prefers the asked premiere when no season was asked', () => {
+    const out = run({ about: '', intent: { title: 'The Office', year: 2001, kind: 'tv' }, first: '', releases: [
+      { name: 'The.Office.US.S01E01.1080p.BluRay.x264', verdict: 'serve', seeds: 40, ...TV },
+      { name: 'The.Office.UK.2001.S01E01.1080p', verdict: 'serve', seeds: 5, ...TV },
+    ] })
+    expect(out.serve[0].title).toBe('The.Office.UK.2001.S01E01.1080p')
   })
 
   it('does not favour later seasons when the whole series was asked', () => {
