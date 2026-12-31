@@ -233,8 +233,17 @@ describe('burnsub routing (auto subtitle + burn_default)', () => {
     expect(out.directURL).toBe('')
   })
 
+  it('withholds direct links only when a required media token is missing', () => {
+    const waiting = urls({ authEnabled: true, mediaToken: '' })
+    expect(waiting).toMatchObject({ directURL: '', iinaURL: '', infuseURL: '' })
+    const publicLinks = urls({ authEnabled: false, mediaToken: '' })
+    expect(publicLinks.directURL).toContain(streamFileURL(HASH, 0, ''))
+    expect(publicLinks.iinaURL).toContain(encodeURIComponent(publicLinks.directURL))
+    expect(publicLinks.infuseURL).toContain(encodeURIComponent(publicLinks.directURL))
+  })
+
   it('M2: serverReady true exposes the external URLs with their usual shapes', () => {
-    const out = urls({ serverReady: true })
+    const out = urls({ serverReady: true, authEnabled: true })
     expect(out.vlcURL).toContain('/api/stream/playlist/')
     expect(out.iinaURL).toContain('iina://weblink?url=')
     expect(out.infuseURL).toContain('infuse://')

@@ -36,6 +36,7 @@ export function useStreamSession(deps: {
   audioMode: boolean
   initialFileIndex?: number
   fileGeneration?: number
+  authEnabled?: boolean
   t: TFn
   info: TorrentInfo | null
   selectedFile: number
@@ -87,6 +88,14 @@ export function useStreamSession(deps: {
 
   // Duration isn't known until the video loads. Give each video the full server TTL.
   const [tokenFailed, setTokenFailed] = useState(false)
+  // Request a new credential on retry without changing the file identity or seek.
+  const [tokenAttempt, setTokenAttempt] = useState(0)
+  const [addAttempt, setAddAttempt] = useState(0)
+  const retrySession = () => {
+    if (addFailedHash) setAddAttempt(n => n + 1)
+    setMediaToken('')
+    setTokenAttempt(n => n + 1)
+  }
   const videoGeneration = audioMode ? null : deps.fileGeneration ?? 0
   useEffect(() => {
     if (!result) return
@@ -95,10 +104,14 @@ export function useStreamSession(deps: {
     const fresh = videoGeneration !== null
     if (fresh || mediaTokenRenewalPending()) setMediaToken('')
     fetchMediaToken({ fresh })
-      .then(t => { if (!cancelled) setMediaToken(t) })
+      .then(token => {
+        if (cancelled) return
+        setMediaToken(token)
+        if (fresh && deps.authEnabled && !token) setTokenFailed(true)
+      })
       .catch(() => { if (!cancelled) setTokenFailed(true) })
     return () => { cancelled = true }
-  }, [result?.infoHash, videoGeneration])
+  }, [result?.infoHash, videoGeneration, tokenAttempt, deps.authEnabled])
 
   // Add the torrent when modal opens
   useEffect(() => {
@@ -118,6 +131,8 @@ export function useStreamSession(deps: {
     // reset, no regression); cold start (1st track) also resets normally.
     const warmHold = everReadyRef.current && audioMode
     streamAddDoneRef.current = false
+    const retrying = addFailedHash && addFailedHash === result.infoHash?.toLowerCase()
+    const openingFile = retrying ? selectedFile : initialFileIndex
     setAddFailedHash('')
     // A full reset tears the outgoing player down NOW, so its lease goes with
     // it. A warm hold keeps the outgoing torrent playing with its lease until
@@ -140,7 +155,7 @@ export function useStreamSession(deps: {
         // stomp on the authoritative streamAdd if that one already resolved.
         if (cancelled || !cached || streamAddDoneRef.current) return
         setInfo(cached)
-        setSelectedFile(chooseInitialFile(cached, initialFileIndex))
+        setSelectedFile(chooseInitialFile(cached, openingFile))
         // Readiness belongs to the torrent in `info`: the preview replaced it
         // with one whose add has not resolved, so nothing may play it before
         // the authoritative add does — that is also what takes its lease. On a
@@ -163,7 +178,7 @@ export function useStreamSession(deps: {
         if (cancelled) { releaseAbandoned(t.infoHash); return }
         streamAddDoneRef.current = true
         setInfo(t)
-        setSelectedFile(chooseInitialFile(t, initialFileIndex))
+        setSelectedFile(chooseInitialFile(t, openingFile))
         // Streamer now has the torrent active — unblock <video src>.
         setServerReady(true)
         // Only now is the torrent active, so only now can the viewer lease stick.
@@ -194,7 +209,7 @@ export function useStreamSession(deps: {
 
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result?.infoHash])
+  }, [result?.infoHash, addAttempt])
 
   // Cinema ↔ Music on the same torrent: re-sends kind to the backend without restarting
   // the whole player (the effect above omits audioMode on purpose).
@@ -268,5 +283,5 @@ export function useStreamSession(deps: {
     setBlessed(true)
   }
 
-  return { handlePlaybackStarted, tokenError: tokenFailed ? t('player.modal.streamStartFailed') : '' }
+  return { handlePlaybackStarted, retrySession, tokenError: tokenFailed ? t('player.modal.streamStartFailed') : '' }
 }

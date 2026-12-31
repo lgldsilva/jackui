@@ -35,6 +35,7 @@ export type PendingPlay = {
   readonly refused: boolean
   // Call synchronously from the tap.
   readonly start: () => void
+  readonly replay: () => void
   // The caller plays by itself from `position` (resume prompt); only wait for it.
   readonly arm: (position: number) => void
   readonly onPlaying: () => void
@@ -98,7 +99,7 @@ export function usePendingPlay({ videoRef, streamURL, ownsSrc, fileKey, failed, 
         // Only a policy refusal needs another tap. AbortError is retried on
         // canplay/return; an unsupported source goes through onError. A refusal
         // while locked is retried on return.
-        if (name !== 'NotAllowedError' || document.hidden) return
+        if (!ownsSrc || name !== 'NotAllowedError' || document.hidden) return
         setWanted(null)
         setRefused(true)
       },
@@ -119,6 +120,14 @@ export function usePendingPlay({ videoRef, streamURL, ownsSrc, fileKey, failed, 
     setWanted('tap')
     // After a refusal the source may be loaded and mid-file: keep its position.
     if (attachedSrcRef.current !== streamURL || v.readyState === 0 || v.error) attach(v)
+    tryPlay(v)
+  }
+
+  // A refreshed URL is already attached. Only iOS needs the pending gesture.
+  const replay = () => {
+    const v = videoRef.current
+    if (!v) return
+    if (ownsSrc) setWanted('tap')
     tryPlay(v)
   }
 
@@ -230,7 +239,7 @@ export function usePendingPlay({ videoRef, streamURL, ownsSrc, fileKey, failed, 
   }
 
   return {
-    pending, refused, start, arm, onPlaying: () => setWanted(null), onTimeUpdate, onLoadedMetadata,
+    pending, refused, start, replay, arm, onPlaying: () => setWanted(null), onTimeUpdate, onLoadedMetadata,
     onPause, onCanPlay, absorbError,
   }
 }

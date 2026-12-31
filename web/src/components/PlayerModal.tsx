@@ -322,8 +322,8 @@ export default function PlayerModal({
 
   // Session lifecycle: media-token, streamAdd (+cache preview), Cinema↔Music
   // re-send, 2s poll, viewer lease. handlePlaybackStarted marks iOS "blessed".
-  const { handlePlaybackStarted, tokenError } = useStreamSession({
-    result, privatePlayback: openingPrivate, audioMode, initialFileIndex, fileGeneration, t, info, selectedFile, caps, blessed,
+  const { handlePlaybackStarted, retrySession, tokenError } = useStreamSession({
+    result, privatePlayback: openingPrivate, audioMode, initialFileIndex, fileGeneration, authEnabled, t, info, selectedFile, caps, blessed,
     setLoading, setError, setInfo, setSelectedFile, setServerReady, setMediaToken,
     setSubEnabled, setCaps, setBlessed, resetForNewResult,
   })
@@ -357,10 +357,27 @@ export default function PlayerModal({
     castPositionRef: cast.positionRef,
   })
 
+  // Register on open, before a slow add/probe can invert the user's play order.
+  const preference = usePlaybackPreference()
+  const mediaKey = result && !audioMode ? [result.infoHash || result.magnetUri || result.link || result.title, fileGeneration].join(':') : ''
+  const [copyFailure, setCopyFailure] = useState('')
+  const retryCopy = copyFailure === mediaKey && forceH264
+  const source = mediaKey && [mediaKey, preference, retryCopy].join(':')
+  const automatic = fileOrigin && fileOrigin.result === result ? fileOrigin.passive : passive
+  const hls = computeIsTranscoded({ info, selectedFile, preference, transcodeAudio, forceH264, burnSubTrack, probe })
+  const intent = usePlaybackIntent(source, authEnabled, hls, videoError, !automatic && !retryCopy)
+  const playbackFailed = videoError || intent.blocked
+  const keepRetryPosition = () => { retryPosition.current ||= progressStore.getSnapshot().currentTime }
+  const retryHere = () => {
+    keepRetryPosition()
+    setVideoError(false)
+    if (intent.blocked) intent.resume()
+  }
+
   // In-torrent queue + transport + audio engine + keyboard/media-session.
   const transport = usePlayerTransport({
     info, selectedFile, privatePlayback, shuffle, repeat, audioMode, minimized, mediaToken, serverReady, playlist, sidebarOpen,
-    onAutoAdvance,
+    onAutoAdvance, playbackFailed, sessionFailed: !!error, retryCurrent: () => { retryHere(); retrySession() },
     onPlaylistAdvance, onPlaylistPrevious, onProgress, videoRef, audioRef, handleRequestFullscreen,
     fileFilter, fileTypeFilter, fileSortBySize, fileSizeDesc, resetForFile, setCurrentTime, setDuration,
     chapters: probe?.chapters, playbackSpeed, setPlaybackSpeed,
@@ -382,15 +399,6 @@ export default function PlayerModal({
     setCurrentTime, setDuration, setBufferedEnd, setBufferedRanges, onAutoFavorite: favorites.autoFavorite,
   })
 
-  // Register on open, before a slow add/probe can invert the user's play order.
-  const preference = usePlaybackPreference()
-  const mediaKey = result && !audioMode ? [result.infoHash || result.magnetUri || result.link || result.title, fileGeneration].join(':') : ''
-  const [copyFailure, setCopyFailure] = useState('')
-  const retryCopy = copyFailure === mediaKey && forceH264
-  const source = mediaKey && [mediaKey, preference, retryCopy].join(':')
-  const automatic = fileOrigin && fileOrigin.result === result ? fileOrigin.passive : passive
-  const hls = computeIsTranscoded({ info, selectedFile, preference, transcodeAudio, forceH264, burnSubTrack, probe })
-  const intent = usePlaybackIntent(source, authEnabled, hls, videoError, !automatic && !retryCopy)
   const keepPosition = useCallback(() => savePlayhead(videoRef.current, setCurrentTime), [setCurrentTime])
   useCopyFallback(intent.status, mediaKey, keepPosition, setCopyFailure, setForceH264)
   const lastMedia = useRef(mediaKey)
@@ -404,11 +412,7 @@ export default function PlayerModal({
   const { streamURL, isTranscoded, burnSubFileId } = videoUrls
   const latestURL = useRef(streamURL)
   latestURL.current = streamURL
-  const renewToken = useTokenRenewal(mediaToken, token => {
-    // A buffered source can advance or fire canplay while the POST is pending.
-    retryPosition.current = videoRef.current?.currentTime || retryPosition.current
-    setMediaToken(token)
-  }, mediaKey, streamURL)
+  const renewToken = useTokenRenewal(mediaToken, setMediaToken, { mediaKey, url: streamURL, videoRef, retryPosition, progressStore })
   const encoderLabel = intent.encoder || videoUrls.encoderLabel
 
   // Phase 8: unified audio selection. When the master exposes >1 rendition, the switch
@@ -469,19 +473,12 @@ export default function PlayerModal({
   // playback (blessed). The <video> on iOS suffers the same block as audio.
   const disableNativeAutoplay = isIOS() && !blessed
 
-  // The error screen replaced the <video>: the new one starts where that stopped.
-  // One that failed before getting there leaves the position still to restore.
-  const keepRetryPosition = () => { retryPosition.current ||= progressStore.getSnapshot().currentTime }
-  const retryHere = () => {
-    keepRetryPosition()
-    setVideoError(false)
-  }
   const handlePlaybackFailure = async (failure: PlaybackFailure) => {
     keepPosition()
-    keepRetryPosition()
     const diag = { ...videoDiagnostic(), failure }
     const failedSource = latestURL.current
     if (await renewToken(failure) || latestURL.current !== failedSource) return
+    keepRetryPosition()
     setLastErrorDiag(diag)
     setVideoError(true)
   }
@@ -489,7 +486,7 @@ export default function PlayerModal({
   const renderVideoError = () => intent.blocked ? (
     <div role="status" className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/85 text-white p-6 text-center">
       <p>{t(intent.status === 'unavailable' ? 'player.controlUnavailable' : intent.status === 'busy' ? 'player.capacityBusy' : 'player.replaced')}</p>
-      <button className="rounded-lg bg-green-700 px-4 py-2" onClick={() => { retryHere(); intent.resume() }}>{t('player.resumeHere')}</button>
+      <button className="rounded-lg bg-green-700 px-4 py-2" onClick={retryHere}>{t('player.resumeHere')}</button>
     </div>
   ) : (
     <VideoErrorOverlay
@@ -589,7 +586,7 @@ export default function PlayerModal({
               activeMediaRef={activeMediaRef}
               mediaToken={mediaToken}
               serverReady={serverReady}
-              videoError={videoError || intent.blocked}
+              videoError={playbackFailed}
               sessionFailed={!!error}
               progressStore={progressStore}
               disableNativeAutoplay={disableNativeAutoplay}

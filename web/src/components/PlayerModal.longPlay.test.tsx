@@ -257,7 +257,44 @@ it('discards renewal across logout and starts the next account with an empty cac
   expect(issue).toHaveBeenCalledTimes(3)
 })
 
-it('a late canplay on the old Range source cannot consume the recovery seek', async () => {
+it('keeps the current episode at 2400s when its sidebar row is clicked again', async () => {
+  const { video, url, getByTitle, container } = await open('Range')
+  fireEvent.play(video)
+  fireEvent.playing(video)
+  video.currentTime = 2400
+  fireEvent.timeUpdate(video)
+  vi.setSystemTime(Date.now() + minute)
+  fireEvent.click(getByTitle(files[0].path))
+  await settle()
+  expect(issue).toHaveBeenCalledTimes(1)
+  expect(video.load).not.toHaveBeenCalled()
+  expect(container.querySelector('video')).toBe(video)
+  expect(video.src).toBe(url.href)
+  expect(video.currentTime).toBe(2400)
+})
+
+it.each([2400, 0])('retries the current episode at %is after a failed renewal', async target => {
+  const { video, getByTitle, container } = await open('Range')
+  fireEvent.play(video)
+  fireEvent.playing(video)
+  video.currentTime = 2400
+  vi.setSystemTime(Date.now() + ttl)
+  const finish = holdToken()
+  fireEvent.waiting(video)
+  await settle()
+  video.currentTime = target
+  await finish('')
+  expect(container.querySelector('video')).toBeNull()
+  fireEvent.click(getByTitle(files[0].path))
+  await settle()
+  expect(issue).toHaveBeenCalledTimes(3)
+  const retry = container.querySelector('video')!
+  expect(retry.src).toContain('/0?token=')
+  fireEvent.canPlay(retry)
+  expect(retry.currentTime).toBe(target)
+})
+
+it.each([681, 640, 0])('keeps a manual seek to %is through old and new Range canplay', async target => {
   const { video } = await open('Range')
   fireEvent.play(video)
   fireEvent.playing(video)
@@ -266,24 +303,100 @@ it('a late canplay on the old Range source cannot consume the recovery seek', as
   const finish = holdToken()
   fireEvent.stalled(video)
   await settle()
+  video.currentTime = target
   fireEvent.canPlay(video)
-  video.currentTime = 681
+  expect.soft(video.currentTime).toBe(target)
   await finish('renewed')
   video.currentTime = 0
   fireEvent.canPlay(video)
-  expect(video.currentTime).toBe(681)
+  expect(video.currentTime).toBe(target)
+  video.currentTime = 700
+  fireEvent.canPlay(video)
+  expect(video.currentTime).toBe(700)
 })
 
-it('offers Play again on iPhone when the next episode gets a token after an opening failure', async () => {
+it('remembers the hls.js position before detaching resets the clock', async () => {
+  const { video } = await open('hls.js')
+  video.currentTime = 1200
+  const finish = holdToken()
+  act(() => browser.refuse())
+  video.currentTime = 0
+  fireEvent.timeUpdate(video)
+  await settle()
+  await finish('renewed')
+  fireEvent.canPlay(video)
+  expect(video.currentTime).toBe(1200)
+})
+
+it('offers Play again after iPhone refuses the renewed source and keeps the seek on tap', async () => {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('iPhone Safari')
+  const { video, source, url, queryByRole } = await open('Safari')
+  fireEvent.canPlay(video)
+  fireEvent.play(video)
+  fireEvent.playing(video)
+  video.currentTime = 900
+  fireEvent.timeUpdate(video)
+  const play = vi.mocked(video.play).mockClear()
+  play.mockRejectedValueOnce(new DOMException('Gesture required', 'NotAllowedError'))
+  vi.setSystemTime(Date.now() + ttl)
+  fireEvent.waiting(video)
+  await settle()
+  expect(source().href).not.toBe(url.href)
+  expect(play).toHaveBeenCalledTimes(1)
+  video.currentTime = 0
+  Object.defineProperty(video, 'readyState', { value: 3 })
+  fireEvent.loadedMetadata(video)
+  expect(video.currentTime).toBe(900)
+  const button = () => queryByRole('button', { name: i18n.t('player.overlays.play') })
+  expect(button()).toBeTruthy()
+  fireEvent.click(button()!)
+  expect(play).toHaveBeenCalledTimes(2)
+  fireEvent.playing(video)
+  expect(button()).toBeNull()
+  expect(video.currentTime).toBe(900)
+})
+
+it.each([0, 1])('offers Play on iPhone when episode %i gets a token after an opening failure', async index => {
   vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('iPhone Safari')
   issue.mockRejectedValueOnce(new Error('offline'))
   const view = render(modal(0))
   await settle()
   const message = i18n.t('player.modal.streamStartFailed')
   expect(view.queryByText(message)).toBeTruthy()
-  view.rerender(modal(1))
+  if (index === 0) fireEvent.click(view.getByTitle(files[0].path))
+  else view.rerender(modal(index))
   await settle()
   expect(issue).toHaveBeenCalledTimes(2)
   expect(view.queryByText(message)).toBeNull()
   expect(view.queryByRole('button', { name: i18n.t('player.overlays.play') })).toBeTruthy()
+})
+
+it('retries an empty token for the current episode when authentication is required', async () => {
+  issue.mockResolvedValueOnce({ token: '' })
+  const view = render(modal(0))
+  await settle()
+  fireEvent.click(view.getByTitle(files[0].path))
+  await settle()
+  expect(issue).toHaveBeenCalledTimes(2)
+  expect(view.container.querySelector('video')?.src).toContain('token=')
+})
+
+it('retries a failed stream add from the current cached episode', async () => {
+  const infoHash = 'b'.repeat(40)
+  const cached = { ...info, infoHash }
+  const add = vi.fn(async () => cached).mockRejectedValueOnce(new Error('offline'))
+  api.defaults.adapter = async config => {
+    const url = config.url ?? ''
+    const data = url === '/stream/add' ? await add() : await answer(url)
+    return { data: url.startsWith('/stream/metadata/') ? cached : data, status: 200, statusText: 'OK', headers: {}, config }
+  }
+  const movie = { ...result, infoHash, magnetUri: 'magnet:?xt=urn:btih:' + infoHash }
+  const view = render(<PlayerModal privatePlayback result={movie} initialFileIndex={1} onClose={() => {}} />)
+  await settle()
+  expect(view.queryByText('offline')).toBeTruthy()
+  fireEvent.click(view.getByTitle(files[1].path))
+  await settle()
+  expect(add).toHaveBeenCalledTimes(2)
+  expect(view.queryByText('offline')).toBeNull()
+  expect(view.container.querySelector('video')?.src).toContain('/1?token=')
 })

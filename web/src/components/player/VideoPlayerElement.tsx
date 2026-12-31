@@ -264,12 +264,12 @@ export function VideoPlayerElement({
   }, [videoRef, iosNative, streamURL, disableNativeAutoplay])
 
   const fileKey = `${info?.infoHash ?? ''}:${selectedFile}`
-  const native = useNativeTokenRecovery({
-    videoRef, fileKey, token: viaHlsJs ? '' : mediaToken, onFailure: onPlaybackFailure,
-  })
   const pendingPlay = usePendingPlay({
     videoRef, streamURL, attachedSrcRef, fileKey,
     failed: videoError || sessionFailed, ownsSrc: iosNative, autoStart: !disableNativeAutoplay, promptOpen: showResumePrompt,
+  })
+  const native = useNativeTokenRecovery({
+    videoRef, fileKey, replay: pendingPlay.replay, token: viaHlsJs ? '' : mediaToken, onFailure: onPlaybackFailure,
   })
   const needsTap = disableNativeAutoplay || pendingPlay.refused
   const showStartAudioOverlay = shouldShowStartAudioOverlay({

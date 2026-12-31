@@ -208,7 +208,7 @@ export function computeMediaUrls(input: MediaUrlInput) {
   // as the payload of the scheme links AND exposed below as directURL for the
   // "Copiar URL" item — any external app can ingest it.
   let absoluteDirectURL = ''
-  if (info && selectedFile >= 0 && serverReady) {
+  if (info && selectedFile >= 0 && serverReady && !tokenMissing) {
     const directPath = streamFileURL(info.infoHash, selectedFile, mediaToken)
     absoluteDirectURL = `${globalThis.location?.origin ?? ''}${directPath}`
     iinaURL = `iina://weblink?url=${encodeURIComponent(absoluteDirectURL)}`
