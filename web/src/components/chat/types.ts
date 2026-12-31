@@ -4,6 +4,9 @@ import type { TmdbMatch } from '../../api/tmdb'
 import type { ManagerFile } from '../downloads/manager/filesApi'
 import type { ChatErrorInfo, ChatStage } from '../../lib/chat'
 
+// The server reads the year from the query: Dune (1984) is not Dune (2021).
+export const posterKey = (s: ChatSuggestion) => (s.year > 0 ? `${s.title} ${s.year}` : s.title)
+
 export type ChatTurn =
   | {
       readonly id: number
@@ -22,6 +25,7 @@ export type ChatTurn =
       readonly kind: 'library'
       readonly intent: ChatIntent
       readonly items: ManagerFile[]
+      readonly maybe: ManagerFile[]
       readonly partial: boolean
     }
   | {

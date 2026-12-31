@@ -2,12 +2,12 @@ import type { ChatAudio, ChatIntent, ChatPrevious, ChatResolution } from '../api
 import type { SearchResult } from '../api/client'
 import type { ManagerFile, ManagerFilesResponse } from '../components/downloads/manager/filesApi'
 import { groupByInfoHash } from './group'
-import { buildLibraryKeywords, matchesLibraryFile } from './chatMatch'
+import { buildLibraryKeywords, libraryFit } from './chatMatch'
 
 export {
   buildLibraryKeywords,
   extractYears,
-  matchesLibraryFile,
+  libraryFit,
   normalizeText,
   normalizeTokens,
   pickSearchWord,
@@ -30,6 +30,8 @@ export type LibrarySearchPageFetcher = (
 
 export type LibrarySearchResult = {
   items: ManagerFile[]
+  // Share the title's words but have others too: the person has to look.
+  maybe: ManagerFile[]
   pagesFetched: number
   partial: boolean
 }
@@ -74,12 +76,13 @@ function collectMatchedPage(
   items: readonly ManagerFile[],
   intent: ChatIntent,
   seen: Set<string>,
-  out: ManagerFile[],
+  out: Readonly<Record<'yes' | 'maybe', ManagerFile[]>>,
 ): void {
   for (const item of items) {
-    if (seen.has(item.id) || !matchesLibraryFile(item.name, intent)) continue
+    const fit = libraryFit(item.name, intent)
+    if (fit === 'no' || seen.has(item.id)) continue
     seen.add(item.id)
-    out.push(item)
+    out[fit].push(item)
   }
 }
 
@@ -92,7 +95,7 @@ export async function searchLibraryRoundRobin(
   const queue = buildLibraryKeywords(intent.title, intent.aliases)
     .map(search => ({ search, cursor: undefined as string | undefined }))
   const seen = new Set<string>()
-  const items: ManagerFile[] = []
+  const found = { yes: [] as ManagerFile[], maybe: [] as ManagerFile[] }
   let pagesFetched = 0
 
   while (queue.length > 0 && pagesFetched < maxPages) {
@@ -100,12 +103,12 @@ export async function searchLibraryRoundRobin(
     const next = queue.shift()!
     const page = await fetchPage({ limit: LIBRARY_PAGE_SIZE, cursor: next.cursor, search: next.search }, signal)
     pagesFetched += 1
-    collectMatchedPage(page.items, intent, seen, items)
+    collectMatchedPage(page.items, intent, seen, found)
     if (page.nextCursor && page.nextCursor !== next.cursor) {
       queue.push({ search: next.search, cursor: page.nextCursor })
     }
   }
-  return { items, pagesFetched, partial: queue.length > 0 }
+  return { items: found.yes, maybe: found.maybe, pagesFetched, partial: queue.length > 0 }
 }
 
 function pad2(n: number): string {

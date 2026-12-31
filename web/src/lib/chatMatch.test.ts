@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildLibraryKeywords,
   extractYears,
-  matchesLibraryFile,
+  libraryFit,
   normalizeText,
   normalizeTokens,
   pickSearchWord,
@@ -29,7 +29,7 @@ describe('pickSearchWord / buildLibraryKeywords', () => {
     ['O Senhor dos Anéis', ['senhor']],
     ['Os Anéis', ['anéis', 'aneis']],
     ['Amélie', ['amélie', 'amelie']],
-    ['Parte Dois', ['parte dois']],
+    ['Parte Dois', ['parte']],
     ['', []],
   ])('builds keywords for %j', (title, expected) => {
     expect(buildLibraryKeywords(title)).toEqual(expected)
@@ -141,9 +141,9 @@ const MATCH_CASES = [
   ['Empty title rejects', 'Duna.mkv', { title: '', aliases: [], year: 0, season: 0, episode: 0 }, false],
 ] as const
 
-describe('matchesLibraryFile', () => {
+describe('libraryFit', () => {
   it.each(MATCH_CASES)('%s', (_label, name, intent, want) => {
-    expect(matchesLibraryFile(name, intent)).toBe(want)
+    expect(libraryFit(name, intent) === 'yes').toBe(want)
   })
 })
 
@@ -159,7 +159,7 @@ describe('season packs', () => {
     ['Friends.S02E03-04.mkv', 4, false],
     ['Friends.S01.10bit.mkv', 5, false],
   ])('%s, season %i: %s', (name, season, expected) => {
-    expect(matchesLibraryFile(name, { title: 'Friends', aliases: [], year: 0, season, episode: 0 })).toBe(expected)
+    expect(libraryFit(name, { title: 'Friends', aliases: [], year: 0, season, episode: 0 }) === 'yes').toBe(expected)
   })
 })
 
@@ -181,11 +181,11 @@ describe('numeric titles and channel layouts', () => {
     ['Duna 7', 0, 'Duna.2021.7.1.4CH.mkv', false],
     ['Toy Story 4', 0, 'Toy.Story.4.2.0CH.mkv', true],
   ])('%s (%i) in %s: %s', (title, year, name, expected) => {
-    expect(matchesLibraryFile(name, { title, aliases: [], year, season: 0, episode: 0 })).toBe(expected)
+    expect(libraryFit(name, { title, aliases: [], year, season: 0, episode: 0 }) === 'yes').toBe(expected)
   })
 
   it.each(['Ruptura.Season2.1080p', 'Ruptura.Temporada2.1080p'])('season glued to its word: %s', (name) => {
-    expect(matchesLibraryFile(name, { title: 'Ruptura', aliases: [], year: 0, season: 2, episode: 0 })).toBe(true)
+    expect(libraryFit(name, { title: 'Ruptura', aliases: [], year: 0, season: 2, episode: 0 }) === 'yes').toBe(true)
   })
 })
 
@@ -208,10 +208,28 @@ describe('one-word titles', () => {
     ['Alien 3', [], 0, 'Alien.1979.1080p.AC-3.5.1CH.mkv', false],
     ['Duna 2', [], 0, 'Duna.2021.1080p.BluRay.2.0 CH.x264.mkv', false],
   ])('%s %j (%i) in %s: %s', (title, aliases, year, name, expected) => {
-    expect(matchesLibraryFile(name, { title, aliases, year, season: 0, episode: 0 })).toBe(expected)
+    expect(libraryFit(name, { title, aliases, year, season: 0, episode: 0 }) === 'yes').toBe(expected)
   })
 
   it.each(['Ruptura.S02E03.Quem.Vive.1080p.mkv', 'Ruptura 2ª Temporada E03 S02E03.mkv', 'Ruptura.Severance.S02E03.mkv'])('series: %s', (name) => {
-    expect(matchesLibraryFile(name, { title: 'Ruptura', aliases: ['Severance'], year: 2022, season: 2, episode: 3 })).toBe(true)
+    expect(libraryFit(name, { title: 'Ruptura', aliases: ['Severance'], year: 2022, season: 2, episode: 3 }) === 'yes').toBe(true)
+  })
+})
+
+describe('uncertain names and extra files', () => {
+  it.each([
+    ['Up', 2009, 'Up - Altas Aventuras (2009).mkv', 'maybe'],
+    ['Alien', 1979, 'Alien - O Oitavo Passageiro (1979).mkv', 'maybe'],
+    ['It', 2017, 'It.A.Coisa.2017.1080p.mkv', 'maybe'],
+    ['Up', 2009, 'Up.in.the.Air.2009.1080p.mkv', 'maybe'],
+    ['Up', 2009, 'Up.in.the.Air.2010.1080p.mkv', 'no'],
+    ['The Office', 2005, 'The.Office.US.2005.S01E01.1080p.mkv', 'yes'],
+    ['The 100', 2014, 'The.100.2014.S01E01.1080p.mkv', 'yes'],
+    ['Duna', 2021, 'Duna.2021.1080p.mkv', 'yes'],
+    ['Duna', 2021, 'Duna.2021.1080p.pt-BR.srt', 'no'],
+    ['Duna', 2021, 'Duna.2021.1080p.nfo', 'no'],
+    ['Duna', 2021, 'Duna.2021.1080p', 'yes'],
+  ])('%s (%i) in %s: %s', (title, year, name, fit) => {
+    expect(libraryFit(name, { title, aliases: [], year, season: 0, episode: 0 })).toBe(fit)
   })
 })

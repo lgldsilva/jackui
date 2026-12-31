@@ -403,6 +403,9 @@ describe('ChatPage', () => {
     send('primeiro')
     fireEvent.click(screen.getByRole('button', { name: /stop/i }))
     expect(screen.queryByText(/understanding your request/i)).not.toBeInTheDocument()
+    expect((m.interpret.mock.calls[0][2] as AbortSignal).aborted).toBe(true)
+    await act(async () => { first.resolve(intent({ action: 'library', title: 'Duna' })) })
+    expect(m.fetchPage).not.toHaveBeenCalled()
 
     send('segundo')
     expect(await screen.findByText(/could not understand/i)).toBeInTheDocument()
@@ -565,5 +568,56 @@ describe('ChatPage', () => {
       expect(m.interpret).toHaveBeenCalledTimes(calls)
       expect(box).toHaveValue('Tenho Ruptura S02?')
     }
+  })
+
+  // Like the server: a literal search over the file names.
+  const serveFiles = (...names: string[]) => m.fetchPage.mockImplementation(async (params: { search: string }) => ({
+    items: names.filter(n => n.toLowerCase().includes(params.search)).map(n => file(n, n)), total: names.length,
+  }))
+
+  const suggestAndCheck = async (title: string, year: number) => {
+    m.interpret.mockResolvedValueOnce(intent({ action: 'suggest', suggestions: [{ title, year, kind: 'movie' }] }))
+    renderChat()
+    await acceptNotice()
+    send('sugere')
+    fireEvent.click(await screen.findByRole('button', { name: /have it/i }))
+  }
+
+  it('shows a name with other words as a maybe and still offers the sources', async () => {
+    serveFiles('Up - Altas Aventuras (2009).mkv', 'Up.in.the.Air.2009.1080p.mkv')
+    await suggestAndCheck('Up', 2009)
+    expect(await screen.findByText(/one of these may be “Up” \(2\)/i)).toBeInTheDocument()
+    expect(screen.queryByText(/^found/i)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /search sources|search the sources/i })).toBeInTheDocument()
+  })
+
+  it('finds a dotted name whose only word is an article and a number', async () => {
+    serveFiles('The.100.2014.S01E01.1080p.mkv')
+    await suggestAndCheck('The 100', 2014)
+    expect(await screen.findByText('The.100.2014.S01E01.1080p.mkv')).toBeInTheDocument()
+    expect(screen.queryByText(/one of these may be/i)).not.toBeInTheDocument()
+  })
+
+  it('does not take a subtitle for the film', async () => {
+    serveFiles('Duna.2021.1080p.pt-BR.srt')
+    await suggestAndCheck('Duna', 2021)
+    await waitFor(() => expect(m.fetchPage).toHaveBeenCalled())
+    expect(await screen.findByRole('button', { name: /search sources|search the sources/i })).toBeInTheDocument()
+    expect(screen.queryByText('Duna.2021.1080p.pt-BR.srt')).not.toBeInTheDocument()
+  })
+
+  it('gives films with the same title their own posters', async () => {
+    m.interpret.mockResolvedValueOnce(intent({
+      action: 'suggest',
+      suggestions: [{ title: 'Duna', year: 1984, kind: 'movie' }, { title: 'Duna', year: 2021, kind: 'movie' }],
+    }))
+    m.tmdb.mockImplementation(async (q: string) => ({
+      tmdbId: 1, title: 'Duna', year: 0, posterUrl: `https://img/${q.replace(' ', '-')}.jpg`, overview: '', voteAverage: 8, kind: 'movie',
+    }))
+    renderChat()
+    await acceptNotice()
+    send('sugere')
+    await waitFor(() => expect(screen.getAllByRole('img').map(i => i.getAttribute('src')))
+      .toEqual(['https://img/Duna-1984.jpg', 'https://img/Duna-2021.jpg']))
   })
 })

@@ -35,12 +35,12 @@ export function pickSearchWord(phrase: string): string {
   const trimmed = phrase.trim()
   if (!trimmed) return ''
   const rawWords = trimmed.split(/[^\p{L}\p{N}]+/u).filter(Boolean)
-  let best = ''
-  for (const word of rawWords) {
-    if (isIgnorableKeywordToken(word)) continue
-    if (word.length > best.length) best = word
-  }
-  return (best || trimmed).toLowerCase()
+  const longest = (words: string[]) => words.reduce((best, word) => (word.length > best.length ? word : best), '')
+  // "The 100" has no other word: the server compares literally, so the whole
+  // phrase would miss "The.100".
+  return (longest(rawWords.filter(word => !isIgnorableKeywordToken(word)))
+    || longest(rawWords.filter(word => !STOP_WORDS.has(stripAccents(word).toLowerCase())))
+    || trimmed).toLowerCase()
 }
 
 function addKeywordWithAscii(out: string[], seen: Set<string>, word: string): void {
@@ -188,34 +188,37 @@ function startsWithTokens(name: string, target: readonly string[]): boolean {
   return target.every((tok, i) => tokens[start + i] === tok)
 }
 
-// "Up" is also a word of "Up in the Air": a one-word title must not share the
-// name with words that belong neither to it nor to its aliases.
+// "Up" is also a word of "Up in the Air". Words that belong neither to the title
+// nor to its aliases may be a translated title or another film: only a person can tell.
 function onlyTitleWords(name: string, phrases: readonly string[]): boolean {
   const marked = normalizeSeparators(stripTechMetadata(withoutPrefix(name), '|'), true)
-  const known = new Set(phrases.flatMap(normalizeTokens))
+  const known = new Set(['1', 'us', 'uk', ...phrases.flatMap(normalizeTokens)])
   return normalizeTokens(marked.split(TITLE_END_RE)[0])
-    .every(tok => known.has(tok) || tok === '1' || STOP_WORDS.has(tok) || MARKER_RE.test(tok))
+    .every(tok => known.has(tok) || STOP_WORDS.has(tok) || MARKER_RE.test(tok))
 }
 
-function phraseMatches(phrase: string, name: string, phrases: readonly string[]): boolean {
+function phraseMatches(phrase: string, name: string): boolean {
   const target = matchTargetTokens(phrase)
   if (target.length === 0) return false
   const plain = stripTechMetadata(name)
   if (target.every(tok => /^\d+$/.test(tok))) return startsWithTokens(plain, target)
   const words = target.filter(tok => !STOP_WORDS.has(tok))
   const tokens = new Set(normalizeTokens(plain))
-  if (words.length !== 1) return target.every(tok => tokens.has(tok))
-  return tokens.has(words[0]) && onlyTitleWords(name, phrases)
+  return (words.length > 0 ? words : target).every(tok => tokens.has(tok))
 }
 
-export function matchesLibraryFile(
+// Files that come with a film but are not the film.
+const EXTRA_FILE_RE = /\.(?:srt|ass|ssa|vtt|sub|idx|sup|nfo|txt|jpe?g|png|url)$/i
+
+export type LibraryFit = 'yes' | 'maybe' | 'no'
+
+export function libraryFit(
   name: string,
   intent: Pick<ChatIntent, 'title' | 'year' | 'season' | 'episode'> & { readonly aliases?: readonly string[] },
-): boolean {
-  if (!matchesSeasonEpisode(name, intent.season, intent.episode)) return false
+): LibraryFit {
+  if (EXTRA_FILE_RE.test(name) || !matchesSeasonEpisode(name, intent.season, intent.episode)) return 'no'
   const phrases = [intent.title, ...(intent.aliases ?? [])]
-  return phrases.some((p) => (
-    phraseMatches(p, name, phrases)
-    && matchesYear(name, intent.year, extractYears(p))
-  ))
+  const matched = phrases.some((p) => phraseMatches(p, name) && matchesYear(name, intent.year, extractYears(p)))
+  if (!matched) return 'no'
+  return onlyTitleWords(name, phrases) ? 'yes' : 'maybe'
 }

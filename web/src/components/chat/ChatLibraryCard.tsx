@@ -10,6 +10,7 @@ import { LIBRARY_DISPLAY_STEP } from '../../lib/chat'
 type ChatLibraryCardProps = {
   readonly intent: ChatIntent
   readonly items: ManagerFile[]
+  readonly maybe: ManagerFile[]
   readonly partial: boolean
   readonly onSearchSources: (intent: ChatIntent) => void
 }
@@ -43,21 +44,27 @@ function formatStatusLabel(status: string, t: (key: string) => string): string {
 export default function ChatLibraryCard({
   intent,
   items,
+  maybe,
   partial,
   onSearchSources,
 }: ChatLibraryCardProps) {
   const { t } = useTranslation()
-  const [visible, setVisible] = useState(LIBRARY_DISPLAY_STEP)
-  const shown = items.slice(0, visible)
-  const remaining = items.length - shown.length
+  const title = intent.title
+  const any = items.length + maybe.length > 0
 
-  if (items.length === 0) {
-    return (
-      <div className="card space-y-3">
-        <p className="text-sm font-medium text-text-primary">
-          {t('chat.library.empty', { title: intent.title })}
-        </p>
-        {partial && <PartialNotice />}
+  return (
+    <div className="card space-y-3">
+      {!any && (
+        <p className="text-sm font-medium text-text-primary">{t('chat.library.empty', { title })}</p>
+      )}
+      {partial && <PartialNotice />}
+      {items.length > 0 && (
+        <FileList heading={t('chat.library.heading', { title, count: items.length })} items={items} />
+      )}
+      {maybe.length > 0 && (
+        <FileList heading={t('chat.library.maybe', { title, count: maybe.length })} items={maybe} />
+      )}
+      {items.length === 0 && (
         <button
           type="button"
           onClick={() => onSearchSources(intent)}
@@ -66,16 +73,20 @@ export default function ChatLibraryCard({
           <Search className="w-4 h-4" aria-hidden />
           {t('chat.library.searchSources')}
         </button>
-      </div>
-    )
-  }
+      )}
+    </div>
+  )
+}
 
+function FileList({ heading, items }: { readonly heading: string; readonly items: ManagerFile[] }) {
+  const { t } = useTranslation()
+  const [visible, setVisible] = useState(LIBRARY_DISPLAY_STEP)
+  const shown = items.slice(0, visible)
+  const remaining = items.length - shown.length
   return (
-    <div className="card space-y-3">
+    <section className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-text-primary">
-          {t('chat.library.heading', { title: intent.title, count: items.length })}
-        </h3>
+        <h3 className="text-sm font-semibold text-text-primary">{heading}</h3>
         <Link
           to="/downloads"
           className="text-xs font-medium text-[var(--accent)] hover:underline inline-flex items-center gap-1 min-h-[36px]"
@@ -84,7 +95,6 @@ export default function ChatLibraryCard({
           {t('chat.library.openDownloads')}
         </Link>
       </div>
-      {partial && <PartialNotice />}
       <ul className="divide-y divide-default">
         {shown.map((item) => (
           <li key={item.id} className="py-2.5 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
@@ -119,7 +129,7 @@ export default function ChatLibraryCard({
           {t('chat.library.showMore', { count: Math.min(remaining, LIBRARY_DISPLAY_STEP) })}
         </button>
       )}
-    </div>
+    </section>
   )
 }
 

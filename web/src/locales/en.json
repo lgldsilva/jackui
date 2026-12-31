@@ -3126,6 +3126,7 @@
     "library": {
       "heading": "Found in manager for “{{title}}” ({{count}})",
       "empty": "Could not find “{{title}}” in the manager.",
+      "maybe": "One of these may be “{{title}}” ({{count}}). Check the name.",
       "partial": "Search stopped at the page limit; other files may exist in the manager. Open Downloads to filter the full list.",
       "searchSources": "Search sources",
       "openDownloads": "Open in Downloads",

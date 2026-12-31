@@ -84,6 +84,7 @@ export default function ChatTurnView({
       <ChatLibraryCard
         intent={turn.intent}
         items={turn.items}
+        maybe={turn.maybe}
         partial={turn.partial}
         onSearchSources={onSearchSources}
       />

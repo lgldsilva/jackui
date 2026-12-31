@@ -13,7 +13,7 @@ import {
   type ChatStage,
 } from '../../lib/chat'
 import { load, save } from '../../lib/storage'
-import type { ChatTurn } from './types'
+import { posterKey, type ChatTurn } from './types'
 
 const NOTICE_KEY = 'chat.noticeAccepted'
 
@@ -145,12 +145,12 @@ export function useChatSession({
   const fetchPosters = useCallback((loadingId: number, suggestions: ChatSuggestion[], myClear: number) => {
     if (!canPlay) return
     for (const s of suggestions) {
-      void tmdbMatch(s.title)
+      void tmdbMatch(posterKey(s))
         .then((match: TmdbMatch | null) => {
           if (clearVersionRef.current !== myClear || !match) return
           setTurns((prev) => prev.map((t) => (
             t.id === loadingId && t.role === 'assistant' && t.kind === 'suggest'
-              ? { ...t, posters: { ...t.posters, [s.title]: match } }
+              ? { ...t, posters: { ...t.posters, [posterKey(s)]: match } }
               : t
           )))
         })
@@ -172,7 +172,7 @@ export function useChatSession({
     const found = await searchLibraryRoundRobin(intent, fetchManagerFilesPage, ctx.controller.signal)
     if (!ctx.stillValid()) return
     replaceLoading(ctx.loadingId, {
-      id: ctx.loadingId, role: 'assistant', kind: 'library', intent, items: found.items, partial: found.partial,
+      id: ctx.loadingId, role: 'assistant', kind: 'library', intent, items: found.items, maybe: found.maybe, partial: found.partial,
     })
   }, [canDownloads, replaceLoading])
 

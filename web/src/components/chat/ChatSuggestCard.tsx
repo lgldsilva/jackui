@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next'
 import { Film, FolderSearch, Search, Tv } from 'lucide-react'
 import type { ChatSuggestion } from '../../api/chat'
 import type { TmdbMatch } from '../../api/tmdb'
+import { posterKey } from './types'
 
 type ChatSuggestCardProps = {
   readonly suggestions: ChatSuggestion[]
@@ -28,7 +29,7 @@ export default function ChatSuggestCard({
           <SuggestTile
             key={`${item.title}-${item.year}-${idx}`}
             item={item}
-            poster={posters[item.title]?.posterUrl || ''}
+            poster={posters[posterKey(item)]?.posterUrl || ''}
             canDownloads={canDownloads}
             onCheckLibrary={onCheckLibrary}
             onSearch={onSearch}

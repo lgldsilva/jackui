@@ -3126,6 +3126,7 @@
     "library": {
       "heading": "Encontrado no gerenciador para “{{title}}” ({{count}})",
       "empty": "Não encontrei “{{title}}” no gerenciador.",
+      "maybe": "Pode ser um destes para “{{title}}” ({{count}}). Confira o nome.",
       "partial": "A procura parou no limite de páginas; outros arquivos podem existir no gerenciador. Abra Downloads para filtrar a lista completa.",
       "searchSources": "Procurar nas fontes",
       "openDownloads": "Abrir em Downloads",
