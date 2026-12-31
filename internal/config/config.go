@@ -58,8 +58,9 @@ type Config struct {
 	Cast CastConfig `yaml:"-"`
 
 	// ChatEnabled turns on POST /api/chat/interpret (still requires auth and a
-	// Free AI slot). Env-only and off by default.
-	ChatEnabled bool `yaml:"-"`
+	// Free AI slot or ChatAI). Env-only and off by default.
+	ChatEnabled bool         `yaml:"-"`
+	ChatAI      ChatAIConfig `yaml:"-"`
 
 	// persist separates what config.yaml holds from the env-merged values in
 	// this struct; nil for a Config that did not come from Load.
