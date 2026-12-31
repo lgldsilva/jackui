@@ -22,7 +22,12 @@ export type RankIntent = Pick<ChatIntent,
   'title' | 'aliases' | 'year' | 'kind' | 'season' | 'episode' | 'resolution' | 'audio'>
 
 // A title the catalog knows: its premiere years tell same-title series apart.
-export type ChatRankCandidate = { readonly title: string; readonly year: number; readonly kind: ChatMediaKind }
+export type ChatRankCandidate = {
+  readonly title: string
+  readonly originalTitle?: string
+  readonly year: number
+  readonly kind: ChatMediaKind
+}
 
 export type Assessment = { readonly verdict: RankVerdict; readonly reason?: RankReason; readonly complete?: boolean }
 // What a name states, to tell whether two rows of one torrent contradict each other.
@@ -117,8 +122,10 @@ export function askContext(intent: RankIntent, candidates: readonly ChatRankCand
   const phrases = [intent.title, ...intent.aliases].filter(p => p.trim() !== '')
   const phraseArticles = phrases.map(splitArticleTitle)
   const names = new Set(phrases.map(normalizeText))
+  const sameName = (c: ChatRankCandidate) =>
+    [c.title, c.originalTitle ?? ''].map(normalizeText).some(n => n !== '' && names.has(n))
   const otherPremieres = intent.year <= 0 ? [] : candidates
-    .filter(c => c.kind === 'tv' && c.year > 0 && c.year !== intent.year && names.has(normalizeText(c.title)))
+    .filter(c => c.kind === 'tv' && c.year > 0 && c.year !== intent.year && sameName(c))
     .map(c => c.year)
   return { phrases, phraseArticles, titleYears: phrases.flatMap(p => extractYears(p)), otherPremieres }
 }

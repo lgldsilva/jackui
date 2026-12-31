@@ -99,11 +99,11 @@ func TestRedactingLogFormatter_NoToken(t *testing.T) {
 	r.GET("/api/search", func(c *gin.Context) { c.Status(http.StatusOK) })
 
 	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest("GET", "/api/search?q=matrix", nil))
+	r.ServeHTTP(w, httptest.NewRequest("GET", "/api/search?page=2", nil))
 
 	line := buf.String()
-	if !strings.Contains(line, "/api/search?q=matrix") {
-		t.Errorf("untokened path must be logged verbatim: %s", line)
+	if !strings.Contains(line, "/api/search?page=2") {
+		t.Errorf("non-sensitive path must be logged verbatim: %s", line)
 	}
 	if strings.Contains(line, "REDACTED") {
 		t.Errorf("nothing to redact here: %s", line)

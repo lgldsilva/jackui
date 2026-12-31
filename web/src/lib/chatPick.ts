@@ -2,7 +2,7 @@ import type { ChatIntent, ChatSuggestion } from '../api/chat'
 import type { SearchResult } from '../api/client'
 import type { TmdbMatch, TmdbTitlesRequest } from '../api/tmdb'
 import { buildSearchQuery, isAbortError } from './chat'
-import { normalizeText } from './chatMatch'
+import { extractYears, normalizeText, phraseMatches } from './chatMatch'
 import {
   RANK_SECTION_LIMIT,
   rankSearchResults,
@@ -73,7 +73,12 @@ export function pickExactCandidate(
 }
 
 export function toRankCandidates(candidates: readonly TmdbMatch[]): ChatRankCandidate[] {
-  return candidates.map((c) => ({ title: c.title, year: c.year, kind: c.kind }))
+  return candidates.map((c) => ({
+    title: c.title,
+    ...(c.originalTitle ? { originalTitle: c.originalTitle } : {}),
+    year: c.year,
+    kind: c.kind,
+  }))
 }
 
 function dedupeAliases(items: readonly string[], excludedNorm: ReadonlySet<string>): string[] {
@@ -122,6 +127,40 @@ export function applyChosenLibraryTitle(intent: ChatIntent, chosen: TmdbMatch): 
     ...intent,
     aliases: [...intent.aliases, ...added],
   }
+}
+
+function matchesChosenMovieYear(
+  name: string,
+  chosenYear: number,
+  phrases: readonly string[],
+): boolean {
+  const matched = phrases.filter((p) => phraseMatches(p, name))
+  const pool = matched.length > 0 ? matched : phrases
+  return pool.some((p) => {
+    const years = extractYears(name, extractYears(p))
+    return years.length === 0 || years.includes(chosenYear)
+  })
+}
+
+/** For a chosen movie, demote library files whose filename carries a different
+ * year to "maybe" so they are never confirmed as the chosen release. */
+export function partitionByChosenMovieYear<T extends { readonly name: string }>(
+  items: readonly T[],
+  maybe: readonly T[],
+  intent: Pick<ChatIntent, 'title' | 'aliases'>,
+  chosen?: TmdbMatch,
+): { items: T[]; maybe: T[] } {
+  if (!chosen || chosen.kind !== 'movie' || chosen.year <= 0) {
+    return { items: [...items], maybe: [...maybe] }
+  }
+  const phrases = [intent.title, ...intent.aliases]
+  const confirmed: T[] = []
+  const demoted: T[] = []
+  for (const item of items) {
+    if (matchesChosenMovieYear(item.name, chosen.year, phrases)) confirmed.push(item)
+    else demoted.push(item)
+  }
+  return { items: confirmed, maybe: [...maybe, ...demoted] }
 }
 
 function normalizeResolution(value?: string): string {
@@ -263,19 +302,30 @@ export type EnrichedSuggestions = {
   readonly filteredEmpty: boolean
 }
 
-function matchSuggestionCandidate(
-  suggestion: ChatSuggestion,
-  candidates: readonly TmdbMatch[],
-): TmdbMatch | null {
-  return pickExactCandidate(suggestion, candidates)
-    ?? candidates.find((c) => titleMatchesCandidate(suggestion.title, c))
-    ?? null
-}
-
 type SuggestOutcome =
   | { readonly state: 'ok'; readonly suggestion: ChatSuggestion; readonly match: TmdbMatch }
+  | { readonly state: 'ambiguous'; readonly suggestion: ChatSuggestion }
   | { readonly state: 'missing' }
   | { readonly state: 'error'; readonly suggestion: ChatSuggestion }
+
+function resolveSuggestionOutcome(
+  suggestion: ChatSuggestion,
+  candidates: readonly TmdbMatch[],
+): SuggestOutcome {
+  const exact = pickExactCandidate(suggestion, candidates)
+  if (exact) {
+    const next: ChatSuggestion = {
+      title: suggestion.title,
+      year: exact.year > 0 ? exact.year : suggestion.year,
+      kind: exact.kind,
+    }
+    return { state: 'ok', suggestion: next, match: exact }
+  }
+  if (candidates.some((c) => titleMatchesCandidate(suggestion.title, c))) {
+    return { state: 'ambiguous', suggestion }
+  }
+  return { state: 'missing' }
+}
 
 export async function enrichSuggestions(
   rawSuggestions: readonly ChatSuggestion[],
@@ -286,14 +336,7 @@ export async function enrichSuggestions(
   const outcomes = await mapWithConcurrency(list, SUGGEST_CONCURRENCY, async (s): Promise<SuggestOutcome> => {
     try {
       const found = await fetchTitles(toTitlesRequest(s), signal)
-      const match = matchSuggestionCandidate(s, found)
-      if (!match) return { state: 'missing' }
-      const next: ChatSuggestion = {
-        title: s.title,
-        year: match.year > 0 ? match.year : s.year,
-        kind: match.kind,
-      }
-      return { state: 'ok', suggestion: next, match }
+      return resolveSuggestionOutcome(s, found)
     } catch (err) {
       if (isAbortError(err)) throw err
       return { state: 'error', suggestion: s }

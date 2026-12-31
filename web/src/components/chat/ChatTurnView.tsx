@@ -17,6 +17,7 @@ type ChatTurnViewProps = {
   readonly turn: ChatTurn
   readonly canDownloads: boolean
   readonly shouldFocus: boolean
+  readonly canFocus: () => boolean
   readonly onFocused: () => void
   readonly onExample: (text: string) => void
   readonly onSearchSources: (intent: ChatIntent, resolved?: ResolvedTitle) => void
@@ -24,6 +25,7 @@ type ChatTurnViewProps = {
   readonly onCheckLibrary: (suggestion: ChatSuggestion) => void
   readonly onSearchSuggestion: (suggestion: ChatSuggestion) => void
   readonly onPick: (turnId: number, choiceKey: string) => void
+  readonly onCancelPick: (turnId: number) => void
   readonly onRetry: (turn: Extract<ChatTurn, { kind: 'error' }>) => void
 }
 
@@ -63,6 +65,7 @@ export default function ChatTurnView({
   turn,
   canDownloads,
   shouldFocus,
+  canFocus,
   onFocused,
   onExample,
   onSearchSources,
@@ -70,6 +73,7 @@ export default function ChatTurnView({
   onCheckLibrary,
   onSearchSuggestion,
   onPick,
+  onCancelPick,
   onRetry,
 }: ChatTurnViewProps) {
   const { t } = useTranslation()
@@ -78,9 +82,9 @@ export default function ChatTurnView({
 
   useEffect(() => {
     if (!shouldFocus || !isResultTurn) return
-    focusRef.current?.focus()
+    if (canFocus()) focusRef.current?.focus()
     onFocused()
-  }, [shouldFocus, isResultTurn, onFocused])
+  }, [shouldFocus, isResultTurn, canFocus, onFocused])
 
   const body = renderTurnBody({
     turn,
@@ -91,6 +95,7 @@ export default function ChatTurnView({
     onCheckLibrary,
     onSearchSuggestion,
     onPick,
+    onCancelPick,
     onRetry,
     t,
   })
@@ -103,7 +108,7 @@ export default function ChatTurnView({
   )
 }
 
-type RenderBodyArgs = Omit<ChatTurnViewProps, 'shouldFocus' | 'onFocused'> & {
+type RenderBodyArgs = Omit<ChatTurnViewProps, 'shouldFocus' | 'canFocus' | 'onFocused'> & {
   readonly t: TFunction
 }
 
@@ -135,6 +140,7 @@ function renderTurnBody(args: RenderBodyArgs) {
         status={turn.status}
         chosenKey={turn.chosenKey}
         onPick={args.onPick}
+        onCancel={args.onCancelPick}
       />
     )
   }

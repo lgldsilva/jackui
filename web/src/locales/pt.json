@@ -3115,7 +3115,7 @@
     "notice": {
       "title": "Antes de começar",
       "body": "O que você escreve aqui é enviado ao provedor de IA para entender seu pedido. O título entendido (não a frase inteira) é enviado ao TMDB para conferir qual filme ou série é. As buscas nas fontes seguem o histórico de buscas atual, e a conversa em si não é salva. Seus arquivos, resultados, magnets e caminhos não saem do JackUI.",
-      "bodyIncognito": "No modo incógnito, a mensagem que você escreve continua sendo enviada ao provedor de IA para entender seu pedido, e o título entendido (não a frase inteira) vai ao TMDB. As buscas nas fontes ficam só no histórico temporário deste modo, e a conversa não é salva. Seus arquivos e resultados não saem do JackUI.",
+      "bodyIncognito": "No modo incógnito, a mensagem que você escreve continua sendo enviada ao provedor de IA para entender seu pedido, e o título entendido (não a frase inteira) vai ao TMDB. No histórico do aplicativo, as buscas nas fontes ficam só no histórico temporário deste modo, e a conversa não é salva. Seus arquivos e resultados não saem do JackUI.",
       "accept": "Entendi, usar o chat"
     },
     "examples": {
@@ -3146,6 +3146,8 @@
       "optionLabelNoYear": "{{title}}, {{kind}}",
       "chosenLabel": "Título escolhido",
       "expiredLabel": "Pergunta expirada",
+      "canceledLabel": "Pergunta cancelada",
+      "cancel": "Cancelar",
       "tmdbRating": "Nota TMDB: {{rating}}",
       "tmdbOverview": "Sinopse (TMDB)",
       "openImdb": "Ver no IMDb",

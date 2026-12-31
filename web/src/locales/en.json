@@ -3115,7 +3115,7 @@
     "notice": {
       "title": "Before you start",
       "body": "What you type here is sent to the AI provider to understand your request. The understood title (not the full sentence) is sent to TMDB to confirm which movie or show it is. Source searches follow the current search history, and the conversation itself is not saved. Your files, results, magnets, and paths never leave JackUI.",
-      "bodyIncognito": "In incognito mode, the message you type is still sent to the AI provider to understand your request, and the understood title (not the full sentence) goes to TMDB. Source searches only go to this mode's temporary history, and the conversation is not saved. Your files and results never leave JackUI.",
+      "bodyIncognito": "In incognito mode, the message you type is still sent to the AI provider to understand your request, and the understood title (not the full sentence) goes to TMDB. In the app's history, source searches go only to this mode's temporary history, and the conversation is not saved. Your files and results never leave JackUI.",
       "accept": "Got it, use chat"
     },
     "examples": {
@@ -3146,6 +3146,8 @@
       "optionLabelNoYear": "{{title}}, {{kind}}",
       "chosenLabel": "Selected title",
       "expiredLabel": "Question expired",
+      "canceledLabel": "Question canceled",
+      "cancel": "Cancel",
       "tmdbRating": "TMDB rating: {{rating}}",
       "tmdbOverview": "Synopsis (TMDB)",
       "openImdb": "View on IMDb",

@@ -193,6 +193,7 @@ describe('ChatPage title picking (PR 3)', () => {
     expect(m.search).not.toHaveBeenCalled()
 
     const opt2021 = screen.getByRole('button', { name: /duna \(2021\), movie/i })
+    opt2021.focus()
     fireEvent.click(opt2021)
 
     const resultTitle = await screen.findByText('Dune.2021.1080p')
@@ -200,7 +201,9 @@ describe('ChatPage title picking (PR 3)', () => {
     expect(screen.getByText(/synopsis \(tmdb\)/i).closest('p')).toHaveTextContent(/modern 2021 film/i)
     await waitFor(() => expect(screen.getByRole('link', { name: /view on imdb/i }))
       .toHaveAttribute('href', 'https://www.imdb.com/title/tt1160419'))
-    expect(document.activeElement).toContainElement(resultTitle)
+    const focused = resultTitle.closest('[tabindex="-1"]')
+    expect(focused).not.toBeNull()
+    expect(document.activeElement).toBe(focused)
     expect(opt2021).toBeDisabled()
 
     expect(m.interpret).toHaveBeenCalledTimes(1)
@@ -328,6 +331,194 @@ describe('ChatPage title picking (PR 3)', () => {
     expect(m.tmdbTitles).toHaveBeenCalledTimes(1)
   })
 
+  it('does not confirm a movie from the library whose filename has another year after picking', async () => {
+    const d1984 = match({ tmdbId: 841, title: 'Duna', originalTitle: 'Dune', year: 1984, kind: 'movie' })
+    const d2021 = match({ tmdbId: 438631, title: 'Duna', originalTitle: 'Dune', year: 2021, kind: 'movie' })
+    m.interpret.mockResolvedValueOnce(intent({ action: 'library', title: 'Duna', year: 0, kind: 'movie' }))
+    m.tmdbTitles.mockResolvedValueOnce([d1984, d2021])
+    m.fetchPage.mockImplementation(async (params: { search: string }) => ({
+      items: params.search.includes('dune') ? [file('old1', 'Dune.1984.mkv')] : [],
+      total: 1,
+    }))
+
+    renderChat()
+    acceptNotice()
+    send('tenho Duna?')
+    fireEvent.click(await screen.findByRole('button', { name: /duna \(2021\), movie/i }))
+
+    const maybeHeading = await screen.findByRole('heading', { name: /one of these may be “duna”/i })
+    expect(maybeHeading).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /found in manager/i })).not.toBeInTheDocument()
+    expect(screen.getByText('Dune.1984.mkv')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^search sources$/i })).toBeInTheDocument()
+  })
+
+  it('scopes the incognito privacy notice to the app history only', () => {
+    m.incognito = true
+    renderChat()
+    expect(screen.getByText(/in the app's history/i)).toBeInTheDocument()
+    expect(screen.queryByText(/source searches only go to this mode's temporary history/i)).not.toBeInTheDocument()
+  })
+
+  it('keeps first search results when the second originalTitle search fails', async () => {
+    const ruptura = match({
+      tmdbId: 95396, title: 'Ruptura', originalTitle: 'Severance', year: 2022, kind: 'tv',
+    })
+    m.interpret.mockResolvedValueOnce(intent({
+      action: 'search', title: 'Ruptura', year: 2022, kind: 'tv', season: 2, episode: 3, resolution: '1080p',
+    }))
+    m.tmdbTitles.mockResolvedValueOnce([ruptura])
+    m.search
+      .mockResolvedValueOnce([release({
+        title: 'Ruptura.S02E03.720p', categoryId: 5000, quality: { resolution: '720p' },
+        infoHash: 'e'.repeat(40), magnetUri: `magnet:?xt=urn:btih:${'e'.repeat(40)}`,
+      })])
+      .mockRejectedValueOnce(new Error('Network Error'))
+
+    renderChat()
+    acceptNotice()
+    send('procura Ruptura S02E03 1080p')
+
+    expect(await screen.findByText('Ruptura.S02E03.720p')).toBeInTheDocument()
+    expect(screen.queryByText(/also searched for/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(m.search).toHaveBeenCalledTimes(2)
+  })
+
+  it('flags homonymous series with different localized titles via originalTitle including yearless releases', async () => {
+    const officeUk = match({ tmdbId: 2996, title: 'Escritorio Britanico', originalTitle: 'The Office', year: 2001, kind: 'tv' })
+    const officeUs = match({ tmdbId: 2316, title: 'Escritorio Americano', originalTitle: 'The Office', year: 2005, kind: 'tv' })
+    m.interpret.mockResolvedValueOnce(intent({ action: 'search', title: 'Escritorio Britanico', year: 2001, kind: 'tv', season: 1, episode: 1 }))
+    m.tmdbTitles.mockResolvedValueOnce([officeUk, officeUs])
+    m.search.mockResolvedValueOnce([
+      release({ title: 'The.Office.2005.S01E01.1080p', categoryId: 5000, infoHash: 'd'.repeat(40), magnetUri: `magnet:?xt=urn:btih:${'d'.repeat(40)}` }),
+      release({ title: 'The.Office.S01E01.1080p', categoryId: 5000, infoHash: 'f'.repeat(40), magnetUri: `magnet:?xt=urn:btih:${'f'.repeat(40)}` }),
+    ])
+
+    renderChat()
+    acceptNotice()
+    send('procura Escritorio Britanico 2001 S01E01')
+
+    expect(await screen.findByText('The.Office.2005.S01E01.1080p')).toBeInTheDocument()
+    expect(screen.getByText('The.Office.S01E01.1080p')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Matches' })).not.toBeInTheDocument()
+    expect(screen.getAllByText(/another series with the same title/i)).toHaveLength(2)
+  })
+
+  it('retries a failed search after auto-resolve using the previously resolved title without re-querying catalog', async () => {
+    const ruptura = match({ tmdbId: 95396, title: 'Ruptura', originalTitle: 'Severance', year: 2022, kind: 'tv' })
+    m.interpret.mockResolvedValueOnce(intent({ action: 'search', title: 'Ruptura', year: 2022, kind: 'tv', season: 2, episode: 3 }))
+    m.tmdbTitles
+      .mockResolvedValueOnce([ruptura])
+      .mockRejectedValueOnce({ response: { status: 503 } })
+    m.search
+      .mockRejectedValueOnce(new Error('Network Error'))
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([release({ title: 'Severance.S02E03.2025.1080p', categoryId: 5000 })])
+
+    renderChat()
+    acceptNotice()
+    send('procura Ruptura 2022 S02E03')
+    fireEvent.click(await screen.findByRole('button', { name: /try again/i }))
+
+    expect(await screen.findByText('Severance.S02E03.2025.1080p')).toBeInTheDocument()
+    expect(m.tmdbTitles).toHaveBeenCalledTimes(1)
+    expect(m.search.mock.calls[0][0]).toBe('Ruptura S02E03')
+    expect(m.search.mock.calls[1][0]).toBe('Ruptura S02E03')
+    expect(m.search.mock.calls[2][0]).toBe('Severance S02E03')
+  })
+
+  it('does not steal focus from the composer input when a delayed result arrives after picking', async () => {
+    const d1984 = match({ tmdbId: 841, year: 1984 })
+    const d2021 = match({ tmdbId: 438631, year: 2021 })
+    const searchWait = deferred<SearchResult[]>()
+    m.interpret.mockResolvedValueOnce(intent({ action: 'search', title: 'Duna' }))
+    m.tmdbTitles.mockResolvedValueOnce([d1984, d2021])
+    m.search.mockReturnValueOnce(searchWait.promise)
+
+    renderChat()
+    acceptNotice()
+    send('procura Duna')
+    const opt2021 = await screen.findByRole('button', { name: /duna \(2021\), movie/i })
+    opt2021.focus()
+    fireEvent.click(opt2021)
+
+    const input = screen.getByRole('textbox')
+    input.focus()
+    expect(document.activeElement).toBe(input)
+
+    await act(async () => {
+      searchWait.resolve([release({ title: 'Duna.2021.1080p.WEB-DL' })])
+    })
+    expect(await screen.findByText('Duna.2021.1080p.WEB-DL')).toBeInTheDocument()
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('lets the user cancel an open pick card with Cancel and send a new message right away', async () => {
+    const d1984 = match({ tmdbId: 841, year: 1984 })
+    const d2021 = match({ tmdbId: 438631, year: 2021 })
+    m.interpret
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Duna' }))
+      .mockResolvedValueOnce(intent({ action: 'unknown' }))
+    m.tmdbTitles.mockResolvedValueOnce([d1984, d2021])
+
+    renderChat()
+    acceptNotice()
+    send('procura Duna')
+
+    const cancelBtn = await screen.findByRole('button', { name: /^cancel$/i })
+    const opt1984 = screen.getByRole('button', { name: /duna \(1984\), movie/i })
+    cancelBtn.focus()
+    fireEvent.click(cancelBtn)
+
+    expect(opt1984).toBeDisabled()
+    expect(cancelBtn).toBeDisabled()
+    expect(screen.getByText(/question canceled/i)).toBeInTheDocument()
+    expect(document.activeElement).toBe(screen.getByRole('textbox'))
+    expect(m.search).not.toHaveBeenCalled()
+
+    send('oi')
+    expect(await screen.findByText(/could not understand/i)).toBeInTheDocument()
+  })
+
+  it('lets the user cancel an open pick card via Escape key inside the card', async () => {
+    const d1984 = match({ tmdbId: 841, year: 1984 })
+    const d2021 = match({ tmdbId: 438631, year: 2021 })
+    m.interpret.mockResolvedValueOnce(intent({ action: 'search', title: 'Duna' }))
+    m.tmdbTitles.mockResolvedValueOnce([d1984, d2021])
+
+    renderChat()
+    acceptNotice()
+    send('procura Duna')
+
+    const opt1984 = await screen.findByRole('button', { name: /duna \(1984\), movie/i })
+    opt1984.focus()
+    fireEvent.keyDown(opt1984, { key: 'Escape' })
+
+    expect(opt1984).toBeDisabled()
+    expect(screen.getByText(/question canceled/i)).toBeInTheDocument()
+    expect(document.activeElement).toBe(screen.getByRole('textbox'))
+  })
+
+  it('leaves ambiguous suggestion without poster and opens Which one? when clicked', async () => {
+    const d1984 = match({ tmdbId: 841, title: 'Duna', originalTitle: 'Dune', year: 1984, posterUrl: 'https://img/d1984.jpg' })
+    const d2021 = match({ tmdbId: 438631, title: 'Duna', originalTitle: 'Dune', year: 2021, posterUrl: 'https://img/d2021.jpg' })
+    m.interpret.mockResolvedValueOnce(intent({ action: 'suggest', suggestions: [{ title: 'Duna', year: 0, kind: 'unknown' }] }))
+    m.tmdbTitles.mockResolvedValue([d1984, d2021])
+
+    renderChat()
+    acceptNotice()
+    send('sugere')
+
+    expect(await screen.findByText('Duna')).toBeInTheDocument()
+    await waitFor(() => expect(m.tmdbTitles).toHaveBeenCalledTimes(1))
+    expect(screen.queryByRole('img', { name: 'Duna' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /^search$/i }))
+    expect(await screen.findByRole('heading', { name: 'Which one?' })).toBeInTheDocument()
+    expect(m.search).not.toHaveBeenCalled()
+  })
+
   it('retries a failed search with the title already picked', async () => {
     m.interpret.mockResolvedValueOnce(intent({ action: 'search', title: 'Duna' }))
     m.tmdbTitles.mockResolvedValue([match({ tmdbId: 841, year: 1984 }), match({})])
@@ -409,12 +600,39 @@ describe('ChatPage title picking (PR 3)', () => {
     expect(openBtn).toBeDisabled()
     expect(m.search).toHaveBeenCalledTimes(1)
 
+    // Clear, incognito, and curtain changes each expire an open pick.
+    for (const [label, trigger] of [
+      ['clear', () => fireEvent.click(screen.getByRole('button', { name: /^clear$/i }))],
+      ['incognito', () => {
+        m.incognito = true
+        view.rerender(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>)
+        acceptNotice()
+      }],
+      ['curtain', () => {
+        m.reveal = true
+        view.rerender(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>)
+        acceptNotice()
+      }],
+    ] as const) {
+      const before = screen.queryAllByRole('button', { name: /duna \(1984\), movie/i }).length
+      m.interpret.mockResolvedValueOnce(intent({ action: 'search', title: `Open ${label}` }))
+      m.tmdbTitles.mockResolvedValueOnce([d1, d2])
+      send(`procura ${label}`)
+      await waitFor(() => expect(screen.getAllByRole('button', { name: /duna \(1984\), movie/i })).toHaveLength(before + 1))
+      const matches = screen.getAllByRole('button', { name: /duna \(1984\), movie/i })
+      const pickOpt = matches[matches.length - 1]
+      expect(pickOpt).toBeEnabled()
+      trigger()
+      await waitFor(() => expect(pickOpt).not.toBeInTheDocument())
+      expect(m.search).toHaveBeenCalledTimes(1)
+    }
+
     // Account switch discards a late catalog response without opening a pick.
     const lateCatalog = deferred<TmdbMatch[]>()
     m.interpret.mockResolvedValueOnce(intent({ action: 'search', title: 'Matrix' }))
     m.tmdbTitles.mockReturnValueOnce(lateCatalog.promise)
     send('procura Matrix')
-    await waitFor(() => expect(m.tmdbTitles).toHaveBeenCalledTimes(3))
+    await waitFor(() => expect(m.tmdbTitles).toHaveBeenCalledTimes(6))
 
     m.user = { id: 2, username: 'bia', role: 'user', createdAt: '2026-01-01' }
     view.rerender(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>)
@@ -426,7 +644,21 @@ describe('ChatPage title picking (PR 3)', () => {
     expect(screen.queryByText('Late.Duna.1984')).not.toBeInTheDocument()
   })
 
-  it('discards late IMDb response after Stop, Clear, incognito, or curtain change', async () => {
+  it.each([
+    ['new message', () => {
+      m.interpret.mockResolvedValueOnce(intent({ action: 'unknown' }))
+      send('outra pergunta')
+    }],
+    ['clear', () => fireEvent.click(screen.getByRole('button', { name: /^clear$/i }))],
+    ['incognito', (view: ReturnType<typeof render>) => {
+      m.incognito = true
+      view.rerender(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>)
+    }],
+    ['curtain', (view: ReturnType<typeof render>) => {
+      m.reveal = true
+      view.rerender(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>)
+    }],
+  ])('discards late IMDb response after %s', async (_label, trigger) => {
     const imdbWait = deferred<string>()
     m.interpret.mockResolvedValueOnce(intent({ action: 'search', title: 'Duna', year: 2021 }))
     m.tmdbTitles.mockResolvedValueOnce([match({ year: 2021 })])
@@ -439,10 +671,8 @@ describe('ChatPage title picking (PR 3)', () => {
     expect(await screen.findByText('Duna.2021.1080p.WEB-DL')).toBeInTheDocument()
     await waitFor(() => expect(m.tmdbImdb).toHaveBeenCalledTimes(1))
 
-    // Curtain toggle clears session and discards late IMDb.
-    m.reveal = true
-    view.rerender(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>)
-    expect((m.tmdbImdb.mock.calls[0][2] as AbortSignal).aborted).toBe(true)
+    trigger(view)
+    await waitFor(() => expect((m.tmdbImdb.mock.calls[0][2] as AbortSignal).aborted).toBe(true))
     await act(async () => { imdbWait.resolve('tt1160419') })
     expect(screen.queryByRole('link', { name: /view on imdb/i })).not.toBeInTheDocument()
   })

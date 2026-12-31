@@ -13,6 +13,7 @@ import {
   isValidImdbId,
   mapWithConcurrency,
   needsOriginalTitleSearch,
+  partitionByChosenMovieYear,
   pickExactCandidate,
   rankWithChosenIdentity,
   toRankCandidates,
@@ -226,5 +227,71 @@ describe('chatPick', () => {
     expect(out.suggestions.map((s) => s.title)).toEqual(['Blade Runner', 'Alien'])
     expect(out.unchecked).toBe(true)
     expect(out.matches['Blade Runner 1982']?.overview).toBe('Replicantes.')
+  })
+
+  it('keeps an ambiguous suggestion unchanged without poster so the user chooses on click', async () => {
+    const list: ChatSuggestion[] = [
+      { title: 'Duna', year: 0, kind: 'unknown' },
+      { title: 'Alien', year: 0, kind: 'unknown' },
+    ]
+    const d1984 = makeMatch({ tmdbId: 841, title: 'Duna', originalTitle: 'Dune', year: 1984 })
+    const d2021 = makeMatch({ tmdbId: 438631, title: 'Duna', originalTitle: 'Dune', year: 2021 })
+    const alien = makeMatch({ tmdbId: 348, title: 'Alien', originalTitle: 'Alien', year: 1979, kind: 'movie' })
+    const fetchTitles = vi.fn(async (req: { query: string }) => {
+      if (req.query === 'Duna') return [d1984, d2021]
+      return [alien]
+    })
+    const out = await enrichSuggestions(list, fetchTitles)
+    expect(out.suggestions).toEqual([
+      { title: 'Duna', year: 0, kind: 'unknown' },
+      { title: 'Alien', year: 1979, kind: 'movie' },
+    ])
+    expect(out.matches['Duna']).toBeUndefined()
+    expect(out.matches['Alien 1979']).toEqual(alien)
+    expect(out.unchecked).toBe(false)
+  })
+
+  it('demotes wrong-year movie files to maybe while keeping yearless movies and series episodes', () => {
+    const duna2021 = makeMatch({ tmdbId: 438631, title: 'Duna', originalTitle: 'Dune', year: 2021, kind: 'movie' })
+    const movieIntent = makeIntent({ action: 'library', title: 'Duna', aliases: ['Dune'], year: 0, kind: 'movie' })
+    const movieOut = partitionByChosenMovieYear(
+      [{ name: 'Dune.1984.mkv' }, { name: 'Dune.2021.mkv' }, { name: 'Dune.mkv' }],
+      [{ name: 'Dune.Special.mkv' }],
+      movieIntent,
+      duna2021,
+    )
+    expect(movieOut.items.map((x) => x.name)).toEqual(['Dune.2021.mkv', 'Dune.mkv'])
+    expect(movieOut.maybe.map((x) => x.name)).toEqual(['Dune.Special.mkv', 'Dune.1984.mkv'])
+
+    const blade2049 = makeMatch({ tmdbId: 335984, title: 'Blade Runner 2049', originalTitle: 'Blade Runner 2049', year: 2017, kind: 'movie' })
+    const bladeOut = partitionByChosenMovieYear(
+      [{ name: 'Blade.Runner.2049.2017.mkv' }, { name: 'Blade.Runner.2049.1982.mkv' }],
+      [],
+      makeIntent({ action: 'library', title: 'Blade Runner 2049', year: 0, kind: 'movie' }),
+      blade2049,
+    )
+    expect(bladeOut.items.map((x) => x.name)).toEqual(['Blade.Runner.2049.2017.mkv'])
+    expect(bladeOut.maybe.map((x) => x.name)).toEqual(['Blade.Runner.2049.1982.mkv'])
+
+    const ruptura = makeMatch({ tmdbId: 95396, title: 'Ruptura', originalTitle: 'Severance', year: 2022, kind: 'tv' })
+    const tvOut = partitionByChosenMovieYear(
+      [{ name: 'Ruptura.S02E03.2025.mkv' }],
+      [],
+      makeIntent({ action: 'library', title: 'Ruptura', aliases: ['Severance'], year: 0, kind: 'tv' }),
+      ruptura,
+    )
+    expect(tvOut.items.map((x) => x.name)).toEqual(['Ruptura.S02E03.2025.mkv'])
+    expect(tvOut.maybe).toEqual([])
+  })
+
+  it('keeps originalTitle in rank candidates when present', () => {
+    const candidates = toRankCandidates([
+      makeMatch({ tmdbId: 1, title: 'Escritorio Britanico', originalTitle: 'The Office', year: 2001, kind: 'tv' }),
+      makeMatch({ tmdbId: 2, title: 'Duna', originalTitle: '', year: 2021, kind: 'movie' }),
+    ])
+    expect(candidates).toEqual([
+      { title: 'Escritorio Britanico', originalTitle: 'The Office', year: 2001, kind: 'tv' },
+      { title: 'Duna', year: 2021, kind: 'movie' },
+    ])
   })
 })

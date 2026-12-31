@@ -14,7 +14,7 @@ export type ResolvedTitle = {
   readonly catalogUnchecked: boolean
 }
 
-export type PickStatus = 'open' | 'chosen' | 'expired'
+export type PickStatus = 'open' | 'chosen' | 'expired' | 'canceled'
 
 export type ChatTurn =
   | {

@@ -93,6 +93,7 @@ export default function ChatPage() {
                 turn={turn}
                 canDownloads={canDownloads}
                 shouldFocus={chat.focusTurnId === turn.id}
+                canFocus={chat.canFocusTurn}
                 onFocused={chat.clearFocusTurn}
                 onExample={handleExample}
                 onSearchSources={(intent, resolved) => void chat.runDirectAction({ ...intent, action: 'search' }, intent.title, resolved)}
@@ -100,6 +101,9 @@ export default function ChatPage() {
                 onCheckLibrary={(s) => void chat.runDirectAction(chat.intentFromSuggestion('library', s), s.title)}
                 onSearchSuggestion={(s) => void chat.runDirectAction(chat.intentFromSuggestion('search', s), s.title)}
                 onPick={(turnId, key) => void chat.choosePick(turnId, key)}
+                onCancelPick={(turnId) => {
+                  if (chat.cancelPick(turnId)) composerInputRef.current?.focus()
+                }}
                 onRetry={chat.retryTurn}
               />
             ))}

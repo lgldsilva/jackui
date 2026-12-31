@@ -13,6 +13,7 @@ type ChatPickCardProps = {
   readonly status: PickStatus
   readonly chosenKey?: string
   readonly onPick: (turnId: number, choiceKey: string) => void
+  readonly onCancel: (turnId: number) => void
 }
 
 function optionAriaLabel(candidate: TmdbMatch, t: TFunction): string {
@@ -30,15 +31,24 @@ export default function ChatPickCard({
   status,
   chosenKey,
   onPick,
+  onCancel,
 }: ChatPickCardProps) {
   const { t } = useTranslation()
   const headingId = useId()
   const disabled = status !== 'open'
 
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.key === 'Escape' && status === 'open') {
+      e.preventDefault()
+      onCancel(turnId)
+    }
+  }
+
   return (
     <section
       role="group"
       aria-labelledby={headingId}
+      onKeyDown={handleKeyDown}
       className="card space-y-3"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -50,6 +60,9 @@ export default function ChatPickCard({
         )}
         {status === 'expired' && (
           <span className="text-xs text-text-muted">{t('chat.pick.expiredLabel')}</span>
+        )}
+        {status === 'canceled' && (
+          <span className="text-xs text-text-muted">{t('chat.pick.canceledLabel')}</span>
         )}
       </div>
 
@@ -75,16 +88,26 @@ export default function ChatPickCard({
         })}
       </div>
 
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={() => onPick(turnId, 'raw')}
-        className={`btn-secondary min-h-[44px] text-sm disabled:opacity-50 disabled:cursor-not-allowed ${
-          status === 'chosen' && chosenKey === 'raw' ? 'ring-2 ring-[var(--accent)]' : ''
-        }`}
-      >
-        {t('chat.pick.useTyped')}
-      </button>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => onPick(turnId, 'raw')}
+          className={`btn-secondary min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)] disabled:opacity-50 disabled:cursor-not-allowed ${
+            status === 'chosen' && chosenKey === 'raw' ? 'ring-2 ring-[var(--accent)]' : ''
+          }`}
+        >
+          {t('chat.pick.useTyped')}
+        </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => onCancel(turnId)}
+          className="btn-secondary min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)] disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {t('chat.pick.cancel')}
+        </button>
+      </div>
     </section>
   )
 }

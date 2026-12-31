@@ -59,10 +59,21 @@ export function useChatCatalog({
   const pendingPickRef = useRef<PendingPick | null>(null)
   const sessionKeyRef = useRef(sessionKey)
   const sideAbortsRef = useRef<Set<AbortController>>(new Set())
+  const focusOriginRef = useRef<Element | null>(null)
+  const focusMovedRef = useRef(false)
 
   useEffect(() => {
     sessionKeyRef.current = sessionKey
   }, [sessionKey])
+
+  useEffect(() => {
+    if (focusTurnId === null || typeof document === 'undefined') return
+    const onFocusIn = (e: FocusEvent) => {
+      if (e.target !== focusOriginRef.current) focusMovedRef.current = true
+    }
+    document.addEventListener('focusin', onFocusIn)
+    return () => document.removeEventListener('focusin', onFocusIn)
+  }, [focusTurnId])
 
   const abortSideCalls = useCallback(() => {
     for (const ac of sideAbortsRef.current) ac.abort()
@@ -89,6 +100,8 @@ export function useChatCatalog({
   const clearCatalogState = useCallback(() => {
     abortSideCalls()
     expirePendingPick()
+    focusOriginRef.current = null
+    focusMovedRef.current = false
     setFocusTurnId(null)
   }, [abortSideCalls, expirePendingPick])
 
@@ -141,6 +154,26 @@ export function useChatCatalog({
         : t
     )))
     return { intent: pending.intent, candidates: pending.candidates, chosen }
+  }, [clearVersionRef, setTurns])
+
+  const cancelPendingPick = useCallback((turnId: number): boolean => {
+    const pending = pendingPickRef.current
+    if (!pending || pending.consumed) return false
+    if (
+      pending.turnId !== turnId
+      || pending.sessionKey !== sessionKeyRef.current
+      || pending.clearVersion !== clearVersionRef.current
+    ) {
+      return false
+    }
+    pending.consumed = true
+    pendingPickRef.current = null
+    setTurns((prev) => prev.map((t) => (
+      t.id === turnId && t.role === 'assistant' && t.kind === 'pick' && t.status === 'open'
+        ? { ...t, status: 'canceled' }
+        : t
+    )))
+    return true
   }, [clearVersionRef, setTurns])
 
   const lookupCatalog = useCallback(async (intent: ChatIntent, signal: AbortSignal): Promise<CatalogLookup> => {
@@ -222,17 +255,36 @@ export function useChatCatalog({
       .finally(side.done)
   }, [canSearch, clearVersionRef, setTurns, trackSideCall])
 
-  const clearFocusTurn = useCallback(() => setFocusTurnId(null), [])
+  const beginFocusTurn = useCallback((turnId: number) => {
+    focusOriginRef.current = typeof document !== 'undefined' ? document.activeElement : null
+    focusMovedRef.current = false
+    setFocusTurnId(turnId)
+  }, [])
+
+  const canFocusTurn = useCallback((): boolean => {
+    if (focusMovedRef.current || typeof document === 'undefined') return false
+    const active = document.activeElement
+    if (!active || active === document.body || active === document.documentElement) return true
+    return active === focusOriginRef.current && Boolean((active as HTMLButtonElement).disabled)
+  }, [])
+
+  const clearFocusTurn = useCallback(() => {
+    focusOriginRef.current = null
+    focusMovedRef.current = false
+    setFocusTurnId(null)
+  }, [])
 
   return {
     focusTurnId,
-    setFocusTurnId,
+    beginFocusTurn,
+    canFocusTurn,
     clearFocusTurn,
     abortSideCalls,
     expirePendingPick,
     clearCatalogState,
     openPendingPick,
     consumePendingPick,
+    cancelPendingPick,
     lookupCatalog,
     loadImdbForTurn,
     enrichSuggestTurn,
