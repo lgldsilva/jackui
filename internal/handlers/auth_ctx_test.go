@@ -38,13 +38,13 @@ func TestRefresh_ClientGone_StillRotatesAtomically(t *testing.T) {
 	store := newAuthStore(t)
 	tm := auth.NewTokenManager([]byte("test-secret-key-32-bytes-long!!"), 15*time.Minute)
 	user := createTestUser(t, store, "gone", "pass")
-	refresh, _ := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, false, "", "")
+	refresh, _ := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour})
 
 	w := callGone(Refresh(store, tm), http.MethodPost, "/api/auth/refresh", `{"refresh":"`+refresh+`"}`, nil, nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (rotation must not depend on the client); body=%s", w.Code, w.Body.String())
 	}
-	_, _, outcome, err := store.RotateRefreshToken(context.Background(), refresh, time.Minute)
+	_, _, outcome, err := store.PeekRefreshToken(t.Context(), refresh, time.Minute)
 	if err != nil || outcome != auth.RefreshGraceReissue {
 		t.Fatalf("old token outcome = %v, %v; want grace reissue (it was consumed)", outcome, err)
 	}
@@ -60,11 +60,11 @@ func TestRefresh_ClientGone_ReuseStillRevokesAll(t *testing.T) {
 	store, _ := auth.New(pool)
 	tm := auth.NewTokenManager([]byte("test-secret-key-32-bytes-long!!"), 15*time.Minute)
 	user := createTestUser(t, store, "stolen", "pass")
-	stale, _ := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, false, "", "")
-	if _, _, o, _ := store.RotateRefreshToken(context.Background(), stale, time.Minute); o != auth.RefreshRotated {
-		t.Fatalf("setup outcome = %v", o)
+	stale, _ := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour})
+	if r, err := store.RotateRefreshToken(t.Context(), auth.RefreshRequest{Token: stale, Grace: time.Minute}, tm); err != nil || r.Outcome != auth.RefreshRotated {
+		t.Fatalf("setup outcome = %v", r.Outcome)
 	}
-	live, _ := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, false, "", "")
+	live, _ := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour})
 	// Age the consumption past the handler's grace window.
 	if _, err := pool.Exec("UPDATE refresh_tokens SET consumed_at = now() - interval '10 minutes' WHERE consumed_at IS NOT NULL"); err != nil {
 		t.Fatal(err)

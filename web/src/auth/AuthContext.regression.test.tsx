@@ -97,6 +97,32 @@ describe('stale session bootstrap (no refresh-token recursion)', () => {
     mocks.setRoute(() => ({ status: 404, data: {} }))
   })
 
+  it.each([401, 502])('preserves the rotated session after %i, refresh, then a 503', async status => {
+    localStorage.setItem('jackui:auth.access', JSON.stringify('expired'))
+    mocks.setRoute(url => {
+      if (url === '/auth/config') return { status: 200, data: { enabled: true } }
+      if (url === '/auth/refresh') return { status: 200, data: { access: 'rotated' } }
+      return { status: mocks.calls.get('/auth/me') === 1 ? status : 503, data: {} }
+    })
+    render(<AuthProvider><Probe /></AuthProvider>)
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(mocks.calls.get('/auth/refresh')).toBe(1)
+    expect(mocks.calls.get('/auth/logout')).toBeUndefined()
+    expect(localStorage.getItem('jackui:auth.access')).toBe(JSON.stringify('rotated'))
+  })
+
+  it('finishes loading when a deploy error is followed by a rejected refresh', async () => {
+    localStorage.setItem('jackui:auth.access', JSON.stringify('expired'))
+    mocks.setRoute(url => {
+      if (url === '/auth/config') return { status: 200, data: { enabled: true } }
+      return { status: url === '/auth/me' ? 502 : 401, data: {} }
+    })
+    render(<AuthProvider><Probe /></AuthProvider>)
+    await waitFor(() => expect(localStorage.getItem('jackui:auth.access')).toBeNull())
+    expect(mocks.calls.get('/auth/refresh')).toBe(1)
+    expect(await screen.findByText('anon')).toBeInTheDocument()
+  })
+
   it('completes with a bounded number of requests and lands on the login state', async () => {
     // Browser holds pre-deploy tokens + incognito on (so logout()
     // exercises the server-side cleanup — the recursion path).

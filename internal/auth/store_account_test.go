@@ -70,7 +70,7 @@ func TestSessions_PersistUserAgentAndIP(t *testing.T) {
 	s := newTestStore(t)
 	id, _ := s.CreateUserFull(context.Background(), "alice", "alice@test.com", "secret123", RoleUser, StatusActive)
 
-	tok, err := s.CreateRefreshToken(context.Background(), id, time.Hour, false, "Mozilla/5.0 (iPhone)", "10.0.0.7")
+	tok, err := s.CreateRefreshToken(context.Background(), id, SessionOptions{TTL: time.Hour, UserAgent: "Mozilla/5.0 (iPhone)", IP: "10.0.0.7"})
 	if err != nil {
 		t.Fatalf("CreateRefreshToken: %v", err)
 	}

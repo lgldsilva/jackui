@@ -200,7 +200,7 @@ func TestRevokeSession(t *testing.T) {
 	s.Bootstrap(context.Background(), "admin", "x")
 	u, _ := s.VerifyPassword(context.Background(), "admin", "x")
 
-	tok, _ := s.CreateRefreshToken(context.Background(), u.ID, time.Hour, false, "", "")
+	tok, _ := s.CreateRefreshToken(context.Background(), u.ID, SessionOptions{TTL: time.Hour})
 	hash := sha256Hex(tok)
 
 	// Revoke a different session ID (not the one we created)
@@ -218,8 +218,8 @@ func TestRevokeOtherSessions(t *testing.T) {
 	s.Bootstrap(context.Background(), "admin", "x")
 	u, _ := s.VerifyPassword(context.Background(), "admin", "x")
 
-	tok1, _ := s.CreateRefreshToken(context.Background(), u.ID, time.Hour, false, "", "")
-	s.CreateRefreshToken(context.Background(), u.ID, time.Hour, false, "", "")
+	tok1, _ := s.CreateRefreshToken(context.Background(), u.ID, SessionOptions{TTL: time.Hour})
+	s.CreateRefreshToken(context.Background(), u.ID, SessionOptions{TTL: time.Hour})
 
 	n, err := s.RevokeOtherSessions(context.Background(), u.ID, tok1)
 	if err != nil {
@@ -235,8 +235,8 @@ func TestRevokeAllSessions(t *testing.T) {
 	s.Bootstrap(context.Background(), "admin", "x")
 	u, _ := s.VerifyPassword(context.Background(), "admin", "x")
 
-	s.CreateRefreshToken(context.Background(), u.ID, time.Hour, false, "", "")
-	s.CreateRefreshToken(context.Background(), u.ID, time.Hour, false, "", "")
+	s.CreateRefreshToken(context.Background(), u.ID, SessionOptions{TTL: time.Hour})
+	s.CreateRefreshToken(context.Background(), u.ID, SessionOptions{TTL: time.Hour})
 
 	if err := s.RevokeAllSessions(context.Background(), u.ID); err != nil {
 		t.Fatalf("RevokeAllSessions: %v", err)
@@ -252,8 +252,8 @@ func TestListSessions(t *testing.T) {
 	s.Bootstrap(context.Background(), "admin", "x")
 	u, _ := s.VerifyPassword(context.Background(), "admin", "x")
 
-	tok1, _ := s.CreateRefreshToken(context.Background(), u.ID, time.Hour, true, "", "")
-	s.CreateRefreshToken(context.Background(), u.ID, 2*time.Hour, false, "", "")
+	tok1, _ := s.CreateRefreshToken(context.Background(), u.ID, SessionOptions{TTL: time.Hour, Remember: true})
+	s.CreateRefreshToken(context.Background(), u.ID, SessionOptions{TTL: 2 * time.Hour})
 
 	sessions, err := s.ListSessions(context.Background(), u.ID, tok1)
 	if err != nil {

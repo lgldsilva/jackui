@@ -60,3 +60,39 @@ func (s *Store) CreateUserWithInvite(ctx context.Context, invite, username, emai
 	}
 	return id, tx.Commit()
 }
+
+var ErrResetInvalid = errors.New("invalid or expired reset token")
+
+func (s *Store) ResetPassword(ctx context.Context, plain, password string) error {
+	// Hash before taking locks or spending the link.
+	hash, err := hashCredential(ctx, password)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	token, err := consumeToken(ctx, tx, plain, TokenResetPassword)
+	switch err {
+	case errInvalidToken, errExpiredToken, errUsedToken:
+		return ErrResetInvalid
+	case nil:
+		if token.UserID <= 0 {
+			return ErrResetInvalid
+		}
+	default:
+		return err
+	}
+	if err := setPasswordHash(ctx, tx, token.UserID, hash); err != nil {
+		return err
+	}
+	if err := revokeAllSessions(ctx, tx, token.UserID); err != nil {
+		return err
+	}
+	if err := revokeAllDeviceKeys(ctx, tx, token.UserID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

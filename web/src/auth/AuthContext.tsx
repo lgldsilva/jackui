@@ -90,8 +90,12 @@ async function readAuthConfig(
 
 type MeResult = { ok: true; data: AuthUser } | { ok: false; err: unknown }
 
-async function restoreUser(result: MeResult, epoch: string): Promise<AuthUser | null> {
+type RestoredUser = AuthUser | 'unavailable' | null
+
+async function restoreUser(result: MeResult, epoch: string): Promise<RestoredUser> {
   if (result.ok) return result.data
+  // The GET already retried. Rotating the cookie cannot repair an unavailable account lookup.
+  if (httpStatusOf(result.err) === 503) return 'unavailable'
   return bootstrapMeAfterFailure(result.err, epoch)
 }
 
@@ -101,7 +105,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
   const [enabled, setEnabled] = useState(true) // assume enabled until config arrives
   const [chatEnabled, setChatEnabled] = useState(false)
   const { t } = useTranslation()
-  const [configFailed, setConfigFailed] = useState(false)
+  const [failure, setFailure] = useState<'config' | 'account' | null>(null)
   const [retryConfig, setRetryConfig] = useState(0)
   const [sessionVersion, setSessionVersion] = useState(0)
 
@@ -128,39 +132,28 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
       (res) => res,
       async (error) => {
         const original = error.config as ScopedRequestConfig | undefined
-        // Don't try to refresh when the refresh call ITSELF 401s — that would
-        // recurse into another refresh (request storm). Let it fall through to
-        // logout instead.
-        if (isStaleSessionRequest(original)) throw error
-        const isRefreshCall = typeof original?.url === 'string' && original.url.includes('/auth/refresh')
-        // Best-effort session-lifecycle / auth-transition calls (marked
-        // skipAuthRefresh) must NOT re-enter the refresh path: logout() or a
-        // 401 from login/passkey/OAuth inside the auth cookie lock would
-        // recurse or deadlock on the exclusive lock.
-        if (shouldAttemptRefresh({
+        if (!original || isStaleSessionRequest(original)) throw error
+        // Re-entering refresh under the auth cookie lock would deadlock.
+        if (!shouldAttemptRefresh({
           status: error.response?.status,
-          retried: !!original?._retry,
-          isRefreshCall,
-          skipAuthRefresh: !!original?.skipAuthRefresh,
-        })) {
-          if (!original) throw error
-          original._retry = true
-          try {
-            await refreshTokens()
-            if (isStaleSessionRequest(original)) throw error
-            const access = load<string>(ACCESS_KEY, '')
-            original.headers.Authorization = `Bearer ${access}`
-            return await api(original)
-          } catch (refreshErr) {
-            // Only log out on a GENUINE auth rejection. A transient refresh
-            // failure (backend down during a deploy, network blip) must NOT drop
-            // the session — that was forcing a re-login on every deploy.
-            if ((refreshAuthFailed(refreshErr) || isAuthRejection(httpStatusOf(refreshErr))) && !isStaleSessionRequest(original)) {
-              await logoutIfEpoch(original.sessionEpoch)
-            }
-          }
+          retried: !!original._retry,
+          isRefreshCall: !!original.url?.includes('/auth/refresh'),
+          skipAuthRefresh: !!original.skipAuthRefresh,
+        })) throw error
+
+        original._retry = true
+        try {
+          await refreshTokens()
+          if (isStaleSessionRequest(original)) throw error
+          const access = load<string>(ACCESS_KEY, '')
+          original.headers.Authorization = `Bearer ${access}`
+          return await api(original)
+        } catch (refreshErr) {
+          if (httpStatusOf(refreshErr) === 503) throw refreshErr
+          const rejected = refreshAuthFailed(refreshErr) || isAuthRejection(httpStatusOf(refreshErr))
+          if (rejected && !isStaleSessionRequest(original)) await logoutIfEpoch(original.sessionEpoch)
+          throw error
         }
-        throw error
       },
     )
     return () => api.interceptors.response.eject(respInt)
@@ -179,6 +172,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
       setRevealHidden(false)
       invalidateSWR()
       setUser(null)
+      setFailure(previous => previous === 'account' ? null : previous)
       setSessionVersion((v) => v + 1)
       const access = load<string>(ACCESS_KEY, '')
       setIncomingSession(access ? getActiveTabEpoch() : null)
@@ -197,8 +191,8 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
             setSessionVersion((v) => v + 1)
           }
         })
-        .catch(() => {
-          if (active && isSessionEpochCurrent(syncEpoch) && !load<string>(ACCESS_KEY, '')) setUser(null)
+        .catch((err: unknown) => {
+          if (active && isSessionEpochCurrent(syncEpoch) && httpStatusOf(err) === 503) setFailure('account')
         })
         .finally(() => {
           if (active && isSessionEpochCurrent(syncEpoch)) setLoading(false)
@@ -233,7 +227,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
         // unreachable or malformed answer keeps everything closed behind a retry.
         setEnabled(true)
         setChatEnabled(false)
-        setConfigFailed(true)
+        setFailure('config')
         setLoading(false)
         return
       }
@@ -241,9 +235,13 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
       setChatEnabled(cfg.chatEnabled)
       if (cfg.enabled && mePromise) {
         const restored = await restoreUser(await mePromise, restoreEpoch)
+        if (!current) return
         if (restored && isSessionEpochCurrent(restoreEpoch)) {
-          claimDownloadPrefs(restored)
-          setUser(restored)
+          if (restored === 'unavailable') setFailure('account')
+          else {
+            claimDownloadPrefs(restored)
+            setUser(restored)
+          }
         }
       }
       setLoading(false)
@@ -257,7 +255,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
   // access token without a user is a session still being restored, not a sign-out.
   const userId = user?.id ?? null
   useEffect(() => {
-    if (loading || !enabled || configFailed) return
+    if (loading || !enabled || failure) return
     if (userId !== null) {
       void syncPush(userId)
       return
@@ -267,7 +265,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
     // A sign-out without network may have failed on both ends.
     globalThis.addEventListener('online', releaseLeftover)
     return () => globalThis.removeEventListener('online', releaseLeftover)
-  }, [userId, loading, enabled, configFailed])
+  }, [userId, loading, enabled, failure])
 
   const commitSession = useCallback((access: string, nextUser: AuthUser) => {
     save(ACCESS_KEY, access)
@@ -368,7 +366,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
     refreshAuthConfig,
   }), [user, loading, enabled, chatEnabled, login, loginWithPasskey, loginWithOAuth, completeOAuthLogin, logout, refresh, refreshAuthConfig])
 
-  if (configFailed) {
+  if (failure) {
     return (
       <main id="main-content" className="min-h-screen grid place-content-center p-6">
         <section role="alert" className="card max-w-sm space-y-4">
@@ -376,7 +374,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
           <p className="text-text-secondary">{t('auth.unavailable')}</p>
           <button type="button" className="btn-primary" onClick={() => {
             setLoading(true)
-            setConfigFailed(false)
+            setFailure(null)
             setRetryConfig(n => n + 1)
           }}>{t('common.retry')}</button>
         </section>
@@ -461,7 +459,7 @@ async function clearTokensIfEpoch(expectedEpoch: string): Promise<void> {
   })
 }
 
-async function bootstrapMeAfterFailure(meErr: unknown, restoreEpoch: string): Promise<AuthUser | null> {
+async function bootstrapMeAfterFailure(meErr: unknown, restoreEpoch: string): Promise<RestoredUser> {
   if (!shouldBootstrapRefresh(meErr)) {
     if (refreshAuthFailed(meErr)) await clearTokensIfEpoch(restoreEpoch)
     return null
@@ -475,6 +473,7 @@ async function bootstrapMeAfterFailure(meErr: unknown, restoreEpoch: string): Pr
     // Only drop the session on a genuine auth rejection. On a transient
     // failure (backend mid-deploy) keep the tokens so a retry/reload
     // recovers instead of forcing a re-login.
+    if (httpStatusOf(e) === 503) return 'unavailable'
     if (refreshAuthFailed(e)) await clearTokensIfEpoch(restoreEpoch)
     return null
   }

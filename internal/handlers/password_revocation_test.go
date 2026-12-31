@@ -18,7 +18,7 @@ import (
 func compromisedAccount(t *testing.T, store *auth.Store) (user *auth.User, refresh, deviceKey string) {
 	t.Helper()
 	user = createTestUser(t, store, "victim", "oldpass1")
-	refresh, err := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, false, "attacker", "6.6.6.6")
+	refresh, err := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour, UserAgent: "attacker", IP: "6.6.6.6"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestReset_RevokesSessionsAndDeviceKeys(t *testing.T) {
 func TestChangePassword_RevokesDeviceKeysKeepsOwnSession(t *testing.T) {
 	store := newAuthStore(t)
 	user, _, deviceKey := compromisedAccount(t, store)
-	own, err := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, false, "this device", "10.0.0.1")
+	own, err := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour, UserAgent: "this device", IP: "10.0.0.1"})
 	if err != nil {
 		t.Fatal(err)
 	}

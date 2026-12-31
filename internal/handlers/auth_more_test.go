@@ -226,7 +226,7 @@ func TestIssueTokens(t *testing.T) {
 	user := createTestUser(t, store, "testuser", "pass")
 	tm := auth.NewTokenManager([]byte("test-secret-key-32-bytes-long!!"), 15*time.Minute)
 
-	resp, err := issueTokens(context.Background(), store, tm, user, false, "", "")
+	resp, err := store.IssueTokens(t.Context(), tm, user, auth.SessionOptions{Remember: false})
 	if err != nil {
 		t.Fatalf("issueTokens failed: %v", err)
 	}
@@ -250,7 +250,7 @@ func TestIssueTokens_Remember(t *testing.T) {
 	user := createTestUser(t, store, "testuser", "pass")
 	tm := auth.NewTokenManager([]byte("test-secret-key-32-bytes-long!!"), 15*time.Minute)
 
-	resp, err := issueTokens(context.Background(), store, tm, user, true, "", "")
+	resp, err := store.IssueTokens(t.Context(), tm, user, auth.SessionOptions{Remember: true})
 	if err != nil {
 		t.Fatalf("issueTokens failed: %v", err)
 	}
@@ -283,7 +283,7 @@ func TestRefresh_Valid(t *testing.T) {
 	store := newAuthStore(t)
 	user := createTestUser(t, store, "testuser", "pass")
 	tm := auth.NewTokenManager([]byte("test-secret-key-32-bytes-long!!"), 15*time.Minute)
-	refresh, err := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, false, "", "")
+	refresh, err := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,7 +441,7 @@ func TestListSessions_WithBody(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	store := newAuthStore(t)
 	createTestUser(t, store, "testuser", "pass")
-	refresh, err := store.CreateRefreshToken(context.Background(), 1, time.Hour, false, "", "")
+	refresh, err := store.CreateRefreshToken(context.Background(), 1, auth.SessionOptions{TTL: time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -700,7 +700,7 @@ func TestRefresh_InactiveAccount(t *testing.T) {
 	user := createTestUser(t, store, "testuser", "pass")
 	store.SetStatus(context.Background(), user.ID, auth.StatusDisabled)
 	tm := auth.NewTokenManager([]byte("test-secret-key-32-bytes-long!!"), 15*time.Minute)
-	refresh, _ := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, false, "", "")
+	refresh, _ := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour})
 
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
@@ -742,7 +742,7 @@ func TestLogout_WithRefresh(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	store := newAuthStore(t)
 	user := createTestUser(t, store, "testuser", "pass")
-	refresh, _ := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, false, "", "")
+	refresh, _ := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour})
 
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
@@ -908,7 +908,7 @@ func TestVerifyMFA_InvalidCodeLockout(t *testing.T) {
 	user.MfaEnabled = true
 	lockout := auth.NewLockout(3, time.Minute)
 
-	result := verifyMFA(c, store, lockout, user, "wrongcode")
+	result := loginReq{Totp: "wrongcode"}.verifyMFA(c, store, lockout, user)
 	if result {
 		t.Error("expected false for invalid MFA code")
 	}

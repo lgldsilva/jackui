@@ -11,7 +11,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/lgldsilva/jackui/internal/auth"
-	"github.com/lgldsilva/jackui/internal/dbutil"
 	"github.com/lgldsilva/jackui/internal/handlers/httpshared"
 )
 
@@ -20,15 +19,8 @@ const (
 	errNotAuthenticated   = "not authenticated"
 )
 
-const (
-	refreshTTLNormal   = 24 * time.Hour      // session-ish — sliding 1 day window
-	refreshTTLRemember = 30 * 24 * time.Hour // "lembrar de mim" — sliding 30 days window (eternal as long as user opens app)
-	// refreshGrace tolerates concurrent refreshes of the same token (multi-tab, or
-	// the burst of retried requests when the backend returns from a deploy): a token
-	// rotated within this window reissues a fresh pair instead of revoking the whole
-	// session family. Real reuse (a replay after the window) still revokes.
-	refreshGrace = 30 * time.Second
-)
+// Concurrent tabs may both present the same cookie.
+const refreshGrace = 30 * time.Second
 
 type loginReq struct {
 	Username string `json:"username"`
@@ -37,11 +29,10 @@ type loginReq struct {
 	Totp     string `json:"totp"` // 2nd factor when the account has MFA enabled
 }
 
-type tokenResp struct {
-	Access    string     `json:"access"`
-	Refresh   string     `json:"refresh"`
-	ExpiresAt time.Time  `json:"expiresAt"`
-	User      *auth.User `json:"user"`
+type tokenResp = auth.TokenPair
+
+func sessionOptions(c *gin.Context, remember bool) auth.SessionOptions {
+	return auth.SessionOptions{Remember: remember, UserAgent: c.Request.UserAgent(), IP: c.ClientIP()}
 }
 
 func Login(store *auth.Store, tm *auth.TokenManager, lockout *auth.Lockout) gin.HandlerFunc {
@@ -54,26 +45,50 @@ func Login(store *auth.Store, tm *auth.TokenManager, lockout *auth.Lockout) gin.
 		if respondIfLocked(c, lockout, req.Username) {
 			return
 		}
-		user, err := store.VerifyPassword(c.Request.Context(), req.Username, req.Password)
-		if err != nil {
+		// A disconnected client must still be charged for a bad guess.
+		ctx, cancel := httpshared.DetachedCtx(c.Request.Context())
+		defer cancel()
+		user, err := store.VerifyPassword(ctx, req.Username, req.Password)
+		if errors.Is(err, auth.ErrInvalidCredentials) {
 			lockout.Fail(req.Username)
-			httpshared.RespondError(c, http.StatusUnauthorized, err)
+			httpshared.RespondError(c, http.StatusUnauthorized, auth.ErrInvalidCredentials)
+			return
+		}
+		if err != nil {
+			authUnavailable(c)
 			return
 		}
 		if respondIfInactive(c, user.Status) {
 			return
 		}
-		if !verifyMFA(c, store, lockout, user, req.Totp) {
+		if !req.verifyMFA(c, store, lockout, user) {
+			return
+		}
+		resp, err := store.IssueTokens(c.Request.Context(), tm, user, sessionOptions(c, req.Remember))
+		if err != nil {
+			authUnavailable(c)
 			return
 		}
 		lockout.Reset(req.Username)
-		resp, err := issueTokens(c.Request.Context(), store, tm, user, req.Remember, c.Request.UserAgent(), c.ClientIP())
-		if err != nil {
-			httpshared.RespondErrorMessage(c, http.StatusInternalServerError, errTokenSigningFailed)
-			return
-		}
 		writeTokens(c, resp, req.Remember)
 	}
+}
+
+func authUnavailable(c *gin.Context) {
+	httpshared.RespondErrorMessage(c, http.StatusServiceUnavailable, "authentication temporarily unavailable")
+}
+
+func accountForClaims(ctx context.Context, c *gin.Context, store *auth.Store, id int) *auth.User {
+	user, err := store.GetUserByID(ctx, id)
+	if errors.Is(err, auth.ErrUserNotFound) {
+		httpshared.RespondError(c, http.StatusUnauthorized, auth.ErrUserNotFound)
+		return nil
+	}
+	if err != nil {
+		authUnavailable(c)
+		return nil
+	}
+	return user
 }
 
 func respondIfLocked(c *gin.Context, lockout *auth.Lockout, username string) bool {
@@ -87,7 +102,7 @@ func respondIfLocked(c *gin.Context, lockout *auth.Lockout, username string) boo
 }
 
 // respondIfInactive is the login/passkey/device-session/OAuth responder
-// (refresh and media tokens use rejectInactiveAccount). It fails closed: only
+// (refresh and media tokens revoke inactive sessions). It fails closed: only
 // StatusActive (and the legacy empty status, see auth.StatusLegacyActive)
 // passes; pending gets its own 403, anything else — disabled or an unknown
 // status — the disabled 403.
@@ -108,18 +123,22 @@ func respondIfInactive(c *gin.Context, status auth.Status) bool {
 	return true
 }
 
-func verifyMFA(c *gin.Context, store *auth.Store, lockout *auth.Lockout, user *auth.User, totp string) bool {
+func (req loginReq) verifyMFA(c *gin.Context, store *auth.Store, lockout *auth.Lockout, user *auth.User) bool {
 	if !user.MfaEnabled {
 		return true
 	}
-	if totp == "" {
+	if req.Totp == "" {
 		httpshared.RespondErrorMessageFields(c, http.StatusUnauthorized, "MFA code required", gin.H{"mfaRequired": true})
 		return false
 	}
-	secret, _, _ := store.GetTOTPSecret(c.Request.Context(), user.ID)
-	// ValidateTOTPForUser (not plain ValidateTOTP) records the matched step so
-	// the same code can't be replayed within its ±1 window.
-	if store.ValidateTOTPForUser(user.ID, secret, totp) || store.ConsumeBackupCode(c.Request.Context(), user.ID, totp) {
+	ctx, cancel := httpshared.DetachedCtx(c.Request.Context())
+	defer cancel()
+	ok, err := store.VerifyLoginMFA(ctx, user.ID, req.Totp)
+	if err != nil {
+		authUnavailable(c)
+		return false
+	}
+	if ok {
 		return true
 	}
 	lockout.Fail(user.Username)
@@ -127,133 +146,37 @@ func verifyMFA(c *gin.Context, store *auth.Store, lockout *auth.Lockout, user *a
 	return false
 }
 
-func issueTokens(ctx context.Context, store *auth.Store, tm *auth.TokenManager, user *auth.User, remember bool, userAgent, ip string) (tokenResp, error) {
-	access, exp, err := tm.SignAccess(user)
-	if err != nil {
-		return tokenResp{}, err
-	}
-	ttl := refreshTTLNormal
-	if remember {
-		ttl = refreshTTLRemember
-	}
-	refresh, err := store.CreateRefreshToken(ctx, user.ID, ttl, remember, userAgent, ip)
-	if err != nil {
-		return tokenResp{}, err
-	}
-	return tokenResp{Access: access, Refresh: refresh, ExpiresAt: exp, User: user}, nil
-}
-
-// Refresh handles POST /api/auth/refresh — body: {refresh}
-// Rolling rotation: the old refresh is consumed and a fresh pair is issued.
 func Refresh(store *auth.Store, tm *auth.TokenManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var req struct {
+		var body struct {
 			Refresh string `json:"refresh"`
 		}
-		if err := c.ShouldBindJSON(&req); err != nil {
-			req.Refresh = ""
+		if err := c.ShouldBindJSON(&body); err != nil || body.Refresh == "" {
+			body.Refresh = refreshFromCookie(c)
 		}
-		// The web sends no body refresh anymore — it relies on the httpOnly
-		// cookie (issue #201). Native clients keep the body token.
-		if req.Refresh == "" {
-			req.Refresh = refreshFromCookie(c)
-		}
-		if req.Refresh == "" {
+		if body.Refresh == "" {
 			httpshared.RespondErrorMessage(c, http.StatusBadRequest, "refresh token required")
 			return
 		}
-		// Rotation is consume-old then issue-new across two statements, and the
-		// reuse/inactive branches revoke sessions. Cancelling halfway would burn
-		// the presented token without a replacement (the retry past the grace
-		// window then reads as theft and revokes every session) or skip a
-		// revocation, so the whole sequence runs detached from the client.
+		// Disconnecting must not cancel a replay revocation.
 		ctx, cancel := httpshared.DetachedCtx(c.Request.Context())
 		defer cancel()
-		// Atomic rotation with a grace window: distinguishes a benign concurrent
-		// refresh (reissue) from a real replay of a long-rotated token (revoke).
-		user, remember, outcome, err := store.RotateRefreshToken(ctx, req.Refresh, refreshGrace)
-		if dbutil.IsReadOnlyErr(err) {
-			refreshReadOnly(ctx, c, store, tm, req.Refresh)
-			return
-		}
+		req := auth.RefreshRequest{Token: body.Refresh, Grace: refreshGrace, UserAgent: c.Request.UserAgent(), IP: c.ClientIP()}
+		result, err := store.RotateRefreshToken(ctx, req, tm)
 		if err != nil {
-			httpshared.RespondError(c, http.StatusInternalServerError, err)
+			httpshared.RespondErrorMessage(c, http.StatusInternalServerError, "session refresh failed")
 			return
 		}
-		if !refreshOutcomeOK(ctx, c, store, user, outcome) {
+		if result.Outcome == auth.RefreshInvalid || result.Outcome == auth.RefreshReuse {
+			httpshared.RespondErrorMessage(c, http.StatusUnauthorized, "invalid refresh token")
 			return
 		}
-		resp, err := issueTokenPair(ctx, store, tm, user, remember, c.Request.UserAgent(), c.ClientIP())
-		if dbutil.IsReadOnlyErr(err) {
-			// Grace reissue skipped the UPDATE, so the read-only error only
-			// surfaces when inserting the new pair.
-			refreshReadOnly(ctx, c, store, tm, req.Refresh)
+		if !result.Pair.User.Active() {
+			respondInactiveAccount(ctx, c, result.Pair.User.Status)
 			return
 		}
-		if err != nil {
-			httpshared.RespondError(c, http.StatusInternalServerError, err)
-			return
-		}
-		writeTokens(c, resp, remember)
+		writeTokens(c, result.Pair, result.Remember)
 	}
-}
-
-// refreshReadOnly serves /refresh while the database is a read-only standby
-// (degraded edge): validate without consuming, sign a new access token and hand
-// back the SAME refresh token. Reuse detection still rejects, but cannot revoke
-// until the primary is back.
-func refreshReadOnly(ctx context.Context, c *gin.Context, store *auth.Store, tm *auth.TokenManager, refresh string) {
-	user, remember, outcome, err := store.PeekRefreshToken(ctx, refresh, refreshGrace)
-	if err != nil {
-		httpshared.RespondError(c, http.StatusServiceUnavailable, err)
-		return
-	}
-	if !refreshOutcomeOK(ctx, c, store, user, outcome) {
-		return
-	}
-	access, exp, err := tm.SignAccess(user)
-	if err != nil {
-		httpshared.RespondErrorMessage(c, http.StatusInternalServerError, errTokenSigningFailed)
-		return
-	}
-	writeTokens(c, tokenResp{Access: access, Refresh: refresh, ExpiresAt: exp, User: user}, remember)
-}
-
-// refreshOutcomeOK writes the error response for a failed rotation and returns false.
-// true means the caller may issue a new token pair.
-func refreshOutcomeOK(ctx context.Context, c *gin.Context, store *auth.Store, user *auth.User, outcome auth.RefreshOutcome) bool {
-	switch outcome {
-	case auth.RefreshInvalid:
-		httpshared.RespondErrorMessage(c, http.StatusUnauthorized, "invalid refresh token")
-		return false
-	case auth.RefreshReuse:
-		// Rotated token replayed after the grace → treat as theft: revoke all.
-		_ = store.RevokeAllSessions(ctx, user.ID)
-		httpshared.RespondErrorMessage(c, http.StatusUnauthorized, "invalid refresh token")
-		return false
-	}
-	// Disabled/pending accounts must not keep renewing access.
-	if rejectInactiveAccount(ctx, c, store, user) {
-		return false
-	}
-	return true
-}
-
-// issueTokenPair signs a fresh access token and sliding-window refresh token.
-func issueTokenPair(ctx context.Context, store *auth.Store, tm *auth.TokenManager, user *auth.User, remember bool, ua, ip string) (tokenResp, error) {
-	access, exp, err := tm.SignAccess(user)
-	if err != nil {
-		return tokenResp{}, errors.New(errTokenSigningFailed)
-	}
-	ttl := refreshTTLNormal
-	if remember {
-		ttl = refreshTTLRemember
-	}
-	newRefresh, err := store.CreateRefreshToken(ctx, user.ID, ttl, remember, ua, ip)
-	if err != nil {
-		return tokenResp{}, err
-	}
-	return tokenResp{Access: access, Refresh: newRefresh, ExpiresAt: exp, User: user}, nil
 }
 
 // MediaToken handles POST /api/auth/media-token — emits a long-lived JWT
@@ -275,9 +198,8 @@ func MediaToken(store *auth.Store, tm *auth.TokenManager) gin.HandlerFunc {
 			httpshared.RespondErrorMessage(c, http.StatusUnauthorized, errNotAuthenticated)
 			return
 		}
-		user, err := store.GetUserByID(ctx, claims.UserID)
-		if err != nil || user == nil {
-			httpshared.RespondErrorMessage(c, http.StatusUnauthorized, "user not found")
+		user := accountForClaims(ctx, c, store, claims.UserID)
+		if user == nil {
 			return
 		}
 		if rejectInactiveAccount(ctx, c, store, user) {
@@ -520,9 +442,8 @@ func Me(store *auth.Store) gin.HandlerFunc {
 			httpshared.RespondErrorMessage(c, http.StatusUnauthorized, errNotAuthenticated)
 			return
 		}
-		user, err := store.GetUserByID(c.Request.Context(), claims.UserID)
-		if err != nil {
-			httpshared.RespondError(c, http.StatusUnauthorized, err)
+		user := accountForClaims(c.Request.Context(), c, store, claims.UserID)
+		if user == nil {
 			return
 		}
 		c.JSON(http.StatusOK, user)

@@ -211,16 +211,32 @@ func replaceBackupCodes(ctx context.Context, q dbQuerier, userID, n int) ([]stri
 // ConsumeBackupCode validates a code for a user and marks it used (single-use).
 // Returns true on a successful redemption.
 func (s *Store) ConsumeBackupCode(ctx context.Context, userID int, code string) bool {
+	ok, _ := s.consumeBackupCode(ctx, userID, code)
+	return ok
+}
+
+func (s *Store) VerifyLoginMFA(ctx context.Context, userID int, code string) (bool, error) {
+	secret, _, err := s.GetTOTPSecret(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	if s.ValidateTOTPForUser(userID, secret, code) {
+		return true, nil
+	}
+	return s.consumeBackupCode(ctx, userID, code)
+}
+
+func (s *Store) consumeBackupCode(ctx context.Context, userID int, code string) (bool, error) {
 	hash := sha256Hex(normalizeBackupCode(code))
 	res, err := s.db.ExecContext(ctx,
 		"UPDATE mfa_backup_codes SET used_at = CURRENT_TIMESTAMP WHERE code_hash = ? AND user_id = ? AND used_at IS NULL",
 		hash, userID,
 	)
 	if err != nil {
-		return false
+		return false, err
 	}
-	n, _ := res.RowsAffected()
-	return n > 0
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 // CountBackupCodes returns how many unused backup codes a user has left.

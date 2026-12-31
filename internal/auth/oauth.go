@@ -127,8 +127,24 @@ func (f *OAuthFlowStore) NewState(remember bool) (state, verifier string, err er
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.states[state] = oauthState{Verifier: verifier, Remember: remember, Expires: time.Now().Add(stateTTL)}
+	now := time.Now()
+	f.sweepExpiredLocked(now)
+	f.states[state] = oauthState{Verifier: verifier, Remember: remember, Expires: now.Add(stateTTL)}
 	return state, verifier, nil
+}
+
+// Abandoned logins never reach the single-use callbacks.
+func (f *OAuthFlowStore) sweepExpiredLocked(now time.Time) {
+	for key, state := range f.states {
+		if !now.Before(state.Expires) {
+			delete(f.states, key)
+		}
+	}
+	for key, pending := range f.pending {
+		if !now.Before(pending.Expires) {
+			delete(f.pending, key)
+		}
+	}
 }
 
 // ConsumeState validates and removes a state (single-use), returning the PKCE
@@ -157,7 +173,9 @@ func (f *OAuthFlowStore) SavePending(userID int, remember bool) (code string, er
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.pending[code] = oauthPending{UserID: userID, Remember: remember, Expires: time.Now().Add(pendingTTL)}
+	now := time.Now()
+	f.sweepExpiredLocked(now)
+	f.pending[code] = oauthPending{UserID: userID, Remember: remember, Expires: now.Add(pendingTTL)}
 	return code, nil
 }
 

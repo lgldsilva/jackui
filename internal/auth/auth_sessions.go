@@ -20,23 +20,32 @@ import (
 
 // ─── Refresh tokens ────────────────────────────────────────────────────────
 
-// CreateRefreshToken generates a fresh random token, stores its hash, returns the plain string.
-// `remember` controls TTL behavior on refresh: when true, every successful refresh re-extends
-// the expiration by 30 days from now (sliding window — only logs out after 30d of inactivity).
-// userAgent/ip identify the creating device so sessions are recognizable in the UI.
-func (s *Store) CreateRefreshToken(ctx context.Context, userID int, ttl time.Duration, remember bool, userAgent, ip string) (string, error) {
+type SessionOptions struct {
+	TTL           time.Duration
+	Remember      bool
+	UserAgent, IP string
+}
+
+func (s *Store) CreateRefreshToken(ctx context.Context, userID int, opts SessionOptions) (string, error) {
+	return insertRefreshToken(ctx, s.db, userID, opts)
+}
+
+func insertRefreshToken(ctx context.Context, q dbQuerier, userID int, opts SessionOptions) (string, error) {
+	if opts.TTL == 0 {
+		opts.TTL = RefreshTTL(opts.Remember)
+	}
 	plain, err := randomToken(32)
 	if err != nil {
 		return "", err
 	}
 	hash := sha256Hex(plain)
 	rem := 0
-	if remember {
+	if opts.Remember {
 		rem = 1
 	}
-	_, err = s.db.ExecContext(ctx,
+	_, err = q.ExecContext(ctx,
 		"INSERT INTO refresh_tokens(token_hash, user_id, expires_at, remember_me, user_agent, ip) VALUES(?, ?, ?, ?, ?, ?)",
-		hash, userID, time.Now().Add(ttl).UTC(), rem, userAgent, ip,
+		hash, userID, time.Now().Add(opts.TTL).UTC(), rem, opts.UserAgent, opts.IP,
 	)
 	if err != nil {
 		return "", err
@@ -77,84 +86,6 @@ const (
 	RefreshGraceReissue                       // recently consumed by a concurrent refresh — reissue, don't revoke
 	RefreshReuse                              // consumed long ago and presented again — treat as theft
 )
-
-// RotateRefreshToken atomically decides what to do with a presented refresh
-// token, replacing the validate-then-consume sequence in the handler:
-//
-//   - Invalid: unknown/expired token → reject (no revoke).
-//   - Rotated: the token was active and THIS call consumed it → issue a fresh pair.
-//   - GraceReissue: the token was consumed within `grace` (a concurrent refresh
-//     from another tab, or the request burst when the backend returns from a
-//     deploy) → issue a fresh pair WITHOUT revoking. This is what stops the
-//     re-login-after-deploy: the loser of a concurrent rotation no longer nukes
-//     the whole session family.
-//   - Reuse: the token was consumed BEFORE the grace window → a real replay of a
-//     rotated (possibly stolen) token → caller revokes all sessions.
-//
-// Returns the owning user + remember flag for the issue-tokens outcomes.
-func (s *Store) RotateRefreshToken(ctx context.Context, plain string, grace time.Duration) (*User, bool, RefreshOutcome, error) {
-	u, remember, outcome, active, err := s.lookupRefreshToken(ctx, plain, grace)
-	if err != nil || !active {
-		return u, remember, outcome, err
-	}
-	// Active token: try to consume it. We may lose to a concurrent refresh that
-	// flipped consumed_at first — that's a benign grace reissue, not reuse.
-	res, err := s.db.ExecContext(ctx,
-		"UPDATE refresh_tokens SET consumed_at = ? WHERE token_hash = ? AND consumed_at IS NULL",
-		time.Now().UTC(), sha256Hex(plain),
-	)
-	if err != nil {
-		return nil, false, RefreshInvalid, err
-	}
-	if n, _ := res.RowsAffected(); n == 1 {
-		return u, remember, RefreshRotated, nil
-	}
-	return u, remember, RefreshGraceReissue, nil
-}
-
-// PeekRefreshToken validates a refresh token WITHOUT consuming it. Only for an
-// edge whose database is a read-only standby (primary unreachable): rotation
-// cannot write there, so the caller reissues an access token and hands the same
-// refresh token back; normal rotation resumes once the primary is back.
-func (s *Store) PeekRefreshToken(ctx context.Context, plain string, grace time.Duration) (*User, bool, RefreshOutcome, error) {
-	u, remember, outcome, active, err := s.lookupRefreshToken(ctx, plain, grace)
-	if err == nil && active {
-		outcome = RefreshRotated
-	}
-	return u, remember, outcome, err
-}
-
-// lookupRefreshToken is the read-only half of rotation. active=true means the
-// token is valid and not yet consumed (outcome is then meaningless).
-func (s *Store) lookupRefreshToken(ctx context.Context, plain string, grace time.Duration) (*User, bool, RefreshOutcome, bool, error) {
-	var userID, remember int
-	var exp time.Time
-	var consumed sql.NullTime
-	err := s.db.QueryRowContext(ctx,
-		"SELECT user_id, expires_at, remember_me, consumed_at FROM refresh_tokens WHERE token_hash = ?",
-		sha256Hex(plain),
-	).Scan(&userID, &exp, &remember, &consumed)
-	if err == sql.ErrNoRows {
-		return nil, false, RefreshInvalid, false, nil
-	}
-	if err != nil {
-		return nil, false, RefreshInvalid, false, err
-	}
-	if time.Now().UTC().After(exp) {
-		return nil, false, RefreshInvalid, false, nil
-	}
-	u, err := s.GetUserByID(ctx, userID)
-	if err != nil {
-		return nil, false, RefreshInvalid, false, err
-	}
-	if !consumed.Valid {
-		return u, remember == 1, RefreshInvalid, true, nil
-	}
-	if time.Since(consumed.Time) <= grace {
-		return u, remember == 1, RefreshGraceReissue, false, nil
-	}
-	return u, remember == 1, RefreshReuse, false, nil
-}
 
 // ConsumeRefreshToken deletes a refresh token (use on logout, or rolling rotation).
 func (s *Store) ConsumeRefreshToken(ctx context.Context, plain string) error {
@@ -260,7 +191,11 @@ func (s *Store) RevokeOtherSessions(ctx context.Context, userID int, currentPlai
 // RevokeAllSessions deletes every session for a user (used when an admin disables
 // the account so existing logins can't keep refreshing).
 func (s *Store) RevokeAllSessions(ctx context.Context, userID int) error {
-	_, err := s.db.ExecContext(ctx, "DELETE FROM refresh_tokens WHERE user_id = ?", userID)
+	return revokeAllSessions(ctx, s.db, userID)
+}
+
+func revokeAllSessions(ctx context.Context, q dbQuerier, userID int) error {
+	_, err := q.ExecContext(ctx, "DELETE FROM refresh_tokens WHERE user_id = ?", userID)
 	return err
 }
 

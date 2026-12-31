@@ -2516,6 +2516,7 @@
   },
   "login": {
     "invalid_code": "Invalid code, try again.",
+    "unavailable": "Sign-in is temporarily unavailable. Please try again shortly.",
     "login_failed": "Login failed",
     "passkey_need_user": "Enter your username to sign in with a passkey.",
     "passkey_cancelled": "Passkey authentication cancelled.",
@@ -2569,6 +2570,7 @@
     "send_link": "Send link",
     "back": "Back",
     "min_6_chars": "Minimum 6 characters.",
+    "max_password_bytes": "Passwords can be up to 72 bytes. Some characters use more than one byte.",
     "passwords_no_match": "Passwords don't match.",
     "reset_failed": "Reset failed.",
     "reset_done_title": "Password reset",
@@ -2579,7 +2581,7 @@
     "confirm_password": "Confirm new password",
     "reset_button": "Reset",
     "unavailable_title": "Can't reach the server",
-    "unavailable": "Sign-in settings could not be loaded. Nothing was opened without authentication. Check the connection and try again."
+    "unavailable": "We couldn’t verify access to your account. Nothing was opened without authentication. Check the connection and try again."
   },
   "playlists": {
     "title": "Playlists",

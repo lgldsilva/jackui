@@ -228,7 +228,7 @@ func (h *GoogleOAuthHandlers) Exchange() gin.HandlerFunc {
 		// Single-use: consumed only on the success path — a wrong TOTP code can
 		// be retried while the pending code is still alive.
 		h.flow.ConsumePending(req.Code)
-		resp, err := issueTokens(c.Request.Context(), h.store, h.tm, user, remember, c.Request.UserAgent(), c.ClientIP())
+		resp, err := h.store.IssueTokens(c.Request.Context(), h.tm, user, sessionOptions(c, remember))
 		if err != nil {
 			httpshared.RespondErrorMessage(c, http.StatusInternalServerError, errTokenSigningFailed)
 			return

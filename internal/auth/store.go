@@ -134,14 +134,21 @@ func (s *Store) ChangePassword(ctx context.Context, userID int, current, new str
 	return s.SetPassword(ctx, userID, new)
 }
 
-// SetPassword overwrites a user's password hash (used by ChangePassword + reset).
+// SetPassword overwrites a user's password hash.
 func (s *Store) SetPassword(ctx context.Context, userID int, password string) error {
 	h, err := hashCredential(ctx, password)
 	if err != nil {
 		return fmt.Errorf(errHashPassword, err)
 	}
-	_, err = s.db.ExecContext(ctx, "UPDATE users SET password_hash = ? WHERE id = ?", string(h), userID)
-	return err
+	return setPasswordHash(ctx, s.db, userID, h)
+}
+
+func setPasswordHash(ctx context.Context, q dbQuerier, userID int, hash []byte) error {
+	res, err := q.ExecContext(ctx, "UPDATE users SET password_hash = ? WHERE id = ?", string(hash), userID)
+	if err != nil {
+		return err
+	}
+	return requireOneRow(res, ErrUserNotFound)
 }
 
 // SetStatus changes an account's lifecycle state (approve/disable/re-enable).
@@ -257,23 +264,29 @@ func (s *Store) Exists(ctx context.Context, username, email string) (bool, error
 	return n > 0, err
 }
 
+var ErrInvalidCredentials = errors.New("invalid username or password")
+
 // VerifyPassword loads a user by username and checks bcrypt against the supplied password.
 // Returns the User on match.
 func (s *Store) VerifyPassword(ctx context.Context, username, password string) (*User, error) {
 	var u User
 	var hash string
 	err := s.db.QueryRowContext(ctx,
-		"SELECT id, username, password_hash, role, email, status, email_verified, totp_enabled, ntfy_topic, created_at FROM users WHERE username = ?",
+		"SELECT id, username, password_hash, role, email, status, email_verified, totp_enabled, ntfy_topic, created_at FROM users WHERE username = ? AND id <> 0",
 		username,
 	).Scan(&u.ID, &u.Username, &hash, &u.Role, &u.Email, &u.Status, &u.EmailVerified, &u.MfaEnabled, &u.NtfyTopic, &u.CreatedAt)
 	if err == sql.ErrNoRows {
-		return nil, errors.New("invalid username or password")
+		return nil, ErrInvalidCredentials
 	}
 	if err != nil {
 		return nil, err
 	}
-	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)); err != nil {
-		return nil, errors.New("invalid username or password")
+	err = bcrypt.CompareHashAndPassword([]byte(hash), []byte(password))
+	if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
+		return nil, ErrInvalidCredentials
+	}
+	if err != nil {
+		return nil, err
 	}
 	return &u, nil
 }
@@ -303,12 +316,19 @@ func (s *Store) GetUserByUsername(ctx context.Context, username string) (*User, 
 // callers can tell a deleted user from a failing database.
 var ErrUserNotFound = errors.New("user not found")
 
-// GetUserByID is used by middleware after JWT validation to load current user state.
+func (u *User) Active() bool {
+	return u.Status == StatusActive || u.Status == StatusLegacyActive
+}
+
+const userByIDQuery = "SELECT id, username, role, email, status, email_verified, totp_enabled, ntfy_topic, created_at FROM users WHERE id = "
+
 func (s *Store) GetUserByID(ctx context.Context, id int) (*User, error) {
+	return scanUserByID(s.db.QueryRowContext(ctx, userByIDQuery+"?", id))
+}
+
+func scanUserByID(row *sql.Row) (*User, error) {
 	var u User
-	err := s.db.QueryRowContext(ctx,
-		"SELECT id, username, role, email, status, email_verified, totp_enabled, ntfy_topic, created_at FROM users WHERE id = ?", id,
-	).Scan(&u.ID, &u.Username, &u.Role, &u.Email, &u.Status, &u.EmailVerified, &u.MfaEnabled, &u.NtfyTopic, &u.CreatedAt)
+	err := row.Scan(&u.ID, &u.Username, &u.Role, &u.Email, &u.Status, &u.EmailVerified, &u.MfaEnabled, &u.NtfyTopic, &u.CreatedAt)
 	if err == sql.ErrNoRows {
 		return nil, ErrUserNotFound
 	}

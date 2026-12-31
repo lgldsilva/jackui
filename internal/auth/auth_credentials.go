@@ -11,6 +11,12 @@ import (
 	"github.com/go-webauthn/webauthn/webauthn"
 )
 
+var (
+	errInvalidToken = errors.New("invalid token")
+	errExpiredToken = errors.New("token expired")
+	errUsedToken    = errors.New("token already used")
+)
+
 // TokenInfo is the resolved payload of a consumed single-use token.
 type TokenInfo struct {
 	UserID  int    // 0 when the token isn't tied to a user (invites)
@@ -83,22 +89,18 @@ func consumeToken(ctx context.Context, q dbQuerier, plain, purpose string) (*Tok
 		hash, purpose,
 	).Scan(&uid, &email, &exp, &used)
 	if err == sql.ErrNoRows {
-		return nil, errors.New("invalid token")
+		return nil, errInvalidToken
 	}
 	if err != nil {
 		return nil, err
 	}
 	if used.Valid {
-		return nil, errors.New("token already used")
+		return nil, errUsedToken
 	}
 	if time.Now().After(exp) {
-		return nil, errors.New("token expired")
+		return nil, errExpiredToken
 	}
-	// The redemption itself must be atomic: the `used_at IS NULL` predicate
-	// makes this a single conditional UPDATE, so two concurrent consumers race
-	// on one statement and only the winner's RowsAffected is 1 (the same
-	// pattern as ConsumeBackupCode). A plain unconditional UPDATE here let both
-	// racers succeed — the SELECTs above had both seen the row as unused.
+	// Only one concurrent redemption may win.
 	res, err := q.ExecContext(ctx,
 		`UPDATE auth_tokens SET used_at = CURRENT_TIMESTAMP WHERE token_hash = ? AND used_at IS NULL`,
 		hash,
@@ -106,8 +108,8 @@ func consumeToken(ctx context.Context, q dbQuerier, plain, purpose string) (*Tok
 	if err != nil {
 		return nil, err
 	}
-	if n, rerr := res.RowsAffected(); rerr != nil || n != 1 {
-		return nil, errors.New("token already used")
+	if err := requireOneRow(res, errUsedToken); err != nil {
+		return nil, err
 	}
 	ti := &TokenInfo{Email: email, Purpose: purpose}
 	if uid.Valid {

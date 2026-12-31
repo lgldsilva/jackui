@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Loader2, AlertCircle, CheckCircle2, UserPlus, KeyRound, Mail } from 'lucide-react'
+import { httpStatusOf } from '../auth/refreshPolicy'
 import { registerAccount, verifyEmail, forgotPassword, resetPassword } from '../api/client'
 
 // Shared shell for the unauthenticated auth pages (register / verify / forgot /
@@ -133,10 +134,11 @@ export function ResetPasswordPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault(); setError('')
     if (password.length < 6) { setError(t('auth.min_6_chars')); return }
+    if (new TextEncoder().encode(password).length > 72) { setError(t('auth.max_password_bytes')); return }
     if (password !== confirm) { setError(t('auth.passwords_no_match')); return }
     setBusy(true)
     try { await resetPassword(token, password); setDone(true) }
-    catch (err: any) { setError(err?.response?.data?.error || t('auth.reset_failed')) }
+    catch (err) { setError(httpStatusOf(err) === 400 ? t('auth.token_invalid') : t('auth.reset_failed')) }
     finally { setBusy(false) }
   }
   if (token) {

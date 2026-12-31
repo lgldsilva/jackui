@@ -32,7 +32,7 @@ func brokenRevocationStore(t *testing.T) (*auth.Store, *sql.DB) {
 func userWithSession(t *testing.T, store *auth.Store, username string) *auth.User {
 	t.Helper()
 	user := createTestUser(t, store, username, "oldpass1")
-	if _, err := store.CreateRefreshToken(context.Background(), user.ID, time.Hour, false, "attacker", "6.6.6.6"); err != nil {
+	if _, err := store.CreateRefreshToken(context.Background(), user.ID, auth.SessionOptions{TTL: time.Hour, UserAgent: "attacker", IP: "6.6.6.6"}); err != nil {
 		t.Fatal(err)
 	}
 	return user
@@ -67,31 +67,33 @@ func assertRevocationFailure(t *testing.T, w *httptest.ResponseRecorder, wantInE
 func assertPasswordIs(t *testing.T, store *auth.Store, username, password string) {
 	t.Helper()
 	if _, err := store.VerifyPassword(context.Background(), username, password); err != nil {
-		t.Errorf("password %q rejected for %s: %v", password, username, err)
+		t.Error("expected password rejected")
 	}
 }
 
-// Every password-setting handler must surface a failed paired-device
-// revocation as a 500 instead of reporting success. The password and the
-// session revocation have already been applied at that point.
-func TestPasswordHandlers_DeviceKeyRevocationFailureIs500(t *testing.T) {
+func TestResetDeviceFailureRollsBack(t *testing.T) {
 	store, pool := brokenRevocationStore(t)
-	resetUser := userWithSession(t, store, "reset-victim")
-	adminUser := userWithSession(t, store, "admin-victim")
-	changeUser := userWithSession(t, store, "change-victim")
-	tok, err := store.CreateToken(context.Background(), auth.TokenResetPassword, resetUser.ID, resetUser.Email, resetTTL)
+	user := userWithSession(t, store, "reset-victim")
+	tok, err := store.CreateToken(t.Context(), auth.TokenResetPassword, user.ID, user.Email, resetTTL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	dropTable(t, pool, "device_keys")
-	const want = "paired devices were not revoked"
+	w := postFlowJSON(t, Reset(store), "/api/auth/reset", `{"token":"`+tok+`","password":"newpass1"}`)
+	assertRevocationFailure(t, w, "password reset failed")
+	assertPasswordIs(t, store, user.Username, "oldpass1")
+	assertSessionCount(t, store, user.ID, 1)
+	if _, err := store.ConsumeToken(t.Context(), tok, auth.TokenResetPassword); err != nil {
+		t.Fatal("reset link consumed on rollback")
+	}
+}
 
-	t.Run("reset", func(t *testing.T) {
-		w := postFlowJSON(t, Reset(store), "/api/auth/reset", `{"token":"`+tok+`","password":"newpass1"}`)
-		assertRevocationFailure(t, w, "password set but "+want)
-		assertPasswordIs(t, store, resetUser.Username, "newpass1")
-		assertSessionCount(t, store, resetUser.ID, 0)
-	})
+func TestPasswordHandlers_DeviceKeyRevocationFailureIs500(t *testing.T) {
+	store, pool := brokenRevocationStore(t)
+	adminUser := userWithSession(t, store, "admin-victim")
+	changeUser := userWithSession(t, store, "change-victim")
+	dropTable(t, pool, "device_keys")
+	const want = "paired devices were not revoked"
 
 	t.Run("admin reset", func(t *testing.T) {
 		r := adminUsersRouter(store, adminClaims())

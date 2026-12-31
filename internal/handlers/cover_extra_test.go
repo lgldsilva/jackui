@@ -186,7 +186,7 @@ func TestVerifyMFA_NotEnabled_Extra(t *testing.T) {
 	c.Request = httptest.NewRequest("POST", "/api/auth/login", nil)
 
 	user := &auth.User{MfaEnabled: false}
-	result := verifyMFA(c, nil, nil, user, "")
+	result := loginReq{}.verifyMFA(c, nil, nil, user)
 	if !result {
 		t.Error("expected true when MFA not enabled")
 	}
@@ -200,7 +200,7 @@ func TestVerifyMFA_Required_Extra(t *testing.T) {
 	c.Request = httptest.NewRequest("POST", "/api/auth/login", nil)
 
 	user := &auth.User{ID: 1, Username: "testuser", MfaEnabled: true}
-	result := verifyMFA(c, store, auth.NewLockout(3, time.Minute), user, "")
+	result := loginReq{}.verifyMFA(c, store, auth.NewLockout(3, time.Minute), user)
 	if result {
 		t.Error("expected false when MFA code is missing")
 	}

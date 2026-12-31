@@ -225,7 +225,11 @@ func (s *Store) RevokeDeviceKey(ctx context.Context, id int64, ownerID int) erro
 // never expires and mints fresh tokens on its own, so it has to die together
 // with the refresh sessions whenever the password is (re)set.
 func (s *Store) RevokeAllDeviceKeys(ctx context.Context, userID int) error {
-	_, err := s.db.ExecContext(ctx, "UPDATE device_keys SET revoked_at = now() WHERE user_id = ? AND revoked_at IS NULL", userID)
+	return revokeAllDeviceKeys(ctx, s.db, userID)
+}
+
+func revokeAllDeviceKeys(ctx context.Context, q dbQuerier, userID int) error {
+	_, err := q.ExecContext(ctx, "UPDATE device_keys SET revoked_at = CURRENT_TIMESTAMP WHERE user_id = ? AND revoked_at IS NULL", userID)
 	return err
 }
 
