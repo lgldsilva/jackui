@@ -24,7 +24,7 @@ it('selects the requested season and only subtitles for videos in it', () => {
   expect(pick(pack, { ...episode, episode: 0 }).indices).toEqual(new Set([8, 9, 10, 12, 13, 14, 22]))
 })
 
-it.each(['S02E02-03', 'S02E02E03', 'S02E03-E04'])('selects the double %s but no half subtitle', mark => {
+it.each(['S02E02-03', 'S02E02E03', 'S02E03-E04', '2x03-04', 'S02E03 - 04', '2x02 - 03'])('selects the double %s but no half subtitle', mark => {
   expect(pick([`${mark}.mkv`, 'S02E03.srt', `Subs/${mark}.pt.srt`]).indices).toEqual(new Set([8, 10]))
 })
 
@@ -179,7 +179,6 @@ it.each([
   ['a pack with a range of years', 'Future Man', 'Future Man S01-S03 (2017-2020) 720p', ['Season 1/Future Man S01E01 720p.mp4', 'Season 1/Future Man S01E02 720p.mp4'], 0],
   ['the same pack when the premiere is known', 'Future Man', 'Future Man S01-S03 (2017-2020) 720p', ['Season 1/Future Man S01E01 720p.mp4', 'Season 1/Future Man S01E02 720p.mp4'], 2017],
   ['single episodes in the folder of a pair', 'Harry Potter e a Pedra Filosofal', 'Harry.Potter.e.a.Pedra.Filosofal.S01E01-02.1080p', ['Harry.Potter.e.a.Pedra.Filosofal.S01E01.1080p.mkv', 'Harry.Potter.e.a.Pedra.Filosofal.S01E02.1080p.mkv'], 0],
-  ['a folder with the short name of the show', 'Harry Potter and the Philosophers Stone', 'Harry Potter S01 2160p', ['Harry.Potter.and.the.Philosophers.Stone.S01E01.mkv', 'Harry.Potter.and.the.Philosophers.Stone.S01E02.mkv'], 0],
 ])('marks the episode in %s', (_, title, release, names, year) => {
   const files = names.map((name, index) => ({ index, path: `${release}/${name}`, isVideo: true }))
   const found = pickChatFiles(files, { kind: 'tv', title, aliases: [], year, season: 1, episode: 1 }, release)
@@ -193,4 +192,15 @@ it.each([
 ])('marks nothing in %s', (_, title, release, name, year) => {
   const files = [{ index: 0, path: `${release}/${name}`, isVideo: true }]
   expect(pickChatFiles(files, { kind: 'tv', title, aliases: [], year, season: 1, episode: 1 }, release).indices.size).toBe(0)
+})
+
+it('does not read a number in the episode name as a second episode', () => {
+  expect(pick(['Severance.S02E03 - 24 Hours.mkv', 'Subs/S02E03.srt']).indices).toEqual(new Set([8, 9]))
+})
+
+it('marks the episode inside a folder with the short name of the show', () => {
+  const title = 'Harry Potter and the Philosophers Stone'
+  const files = [1, 2].map(n => ({ index: n, path: `Harry Potter S01 2160p/Harry.Potter.and.the.Philosophers.Stone.S01E0${n}.mkv`, isVideo: true }))
+  const found = pickChatFiles(files, { kind: 'tv', title, aliases: [], year: 0, season: 1, episode: 1 }, `${title} S01 2160p`)
+  expect([...found.indices]).toEqual([1])
 })

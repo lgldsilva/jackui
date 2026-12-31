@@ -18,6 +18,7 @@ import {
   RANK_SECTION_LIMIT,
   rankSearchResults,
   resultIdentity,
+  sameTitle,
   type ChatRankCandidate,
   type RankIntent,
   type RankReason,
@@ -275,16 +276,22 @@ export function rankWithChosenIdentity(
   const request = { title: requestedTitle ?? chosenIntent.title, aliases: chosenIntent.aliases }
   const keptServe: RankedResult[] = []
   const demotedServe: RankedResult[] = []
+  const identify = (item: RankedResult) => chosen
+    ? identifyChosenTitle({
+        name: item.title,
+        chosen,
+        candidates,
+        request,
+        category: knownCategoryFromId(item.categoryId),
+      })
+    : { identified: true as const }
+  // A pack whose title is also in doubt says so: the title is the greater doubt.
+  const doubts = full.uncertain.map(item => {
+    const decision = sameTitle(item.rank) ? identify(item) : { identified: true as const }
+    return decision.identified ? item : asUncertain(item, decision.reason)
+  })
   for (const item of full.serve) {
-    const decision = chosen
-      ? identifyChosenTitle({
-          name: item.title,
-          chosen,
-          candidates,
-          request,
-          category: knownCategoryFromId(item.categoryId),
-        })
-      : { identified: true as const }
+    const decision = identify(item)
     if (decision.identified) keptServe.push(item)
     else demotedServe.push(asUncertain(item, decision.reason))
   }
@@ -292,12 +299,12 @@ export function rankWithChosenIdentity(
   if (demotedServe.length === 0 && promoted.length === 0) {
     return {
       serve: full.serve.slice(0, RANK_SECTION_LIMIT),
-      uncertain: full.uncertain.slice(0, RANK_SECTION_LIMIT),
+      uncertain: doubts.slice(0, RANK_SECTION_LIMIT),
       other: full.other.slice(0, RANK_SECTION_LIMIT),
       total: full.total,
     }
   }
-  const uncertain = [...full.uncertain, ...demotedServe, ...promoted]
+  const uncertain = [...doubts, ...demotedServe, ...promoted]
     .sort((a, b) => compareUncertain(a, b, chosenIntent))
   return {
     serve: keptServe.slice(0, RANK_SECTION_LIMIT),
