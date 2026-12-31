@@ -50,6 +50,7 @@ const REASON_KEY: Readonly<Record<RankReason, string>> = {
   audioOnly: 'chat.search.reason.audioOnly',
   book: 'chat.search.reason.book',
   game: 'chat.search.reason.game',
+  adult: 'chat.search.reason.adult',
   dualDub: 'chat.search.dualUnknown',
   conflict: 'chat.search.reason.conflict',
 }

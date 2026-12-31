@@ -174,8 +174,17 @@ function spellSeasons(name: string): string {
 
 const oneSpace = (text: string) => text.replace(/\s+/g, ' ')
 
+// "03º Episódio" and "1º ao 5º Episódio": the number before its word.
+const ORDINAL_EPISODE_RE = /(^|[^a-z0-9])(?:(\d{1,3})[._\s]?[aªº°]?[._\s]?(?:-|ao?|e|at[eé])[._\s]?)?(\d{1,3})[._\s]?[ªº°][._\s]?epis[oó]dios?(?![a-z0-9]|[._\s]?\d{1,3}(?![a-z0-9]))/gi
+
+function spellOrdinalEpisodes(name: string): string {
+  return name.replace(ORDINAL_EPISODE_RE, (_, before: string, first: string | undefined, last: string) => (
+    first ? `${before}Eps ${first}-${last}` : `${before}Ep ${last}`
+  ))
+}
+
 function plainNumbers(name: string): string {
-  return oneSpace(normalizeSeparators(stripMeasures(name.replace(/[–—]/g, '-')), true))
+  return oneSpace(normalizeSeparators(stripMeasures(spellOrdinalEpisodes(name.replace(/[–—]/g, '-'))), true))
     .replace(SPACED_EPISODE_RE, (_, a, b) => `${a ?? b} E`)
     .replace(/ ?[,&+] ?/g, ',')
     // "S04 - 1ª Parte": the part is no episode.

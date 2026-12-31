@@ -3250,6 +3250,7 @@
         "audioOnly": "Áudio ou trilha sonora, não vídeo",
         "book": "Livro ou quadrinho, não vídeo",
         "game": "Jogo ou software, não vídeo",
+        "adult": "Conteúdo adulto",
         "conflict": "As fontes divergem sobre este torrent"
       }
     },

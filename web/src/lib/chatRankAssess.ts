@@ -15,7 +15,7 @@ export type RankReason =
   | 'season' | 'noSeason' | 'seasonPack' | 'loneEpisode' | 'episodeRange'
   | 'episode' | 'noEpisode' | 'episodePack' | 'episodeUnmarked' | 'maybeEpisode'
   | 'tvContent' | 'tvCategory' | 'movieCategory'
-  | 'extra' | 'audioOnly' | 'book' | 'game'
+  | 'extra' | 'audioOnly' | 'book' | 'game' | 'adult'
   | 'dualDub' | 'conflict'
 
 export type RankIntent = Pick<ChatIntent,
@@ -76,6 +76,7 @@ const isGameCategory = (catId: number) => (catId >= 1000 && catId < 2000) || (ca
 const isBookCategory = (catId: number) => catId >= 7000 && catId < 8000
 const isTvCategory = (catId: number) => catId >= 5000 && catId < 6000
 const isMovieCategory = (catId: number) => catId >= 2000 && catId < 3000
+const isAdultCategory = (catId: number) => catId >= 6000 && catId < 7000
 const isAudioCategory = (catId: number) => catId >= 3000 && catId < 4000
 const wrongSeason = (season: number, seasons: Seasons) =>
   season > 0 && seasons.all.size > 0 && !seasons.all.has(season)
@@ -191,6 +192,7 @@ function namesGameGroup(title: string, phrases: readonly string[]): boolean {
 
 function mediaTypeAssessment(result: SearchResult, phrases: readonly string[]): Assessment {
   const { title, categoryId, mediaKind } = result
+  if (isAdultCategory(categoryId)) return { verdict: 'other', reason: 'adult' }
   if (BOOK_EXT_RE.test(title) || isBookCategory(categoryId)) return { verdict: 'other', reason: 'book' }
   if (isGameCategory(categoryId) || namesGameGroup(title, phrases) || (ISO_EXT_RE.test(title) && GAME_ISO_HINT_RE.test(title))) {
     return { verdict: 'other', reason: 'game' }
@@ -240,8 +242,8 @@ export function assessResult(result: SearchResult, intent: RankIntent, ctx: AskC
     ? { verdict: 'other' as const, reason: 'tvContent' as const }
     : contentAssessment(name, season, intent.episode, marks)
   const assessment = worstOf([
-    titleAssessment(title, name, ctx.phrases),
     mediaTypeAssessment(result, ctx.phrases),
+    titleAssessment(title, name, ctx.phrases),
     // Of equal doubts the first is shown: which title it is matters more than what the pack holds.
     yearAssessment(evidence.years, intent.year, series, ctx.otherPremieres),
     content,
