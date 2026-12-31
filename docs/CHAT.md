@@ -49,6 +49,19 @@ responde `404`. Ao receber `404`, a tela relê `/api/auth/config`.
 - Em implantações com nós edge, a interpretação, a busca e o TMDB rodam no nó
   que atendeu; o gerenciador e a fila seguem o encaminhamento normal ao primário.
 
+## Catálogo (TMDB)
+
+- `POST /api/tmdb/titles` com `{query, year?, kind?}` devolve até 5 candidatos
+  (`tmdbId`, `kind`, `title`, `originalTitle`, `year`, `overview`, `posterUrl`,
+  `voteAverage`). O título vai no corpo, não na URL, porque o log de acesso
+  registra URLs; corpo de até 1 KiB (`413` acima disso, `400` inválido).
+- `GET /api/tmdb/titles/:kind/:id/imdb` devolve `{imdbId}`, vazio quando o
+  título não tem; falha do TMDB é `502`, nunca um id vazio.
+- As duas exigem permissão `search`, enviam ao TMDB o título como digitado (sem
+  cortar `1917` ou `Blade Runner 2049`) e têm orçamento por usuário, em memória:
+  **8 s por consulta**, **2 simultâneas**, **30 por minuto** (`429` com
+  `Retry-After`). Sem chave do TMDB: `503`. Nada do título vai para o log.
+
 ## Comportamento da tela
 
 - **Aviso antes do primeiro uso:** explica que o texto digitado vai ao provedor

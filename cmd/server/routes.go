@@ -829,6 +829,10 @@ func registerTMDBRoutes(api *gin.RouterGroup, deps *appDeps) {
 	api.GET("/tmdb/videos", handlers.TmdbVideos(deps.tmdbClient))
 	api.GET("/tmdb/search/tv", seriesRoute(deps, handlers.TmdbSearchSeries(deps.tmdbClient.SearchSeries)))
 	api.GET("/tmdb/tv/:id/episodes", seriesRoute(deps, handlers.TmdbEpisodes(deps.tmdbClient.ReleasedEpisodes)))
+	// Catalog candidates of the chat: the title goes in a body, not in the URL.
+	catalog := chat.NewCatalogLimiter()
+	api.POST("/tmdb/titles", middleware.BodyLimit(handlers.MaxTmdbTitlesBody, nil), handlers.TmdbTitles(deps.tmdbClient.Titles, catalog))
+	api.GET("/tmdb/titles/:kind/:id/imdb", handlers.TmdbImdbID(deps.tmdbClient.ImdbID, catalog))
 }
 
 func registerLibraryRoutes(api *gin.RouterGroup, deps *appDeps) {

@@ -40,11 +40,7 @@ func seriesOf(out multiSearchResp) []Match {
 	found := make([]Match, 0, len(out.Results))
 	for _, r := range out.Results {
 		r.MediaType = "tv" // this endpoint omits it
-		m := buildMatchFromResult(r)
-		if r.PosterPath != "" {
-			m.PosterURL = imageBase + r.PosterPath
-		}
-		found = append(found, *m)
+		found = append(found, catalogMatch(r))
 	}
 	return found
 }
