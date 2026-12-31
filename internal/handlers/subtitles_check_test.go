@@ -42,7 +42,8 @@ func TestSubtitleCheckCacheOnly(t *testing.T) {
 		contains string
 	}{
 		{`{"id":"11","video":"S01E01","language":"pt"}`, 200, `"language":"no"`},
-		{`{"id":"11","video":"S01E01","language":"en","episode":3}`, 200, `"video":"other"`},
+		{`{"id":"11","video":"S01E01","language":"en","episode":3}`, 200, `"video":"unknown"`},
+		{`{"id":"11","video":"S01E01","language":"en","fileName":"Show.S01E03.srt"}`, 200, `"video":"other"`},
 		{`{"id":"11","video":"S01E01","language":"en","duration":800}`, 200, `"video":"suspect"`},
 		{`{"id":"12","episode":2,"video":"S01E01"}`, 200, `"video":"unknown"`},
 		{`{"id":"../11","language":"pt"}`, 200, `"language":"unknown"`},
@@ -70,11 +71,16 @@ func TestPrivateSubtitleCheck(t *testing.T) {
 	r := gin.New()
 	r.Use(middleware.Incognito())
 	r.POST("/check", SubtitlesCheck(nil))
-	rec := httptest.NewRecorder()
-	body := `{"video":"Show.S01E02","episode":3,"text":"WEBVTT"}`
-	r.ServeHTTP(rec, httptest.NewRequest("POST", "/check?incognito=1", strings.NewReader(body)))
-	if rec.Code != 200 || rec.Body.String() != `{"language":"unknown","video":"unknown"}` {
-		t.Fatalf("private verdict: %d %s", rec.Code, rec.Body)
+	body := `{"video":"Show.S01E02","fileName":"Show.S01E03.srt","language":"es","text":"00:00.000 --> 00:12.000\nYo no puedo ver el cielo desde la ventana de mi casa."}`
+	for url, want := range map[string]string{
+		"/check":             `{"language":"yes","video":"other"}`,
+		"/check?incognito=1": `{"language":"unknown","video":"unknown"}`,
+	} {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest("POST", url, strings.NewReader(body)))
+		if rec.Code != 200 || rec.Body.String() != want {
+			t.Fatalf("%s: %d %s, want %s", url, rec.Code, rec.Body, want)
+		}
 	}
 }
 

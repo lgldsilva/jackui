@@ -224,3 +224,27 @@ func TestCheckMetadataAloneNeverRejects(t *testing.T) {
 		}
 	}
 }
+
+// The video's own episode number anywhere else in a name is a second reading
+// of it (absolute numbering, a range), so the name proves nothing.
+func TestCheckOwnEpisodeNumberElsewhereNeverRejects(t *testing.T) {
+	text := vttFromCues("Olá!")
+	for _, target := range []CheckTarget{
+		{Video: "Anime.S02E01.mkv", FileName: "Anime - S02 - 01 (S01E13).pt.srt", Release: "Anime WEB-DL"},
+		{Video: "Anime.S02E01.mkv", FileName: "Anime - S01E13 (S02 - 01).pt.srt"},
+		{Video: "Anime.S02E01.mkv", FileName: "[Grupo] Anime S2 - 01 (1080p).pt.srt", Release: "Anime.S01E13.WEBRip"},
+		{Video: "Anime.S02E01.mkv", FileName: "Anime 01v2.pt.srt", Release: "Anime.S01E13.WEBRip"},
+		{Video: "Serie.S01E02.mkv", FileName: "Serie.S01E01-02.x264.srt"},
+		{Video: "Serie.S01E02.mkv", Release: "Serie.S01E01-02.x265.WEB"},
+	} {
+		target.Season, target.Episode = 1, 13
+		if got := Check(text, target); got.Video != unknown {
+			t.Errorf("%+v got %q, want unknown", target, got.Video)
+		}
+	}
+	for _, name := range []string{"Show.S01E03.1080p.WEB-DL.DDP5.1.H.264.srt", "Show.S01E03.2021.x265.10bit.srt", "Show.S01E03.AAC2.0.srt"} {
+		if got := Check(text, CheckTarget{Video: "Show.S01E01.mkv", FileName: name}); got.Video != "other" {
+			t.Errorf("%q got %q, want other", name, got.Video)
+		}
+	}
+}

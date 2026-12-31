@@ -108,6 +108,21 @@ type episodeMarker struct {
 	ambiguous       bool
 }
 
+// Audio channels (DDP5.1, AAC2.0) are no episode number.
+var audioChannels = regexp.MustCompile(`[1-9]\.[0-2](?:[^0-9]|$)`)
+var standaloneNumber = regexp.MustCompile(`[0-9]+`)
+
+// mentions reports whether n shows up outside the marker: another numbering or
+// a range, so the marker alone does not prove a different episode.
+func mentions(rest string, n int) bool {
+	for _, raw := range standaloneNumber.FindAllString(audioChannels.ReplaceAllString(rest, " "), -1) {
+		if got, err := strconv.Atoi(raw); err == nil && got == n {
+			return true
+		}
+	}
+	return false
+}
+
 func (t CheckTarget) hasConsistentEpisodeMismatch(video episodeMarker) bool {
 	if t.Season == video.season && t.Episode == video.episode {
 		return false
@@ -116,10 +131,10 @@ func (t CheckTarget) hasConsistentEpisodeMismatch(video episodeMarker) bool {
 	// number a series in absolute terms.
 	mismatch := false
 	for _, name := range []string{t.FileName, t.Release} {
-		mark := episodeOf(name)
+		mark, rest := readEpisode(name)
 		// Ranges and release suffixes may include this episode. Only an
 		// absent marker leaves the decision entirely to other sources.
-		if mark.ambiguous || mark == video {
+		if mark.ambiguous || mark == video || mentions(rest, video.episode) {
 			return false
 		}
 		mismatch = mismatch || mark.episode > 0
@@ -160,6 +175,12 @@ func parseEpisodeMark(name string, m []int) (episodeMarker, bool) {
 }
 
 func episodeOf(name string) episodeMarker {
+	mark, _ := readEpisode(name)
+	return mark
+}
+
+// readEpisode also returns the name without the marker it read.
+func readEpisode(name string) (episodeMarker, string) {
 	name = path.Base(strings.ReplaceAll(name, "\\", "/"))
 	var found episodeMarker
 	seen := false
@@ -171,7 +192,7 @@ func episodeOf(name string) episodeMarker {
 		}
 		mark, valid := parseEpisodeMark(name, m)
 		if seen && (valid || continuation.MatchString(name[:m[0]])) {
-			return episodeMarker{ambiguous: true}
+			return episodeMarker{ambiguous: true}, ""
 		}
 		if valid {
 			found, seen = mark, true
@@ -182,7 +203,7 @@ func episodeOf(name string) episodeMarker {
 		name = name[m[1]:]
 	}
 	if seen && continuation.MatchString(name) || looseSeason.MatchString(unread+name) {
-		return episodeMarker{ambiguous: true}
+		return episodeMarker{ambiguous: true}, ""
 	}
-	return found
+	return found, unread + name
 }
