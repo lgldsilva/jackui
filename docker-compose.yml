@@ -175,6 +175,10 @@ services:
       # Natural-language chat interpreter (default off; needs auth + Free AI slot).
       # Free classification comes from config; actual billing depends on the provider account.
       - JACKUI_CHAT_ENABLED=${JACKUI_CHAT_ENABLED:-false}
+      # Provider used only by the chat (empty = the Free slots above).
+      - JACKUI_CHAT_AI_BASE_URL=${JACKUI_CHAT_AI_BASE_URL:-}
+      - JACKUI_CHAT_AI_MODEL=${JACKUI_CHAT_AI_MODEL:-}
+      - JACKUI_CHAT_AI_API_KEY=${JACKUI_CHAT_AI_API_KEY:-}
       # SMTP for password reset / e-mail confirmation / invites (values in the local
       # .env, gitignored). Empty = those flows become admin-copyable links.
       - JACKUI_SMTP_HOST=${JACKUI_SMTP_HOST:-}

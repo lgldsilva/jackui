@@ -28,3 +28,24 @@ func TestApplyChatEnv(t *testing.T) {
 		t.Fatal("invalid JACKUI_CHAT_ENABLED should leave chat disabled")
 	}
 }
+
+func TestApplyChatEnvOwnProvider(t *testing.T) {
+	cfg := &Config{}
+	applyChatEnv(cfg)
+	if cfg.ChatAI.Set() {
+		t.Fatal("no own provider by default")
+	}
+	t.Setenv("JACKUI_CHAT_AI_BASE_URL", " http://bridge:32125/v1/ ")
+	t.Setenv("JACKUI_CHAT_AI_MODEL", " glm-5.3-flash ")
+	t.Setenv("JACKUI_CHAT_AI_API_KEY", " k ")
+	applyChatEnv(cfg)
+	if want := (ChatAIConfig{BaseURL: "http://bridge:32125/v1", Model: "glm-5.3-flash", APIKey: "k"}); cfg.ChatAI != want {
+		t.Fatalf("got %+v, want %+v", cfg.ChatAI, want)
+	}
+	if !cfg.ChatAI.Set() || !maskedEnvKeys["JACKUI_CHAT_AI_API_KEY"] {
+		t.Fatal("the provider must be set and its key masked")
+	}
+	if got := ActiveEnvOverrides()["JACKUI_CHAT_AI_API_KEY"]; got == "" || got == "k" {
+		t.Fatalf("key must be reported masked, got %q", got)
+	}
+}
