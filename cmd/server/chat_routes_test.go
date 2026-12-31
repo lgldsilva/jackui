@@ -146,6 +146,24 @@ func TestChatAuthConfigWithPaidOnlyChainAndNilClient(t *testing.T) {
 	}
 }
 
+// With its own provider down, the route answers 503 and the title chain gets nothing.
+func TestChatRouteKeepsToItsOwnProvider(t *testing.T) {
+	free := false
+	titles := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { free = true }))
+	defer titles.Close()
+	own := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
+	defer own.Close()
+	e := newActiveEnv(t, func(deps *appDeps) {
+		deps.cfg.ChatEnabled = true
+		deps.cfg.ChatAI = config.ChatAIConfig{BaseURL: own.URL, Model: "m"}
+		deps.aiClient = chatAIClient(t, "groq", "llama-test", titles.URL)
+	})
+	e.want(t, call{"ana", "POST", "/api/chat/interpret", `{"message":"tenho Duna?"}`}, http.StatusServiceUnavailable)
+	if free {
+		t.Fatal("the message reached the title chain")
+	}
+}
+
 // Full router access matrix with policy inactive and active (requires JACKUI_TEST_DATABASE_URL).
 func TestChatAccessActiveAndInactive(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
