@@ -112,7 +112,9 @@ func (t CheckTarget) hasConsistentEpisodeMismatch(video episodeMarker) bool {
 	if t.Season == video.season && t.Episode == video.episode {
 		return false
 	}
-	mismatch := t.Season > 0 && t.Season != video.season || t.Episode > 0 && t.Episode != video.episode
+	// Metadata may confirm the episode, never deny it alone: sites often
+	// number a series in absolute terms.
+	mismatch := false
 	for _, name := range []string{t.FileName, t.Release} {
 		mark := episodeOf(name)
 		// Ranges and release suffixes may include this episode. Only an

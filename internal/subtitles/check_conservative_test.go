@@ -204,3 +204,23 @@ func TestCheckSeasonBesideCodecStillAmbiguous(t *testing.T) {
 		t.Errorf("explicit mark before codec got %+v, want S02E01", mark)
 	}
 }
+
+// Sites number many series in absolute terms: their season and episode alone
+// say nothing about a file whose own name does not.
+func TestCheckMetadataAloneNeverRejects(t *testing.T) {
+	text := vttFromCues("Olá!")
+	for _, name := range []string{"[Grupo] Anime S2 - 01 (1080p).pt.srt", "Anime - S02 - 01.pt.srt", "Anime 01.pt.srt", "Anime.pt.srt", "Anime Cap 1.pt.srt", ""} {
+		for _, target := range []CheckTarget{{FileName: name, Release: "Anime WEB-DL"}, {Release: name}} {
+			target.Video, target.Season, target.Episode = "Anime.S02E01.mkv", 1, 13
+			if got := Check(text, target); got.Video != unknown {
+				t.Errorf("file=%q release=%q got %q, want unknown", target.FileName, target.Release, got.Video)
+			}
+		}
+	}
+	for _, target := range []CheckTarget{{FileName: "Anime.S02E03.pt.srt"}, {Release: "Anime.S02E03.WEB-DL"}} {
+		target.Video = "Anime.S02E01.mkv"
+		if got := Check(text, target); got.Video != "other" {
+			t.Errorf("%+v got %q, want other", target, got.Video)
+		}
+	}
+}
