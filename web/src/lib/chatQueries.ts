@@ -116,7 +116,14 @@ export function canReuseTurnContext(
   return isCompatibleYear(userYear, saved)
 }
 
-const YEAR_WORD_RE = /\b(?:ano|year)\b/
+// Years given without the four digits, as in statedYear (internal/ai).
+const YEAR_WORD_RE = /\b(?:ano|year|decadas?|decades?|anos atras|years ago)\b/
+
+function writesYear(message: string, year: number): boolean {
+  if (extractYears(message).includes(year)) return true
+  const short = String(year).slice(2)
+  return new RegExp(String.raw`(?:\b(?:de|do|from|of|anos)\s+['’]?|['’])${short}\b`, 'i').test(message)
+}
 
 function mentionsNormalizedTitle(message: string | undefined, title: string): boolean {
   if (!message) return false
@@ -134,7 +141,7 @@ function resolveReusedYear(
   userMessage = '',
 ): number {
   if (intentYear <= 0) return 0
-  if (extractYears(userMessage).includes(intentYear)) return intentYear
+  if (writesYear(userMessage, intentYear)) return intentYear
   const repeated = intentYear === saved.userYear || intentYear === saved.catalogYear
   if (!repeated) return userYear
   return saved.userYear || (YEAR_WORD_RE.test(normalizeText(userMessage)) ? intentYear : 0)

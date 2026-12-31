@@ -1738,6 +1738,37 @@ describe('ChatPage title picking (PR 3)', () => {
     expect(m.tmdbTitles).toHaveBeenCalledTimes(1)
   })
 
+  it.each([
+    'procura Fight Club de 99', "procura Fight Club '99", 'procura Fight Club de 5 anos atrás', 'procura Fight Club da mesma década',
+  ])('keeps a year written another way in the follow-up: %s', async (followUp) => {
+    const film = match({ tmdbId: 550, title: 'Clube da Luta', originalTitle: 'Fight Club', year: 1999, kind: 'movie' })
+    m.interpret
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Fight Club', year: 0, kind: 'unknown' }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Fight Club', year: 1999, kind: 'movie' }))
+    m.tmdbTitles.mockResolvedValue([film])
+    m.search.mockImplementation(async (query: string) => (
+      query === 'Fight Club 1999'
+        ? [release({
+            title: 'Fight.Club.1999.1080p',
+            categoryId: 2000,
+            cached: true,
+            infoHash: 'd'.repeat(40),
+            magnetUri: `magnet:?xt=urn:btih:${'d'.repeat(40)}`,
+          })]
+        : []
+    ))
+
+    renderChat()
+    acceptNotice()
+    send('procura Fight Club')
+    await waitFor(() => expect(m.search.mock.calls.length).toBeGreaterThan(1))
+    await waitFor(() => expect(screen.getByRole('textbox')).toBeEnabled())
+    const firstTurnCalls = m.search.mock.calls.length
+    send(followUp)
+    expect(await screen.findByText('Fight.Club.1999.1080p')).toBeInTheDocument()
+    expect(m.search.mock.calls[firstTurnCalls][0]).toBe('Fight Club 1999')
+  })
+
   it('queries the user request first without catalog year so history saved under the yearless query is found', async () => {
     const interestelar = match({
       tmdbId: 157336, title: 'Interestelar', originalTitle: 'Interstellar', year: 2014, kind: 'movie',
