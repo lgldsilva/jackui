@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -87,18 +89,31 @@ func TmdbImdbID(lookup func(context.Context, string, int) (string, error), l *ch
 
 // bindTitles decodes and validates the body; status 0 means req is usable.
 func bindTitles(ctx *gin.Context, req *titlesRequest) (int, string) {
-	if err := ctx.ShouldBindJSON(req); err != nil {
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
-			return http.StatusRequestEntityTooLarge, "request body too large"
-		}
+	if ctx.Request.Body == nil {
 		return http.StatusBadRequest, "invalid request body"
+	}
+	dec := json.NewDecoder(ctx.Request.Body)
+	if err := dec.Decode(req); err != nil {
+		return titlesDecodeError(err)
+	}
+	// Require EOF so trailing bytes past MaxTmdbTitlesBody still trigger 413.
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return titlesDecodeError(err)
 	}
 	if n := utf8.RuneCountInString(strings.TrimSpace(req.Query)); n < 1 || n > maxSeriesQuery ||
 		req.Year < 0 || req.Year > 9999 || (req.Kind != "" && req.Kind != "movie" && req.Kind != "tv") {
 		return http.StatusBadRequest, errTitlesBody
 	}
 	return 0, ""
+}
+
+func titlesDecodeError(err error) (int, string) {
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) {
+		return http.StatusRequestEntityTooLarge, "request body too large"
+	}
+	return http.StatusBadRequest, "invalid request body"
 }
 
 // admitCatalog reserves one catalog slot for the caller; a nil release means
