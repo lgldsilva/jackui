@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/lgldsilva/jackui/internal/httpretry"
 )
@@ -31,6 +32,9 @@ func (c *Client) Titles(ctx context.Context, title string, year int, kind string
 	}
 	key := titlesCacheKey(title, year, kind)
 	if cached, ok := c.titlesCache.get(key); ok {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		return cached, nil
 	}
 	found, complete, err := c.searchTitles(ctx, title, year, kind)
@@ -51,27 +55,46 @@ func (c *Client) Titles(ctx context.Context, title string, year int, kind string
 }
 
 func (c *Client) searchTitles(ctx context.Context, title string, year int, kind string) ([]Match, bool, error) {
-	path := "/search/multi"
+	path, queryYear := "/search/multi", year
 	switch kind {
 	case "tv":
-		path, year = "/search/tv", 0
+		path, queryYear = "/search/tv", 0
 	case "movie":
 		path = "/search/movie"
 	}
-	return searchPages(title, kind, func(page int) (*multiSearchResp, error) {
-		q := searchQuery(title, year)
+	enough := func(found []Match) bool { return enoughExactTitles(found, title, year) }
+	return searchPages(kind, enough, func(page int) (*multiSearchResp, error) {
+		q := searchQuery(title, queryYear)
 		if page > 1 || kind == "tv" {
 			q.Set("page", strconv.Itoa(page))
+		}
+		if page > 1 {
+			return c.extraTitlePage(ctx, path, q)
 		}
 		return c.doSearch(ctx, path, q)
 	})
 }
 
-func enoughExactTitles(found []Match, title string) bool {
+func (c *Client) extraTitlePage(ctx context.Context, path string, q url.Values) (*multiSearchResp, error) {
+	// Optional pages and their retries must leave time to return earlier matches.
+	const reserve = 250 * time.Millisecond
+	budget := time.Second
+	if deadline, ok := ctx.Deadline(); ok {
+		budget = min(budget, time.Until(deadline)-reserve)
+	}
+	if budget <= 0 {
+		return nil, context.DeadlineExceeded
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	return c.doSearch(ctx, path, q)
+}
+
+func enoughExactTitles(found []Match, title string, year int) bool {
 	want := strings.TrimSpace(title)
 	count := 0
 	for _, m := range found {
-		if exactTitle(m, want) {
+		if exactTitle(m, want) && (year <= 0 || m.Year == year) {
 			count++
 		}
 	}

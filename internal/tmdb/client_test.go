@@ -19,7 +19,7 @@ func (t *testTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL.RawQuery != "" {
 		testURL += "?" + req.URL.RawQuery
 	}
-	newReq, _ := http.NewRequest(req.Method, testURL, req.Body)
+	newReq, _ := http.NewRequestWithContext(req.Context(), req.Method, testURL, req.Body)
 	newReq.Header = req.Header
 	return http.DefaultTransport.RoundTrip(newReq)
 }
