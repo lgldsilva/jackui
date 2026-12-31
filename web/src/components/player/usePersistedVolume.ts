@@ -1,4 +1,5 @@
-import { useEffect, type RefObject } from 'react'
+import { PrivateSettings } from './playerSettings'
+import { useContext, useEffect, type RefObject } from 'react'
 import { load, save } from '../../lib/storage'
 
 // Mute/volume are per-USER preferences, not per-media: the <video> is recreated
@@ -48,6 +49,7 @@ export function usePersistedVolume({ mediaRef, forceMuted = false, elementKey }:
   /** Changes whenever the element is remounted, re-running the restore. */
   readonly elementKey?: string
 }): void {
+  const isPrivate = useContext(PrivateSettings) !== null
   useEffect(() => {
     const el = mediaRef.current
     if (!el) return
@@ -60,7 +62,7 @@ export function usePersistedVolume({ mediaRef, forceMuted = false, elementKey }:
     apply()
 
     const onVolumeChange = () => {
-      if (forceMuted) return
+      if (forceMuted || isPrivate) return
       writePersistedAudio(el.muted, el.volume)
     }
     // `loadstart` re-applies when only the src swaps (no remount, so no new key).
@@ -70,5 +72,5 @@ export function usePersistedVolume({ mediaRef, forceMuted = false, elementKey }:
       el.removeEventListener('volumechange', onVolumeChange)
       el.removeEventListener('loadstart', apply)
     }
-  }, [mediaRef, forceMuted, elementKey])
+  }, [mediaRef, forceMuted, elementKey, isPrivate])
 }

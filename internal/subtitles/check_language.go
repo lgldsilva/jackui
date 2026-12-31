@@ -15,14 +15,20 @@ var vocabulary = map[string]string{
 	"es-shared": "no los las todo para porque que lo le tu he",
 	"en":        "i you she we they it this that these my your our his her and the an to of in for on with from here there is are was were be have has had does did will would can could not but if when what how why where who know want go so at",
 	"en-shared": "he a do as",
-	"pt-BR":     "ônibus celular banheiro geladeira cadê grana",
-	"pt-PT":     "autocarro telemóvel frigorífico fixe ecrã",
+	// Directions and notices often address the reader in the second person.
+	// Require independent conversational evidence before deciding the language.
+	"en-speech": "i we my our she he they her his was were did",
+	"pt-speech": "eu nós meu minha ele ela eles elas gente sei estou tenho vou temos estava era foi",
+	"es-speech": "yo nosotros mi mis él ella ellos ellas sé estoy tengo voy quiero puedo fue",
+	"pt-BR":     "ônibus celular",
+	"pt-PT":     "autocarro telemóvel",
 }
 
 type cueEvidence struct {
-	words        wordSet
-	langCues     map[string]int
-	dialogueCues int
+	words     wordSet
+	langCues  map[string]int
+	totalCues int
+	longCue   bool
 }
 
 func newCueEvidence() cueEvidence {
@@ -30,92 +36,105 @@ func newCueEvidence() cueEvidence {
 }
 
 type wordToken struct {
-	lower      string
-	title      bool
-	breakAfter bool
-}
-
-func isTitleWord(runes []rune) bool {
-	if len(runes) < 2 || !unicode.IsUpper(runes[0]) {
-		return false
-	}
-	for _, r := range runes[1:] {
-		if unicode.IsLower(r) {
-			return true
-		}
-	}
-	return false
+	lower       string
+	capitalized bool
 }
 
 func tokenizeLine(line string) []wordToken {
 	var tokens []wordToken
 	var word []rune
-	var tag bool
-	flush := func(punct bool) {
+	var tag, ended bool
+	flush := func() {
 		if len(word) > 0 && len(word) <= 24 {
-			tokens = append(tokens, wordToken{
-				lower:      strings.ToLower(string(word)),
-				title:      isTitleWord(word),
-				breakAfter: punct,
-			})
-		} else if punct && len(tokens) > 0 {
-			tokens[len(tokens)-1].breakAfter = true
+			token := wordToken{lower: strings.ToLower(string(word)), capitalized: unicode.IsUpper(word[0])}
+			tokens = append(tokens, token)
 		}
 		word = word[:0]
 	}
 	for _, r := range line {
 		switch {
 		case r == '<' || r == '{':
-			flush(true)
+			flush()
 			tag = true
 		case r == '>' || r == '}':
 			tag = false
 		case tag:
 			continue
+		case r == '/' || r == '|' || unicode.IsSymbol(r) || len(tokens) > 0 && unicode.Is(unicode.Pd, r):
+			return nil
+		case r == '.' || r == '!' || r == '?' || r == '…':
+			flush()
+			ended = true
+		case ended && unicode.IsLetter(r):
+			// Another sentence may be a parallel translation.
+			return nil
 		case unicode.IsLetter(r):
 			word = append(word, r)
 		default:
-			flush(!unicode.IsSpace(r))
+			flush()
 		}
 	}
-	flush(true)
+	if !ended {
+		return nil
+	}
 	return tokens
 }
 
+// Count every cue in the denominator. Signs, names and parallel translations
+// must not let a single line of foreign dialogue speak for the whole track.
 func (e *cueEvidence) addCue(lines []string) {
 	if len(lines) == 0 {
 		return
 	}
-	for _, line := range lines {
-		if strings.ContainsAny(line, "♪♫") {
-			return
-		}
+	e.totalCues++
+	if len(lines) != 1 || strings.ContainsAny(lines[0], "[]") || strings.Count(lines[0], "<lang ") > 1 {
+		return
 	}
-	e.dialogueCues++
-	cueWords := make(wordSet)
-	for _, line := range lines {
-		cueWords.addTokens(tokenizeLine(line))
+	tokens := tokenizeLine(lines[0])
+	words := dialogueWords(tokens)
+	if len(words) == 0 {
+		return
 	}
-	for word := range cueWords {
+	e.longCue = e.longCue || len(tokens) >= 8
+	question := strings.ContainsRune(lines[0], '?')
+	for word := range words {
 		e.words[word] = true
 	}
-	for _, code := range []string{"pt", "en", "es", "pt-BR", "pt-PT"} {
-		if cueWords.score(code) > 0 {
+	for _, code := range []string{"pt", "en", "es"} {
+		if words.supportsDialogue(code, question) {
+			e.langCues[code]++
+		}
+	}
+	for _, code := range []string{"pt-BR", "pt-PT"} {
+		if words.score(code) > 0 {
 			e.langCues[code]++
 		}
 	}
 }
 
-func (w wordSet) addTokens(tokens []wordToken) {
+// A question elsewhere in the track cannot turn a sign into dialogue.
+func (w wordSet) supportsDialogue(code string, question bool) bool {
+	unique := w.score(code)
+	return unique > 0 && unique+w.score(code+"-shared") >= 3 && (question || w.score(code+"-speech") > 0)
+}
+
+func dialogueWords(tokens []wordToken) wordSet {
+	words := make(wordSet)
+	lower := 0
 	for i, tok := range tokens {
-		if !knownWords[tok.lower] {
+		if !tok.capitalized {
+			lower++
+		} else if i != 0 || len(tokens) < 2 || tokens[1].capitalized {
 			continue
 		}
-		if tok.title && !tok.breakAfter && i+1 < len(tokens) && tokens[i+1].title {
-			continue
+		if knownWords[tok.lower] {
+			words[tok.lower] = true
 		}
-		w[tok.lower] = true
 	}
+	if lower < 4 || 2*lower <= len(tokens) {
+		return nil
+	}
+	return words
 }
 
 var knownWords = func() wordSet {
@@ -139,13 +158,12 @@ func (w wordSet) score(language string) int {
 }
 
 func (e cueEvidence) bilingualConflict(winner string) bool {
-	winUnique := e.words.score(winner)
 	for _, code := range []string{"pt", "en", "es"} {
 		if code == winner {
 			continue
 		}
 		other := e.words.score(code)
-		if other >= 2 && winUnique < 3*other {
+		if other >= 2 {
 			return true
 		}
 	}
@@ -167,7 +185,9 @@ func (e cueEvidence) detected() string {
 	if first < 5 || first < 2*second || e.words.score(lang) < 2 {
 		return ""
 	}
-	if e.dialogueCues >= 2 && e.langCues[lang] < 2 {
+	// A single cue must carry an entire sentence. In longer tracks require
+	// independent support in a majority of cues, never just scattered words.
+	if e.totalCues == 1 && !e.longCue || 2*e.langCues[lang] <= e.totalCues {
 		return ""
 	}
 	if e.bilingualConflict(lang) {
@@ -219,7 +239,7 @@ func (e cueEvidence) compareVariant(expected string) string {
 	if br > pt {
 		dominant = "pt-BR"
 	}
-	if e.dialogueCues >= 2 && e.langCues[dominant] < 2 {
+	if e.totalCues >= 2 && e.langCues[dominant] < 2 {
 		return unknown
 	}
 	if strings.EqualFold(dominant, expected) {

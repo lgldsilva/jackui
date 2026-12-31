@@ -3,7 +3,7 @@ import { FileVideo, ChevronRight, ChevronDown } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { TorrentInfo } from '../../api/client'
 import { useHoverThumb } from '../FileThumbHover'
-import { usePersistedState } from '../../lib/storage'
+import { usePlayerSetting } from './playerSettings'
 import { buildFileTree, pathsToExpand, hasSubdirs } from '../../lib/fileTree'
 import { fileType, filterAndSortFiles, type FileType } from './playerFormat'
 import { FileRow } from './FileRow'
@@ -63,7 +63,7 @@ export const FilePickerSidebar = memo(function FilePickerSidebar({
   const { t } = useTranslation()
   // Default: remember the last choice; first time = Lista (don't surprise
   // existing users). Tree is opt-in even when the torrent has subfolders.
-  const [view, setView] = usePersistedState<FileView>('player.fileView', 'list')
+  const [view, setView] = usePlayerSetting<FileView>('player.fileView', 'list')
   const treeable = useMemo(() => hasSubdirs(info.files), [info.files])
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
 

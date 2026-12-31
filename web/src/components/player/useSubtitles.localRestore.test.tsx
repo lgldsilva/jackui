@@ -65,6 +65,7 @@ describe('restoring a saved local sidecar with empty name cache', () => {
         info,
         selectedFile: 0,
         serverReady: true,
+        privatePlayback: false,
         result: null,
         mediaToken: 'tok',
         setProbe: vi.fn(),

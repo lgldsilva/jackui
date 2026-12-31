@@ -9,8 +9,12 @@ const folderOf = (path?: string) => split(path).slice(0, -1).join('/')
 
 // The subtitle's name without format and language. "forced" or "sdh" stay: that
 // is another subtitle, not another format of the same one.
-const LANGUAGE = /[ ._-](?:pt[-_]?br|pt[-_]?pt|pt|por|portuguese)(?=$|[ ._-](?:forced|sdh|cc)$)/
+const LANGUAGE = /[ ._-](?:pt[-_]?br|pt[-_]?pt|pt|por|portuguese)(?=$|[ ._-](?:forced|for[çc]ada|sdh|cc)$)/
 const titleOf = (sidecar?: string) => stemOf(sidecar).replace(LANGUAGE, '')
+
+export function isForcedSidecar(path: string): boolean {
+  return /(?:^|[^\p{L}\p{N}])(?:forced|for[çc]ada)(?![\p{L}\p{N}])/u.test(stemOf(path).normalize())
+}
 
 // 1920x1080 and 5.1x264 look like 1x02 but are a picture size and a codec.
 const EPISODE_MARKS = [
@@ -64,7 +68,7 @@ function secondChoice(portuguese: readonly SidecarSubtitle[], near: readonly Sid
   if (!mine || !theirs) return first
   // Half of a double episode has no lines for the rest of it.
   if (isDouble(video)) {
-    return near.find(s => isDouble(s.path) && episodeOf(s.path) === mine && !/forced/i.test(stemOf(s.path)))
+    return near.find(s => isDouble(s.path) && episodeOf(s.path) === mine && !isForcedSidecar(s.path))
   }
   return mine === theirs ? first : near.find(s => shortName(s.path, video))
 }

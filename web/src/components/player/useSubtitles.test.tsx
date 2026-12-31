@@ -106,6 +106,7 @@ function makeOpts(over: Partial<SubsOpts> = {}): SubsOpts {
     info: torrentInfo(),
     selectedFile: 0,
     serverReady: true,
+    privatePlayback: false,
     result: null,
     mediaToken: 'tok',
     setProbe: vi.fn(),
@@ -697,6 +698,109 @@ describe('checks only obtained subtitles', () => {
   const embedded = { audio: [], subtitles: [{ index: 4, language: 'por', title: 'Voice' }] }
   const cues = [{ startTime: 1, endTime: 4, text: 'My silver kite is over the field.' }] as unknown as TextTrackCueList
   const sidecar = { index: 2, language: 'pt', format: 'srt', path: 'show.srt', size: 124 }
+
+  it.each(['forced', 'FORÇADA', 'forcada', 'unforced'])('detects sidecar marker %s with auto fetch off', async marker => {
+    const path = `Show S01E01.pt.${marker}.srt`
+    const info = torrentInfo()
+    info.files.push({ ...info.files[0], index: 2, path, isVideo: false, size: 124, downloaded: 124 })
+    mocks.streamSidecars.mockResolvedValue([{ ...sidecar, path }])
+    const { result } = await renderSubs({ info, autoFetchEnabled: false })
+    expect(result.current.sidecarIdx).toBe(2)
+    act(() => result.current.subtitleLoaded(cues))
+    await drain()
+    expect(mocks.checkSubtitle).toHaveBeenCalledTimes(1)
+    expect(mocks.checkSubtitle.mock.calls[0][0].forced).toBe(marker === 'unforced' ? undefined : true)
+    expect(mocks.subtitleAutoStatus).not.toHaveBeenCalled()
+  })
+
+  it.each(['rejection', 'probe'])('accepts the embedded track when %s arrives first', async first => {
+    const check = deferred<typeof wrong>()
+    const tracks = deferred<typeof embedded>()
+    const good = { language: 'yes', video: 'unknown' }
+    mocks.streamProbe.mockReturnValueOnce(tracks.promise)
+    mocks.subtitleAutoStatus.mockResolvedValue(ready)
+    mocks.checkSubtitle.mockReturnValueOnce(check.promise).mockResolvedValue(good)
+    const { result } = await renderSubs()
+    expect(result.current.autoSub).toEqual(ready.subtitle)
+    expect(mocks.checkSubtitle.mock.calls[0][0]).toMatchObject({ id: '71' })
+    const reject = () => act(async () => check.resolve(wrong))
+    const discover = () => act(async () => tracks.resolve(embedded))
+    if (first === 'rejection') {
+      await reject()
+      expect(result.current.subtitleCheck).toEqual(wrong)
+      await discover()
+    } else {
+      await discover()
+      await reject()
+    }
+    expect(result.current.embeddedSub).toBe(4)
+    expect(result.current.autoSub).toBeNull()
+    expect(result.current.subtitleCheck).toBeNull()
+    act(() => result.current.subtitleLoaded(cues))
+    await drain()
+    expect(result.current.subtitleCheck).toEqual(good)
+    expect(mocks.checkSubtitle).toHaveBeenCalledTimes(2)
+    expect(mocks.subtitleAutoStatus).toHaveBeenCalledTimes(1)
+    expect(mocks.subtitlesAuto).not.toHaveBeenCalled()
+    expect(mocks.subtitlesSearch).not.toHaveBeenCalled()
+  })
+
+  it.each(['rejection', 'probe'])('keeps the independent probe after sidecar rejection with %s first', async first => {
+    const probed = { ...embedded, durationSec: 3020 }
+    const tracks = deferred<typeof probed>()
+    const check = deferred<typeof wrong>()
+    const info = torrentInfo()
+    info.files.push({ ...info.files[0], index: 2, isVideo: false, size: 124, downloaded: 124 })
+    mocks.streamSidecars.mockResolvedValue([sidecar])
+    mocks.streamProbe.mockReturnValueOnce(tracks.promise)
+    const good = { language: 'yes', video: 'unknown' }
+    mocks.checkSubtitle.mockImplementation(request => request.fileName === sidecar.path ? check.promise : Promise.resolve(good))
+    mocks.subtitleAutoStatus.mockResolvedValue({ status: 'pending' })
+    const { result } = renderHook(() => {
+      const [probe, setProbe] = useState<StreamProbe | null>(null)
+      return useSubtitles(makeOpts({ info, probe, setProbe }))
+    })
+    await drain()
+    expect(result.current.sidecarIdx).toBe(2)
+    const polls = mocks.subtitleAutoStatus.mock.calls.length
+    act(() => result.current.subtitleLoaded(cues))
+    if (first === 'probe') {
+      await act(async () => tracks.resolve(probed))
+      expect(mocks.checkSubtitle.mock.calls[0][1].aborted).toBe(true)
+      expect(mocks.checkSubtitle.mock.lastCall?.[0]).toMatchObject({ fileName: sidecar.path, duration: 3020 })
+    }
+    await act(async () => check.resolve(wrong))
+    if (first === 'rejection') await act(async () => tracks.resolve(probed))
+    expect(result.current.sidecarIdx).toBeNull()
+    expect(result.current.embeddedSub).toBe(4)
+    expect(result.current.subtitleCheck).toBeNull()
+    act(() => result.current.subtitleLoaded(cues))
+    await drain()
+    expect(mocks.checkSubtitle.mock.lastCall?.[0]).toMatchObject({ fileName: 'Voice', duration: 3020 })
+    expect(result.current.subtitleCheck).toEqual(good)
+    expect(mocks.subtitleAutoStatus).toHaveBeenCalledTimes(polls)
+    expect(mocks.streamProbe).toHaveBeenCalledTimes(1)
+  })
+
+  it('never writes private manual picks or offsets over public choices', async () => {
+    const key = `sub.${HASH}.0`
+    const original = { external: '12', sidecar: null, embedded: null, offset: 1.5 }
+    save(key, original)
+    const opts = { privatePlayback: true, autoFetchEnabled: false }
+    const { result, rerender, unmount } = await renderSubs(opts)
+    const pick = { id: '71', fileName: 'Private.pt.srt', release: 'Private', language: 'pt', season: 3, episode: 4 }
+    act(() => result.current.pickSubtitle(pick as Subtitle))
+    act(() => result.current.adjustSubOffset(1))
+    expect(result.current.subActive).toBe('71')
+    expect.soft(load(key, null)).toEqual(original)
+    rerender({ v: makeOpts({ ...opts, selectedFile: 1 }) })
+    act(() => result.current.setEmbeddedSub(5))
+    unmount()
+    expect(load(`sub.${HASH}.1`, null)).toBeNull()
+    const reopened = await renderSubs()
+    expect(reopened.result.current.subActive).toBe('12')
+    expect(reopened.result.current.subOffset).toBe(1.5)
+  })
 
   it.each([wrong, { language: 'yes', video: 'other' }])('drops a wrong auto track once (%j)', async verdict => {
     mocks.subtitleAutoStatus.mockResolvedValue(ready)

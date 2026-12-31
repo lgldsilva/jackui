@@ -1,5 +1,5 @@
 import { savePlayhead, useCopyFallback, usePlaybackIntent } from './player/usePlaybackIntent'
-import { usePlaybackPreference } from './player/playbackPreference'
+import { PrivateSettings, usePlaybackSettings, usePlayerSetting, useSidebar, useSpeed } from './player/playerSettings'
 import { useCallback, useState, useEffect, useRef, lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 import { X, Loader2, AlertCircle, Maximize2 } from 'lucide-react'
@@ -11,7 +11,6 @@ import {
   getSubtitleSettings,
   type SubtitleSettings,
 } from '../api/client'
-import { usePersistedState } from '../lib/storage'
 import { useScrollLock } from '../lib/useScrollLock'
 import { useSwipe } from '../lib/useSwipe'
 import { useIncognito } from '../lib/incognito'
@@ -133,19 +132,10 @@ export default function PlayerModal({
   const lastResumeSaveRef = useRef(0)
   const bufferRetryRef = useRef(0)
 
-  // Sidebar (file list) open/closed state. Persisted to localStorage.
-  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => {
-    // Music mode is album-browsing first — open the track list by default.
-    if (audioMode) return true
-    const stored = localStorage.getItem('jackui.playerSidebar')
-    return stored === null ? true : stored === '1'
-  })
-  useEffect(() => {
-    localStorage.setItem('jackui.playerSidebar', sidebarOpen ? '1' : '0')
-  }, [sidebarOpen])
   // Incognito mode: synced with the global toggle in the navbar (localStorage).
   const [incognito, setIncognito] = useIncognito()
   const privatePlayback = useHeldPrivacy(info?.infoHash, openingPrivate)
+  const [sidebarOpen, setSidebarOpen] = useSidebar(audioMode, privatePlayback)
   // Auth enabled on the server? With auth off the media routes are public.
   const { enabled: authEnabled } = useAuth()
 
@@ -187,16 +177,13 @@ export default function PlayerModal({
   const [showInfo, setShowInfo] = useState(false)
   const [hashCopied, setHashCopied] = useState(false)
   // Variable playback speed for audiobooks / lectures. Persisted in localStorage.
-  const [playbackSpeed, setPlaybackSpeed] = useState<number>(() => {
-    const stored = Number.parseFloat(localStorage.getItem('jackui.playbackSpeed') || '1')
-    return Number.isFinite(stored) && stored > 0 ? stored : 1
-  })
+  const [playbackSpeed, setPlaybackSpeed] = useSpeed(privatePlayback)
   // File list filter.
   const [fileFilter, setFileFilter] = useState('')
   const [fileTypeFilter, setFileTypeFilter] = useState<FileType>('all')
   // Size sort is shared (persisted) with TorrentContentsModal.
-  const [fileSortBySize, setFileSortBySize] = usePersistedState('fileview.sortBySize', false)
-  const [fileSizeDesc, setFileSizeDesc] = usePersistedState('fileview.sizeDesc', true)
+  const [fileSortBySize, setFileSortBySize] = usePlayerSetting('fileview.sortBySize', false, privatePlayback)
+  const [fileSizeDesc, setFileSizeDesc] = usePlayerSetting('fileview.sizeDesc', true, privatePlayback)
   const hoverThumb = useHoverThumb()
 
   // Favorites — auto-mark after 5min of actual playback (currentTime accumulates)
@@ -230,7 +217,7 @@ export default function PlayerModal({
 
   // Subtitle cluster (external/embedded/sidecar/custom tracks, OpenSubtitles
   // panel, sync offset). probe stays here (shared) and is fed in via setProbe.
-  const subs = useSubtitles({ videoRef, videoError, probe, info, selectedFile, serverReady, result, mediaToken, setProbe, autoFetchEnabled: subtitleSettings?.auto_fetch ?? false })
+  const subs = useSubtitles({ privatePlayback, videoRef, videoError, probe, info, selectedFile, serverReady, result, mediaToken, setProbe, autoFetchEnabled: subtitleSettings?.auto_fetch ?? false })
   const {
     subActive, embeddedSub, customSubURL, localEmbeddedVttURL, sidecarIdx,
     resetSubtitles, resetSubtitlesForFile,
@@ -381,7 +368,7 @@ export default function PlayerModal({
   })
 
   // Register on open, before a slow add/probe can invert the user's play order.
-  const preference = usePlaybackPreference()
+  const { settings, preference } = usePlaybackSettings(privatePlayback)
   const mediaKey = result && !audioMode ? [result.infoHash || result.magnetUri || result.link || result.title, fileGeneration].join(':') : ''
   const [copyFailure, setCopyFailure] = useState('')
   const retryCopy = copyFailure === mediaKey && forceH264
@@ -496,6 +483,7 @@ export default function PlayerModal({
   )
 
   return (
+    <PrivateSettings.Provider value={settings}>
     <div ref={shellRef} data-mini-player={minimized || undefined} {...shellProps({ minimized, audioMode, fullViewport, onHome, onClose, setMinimized, ariaLabel: info?.name || result.title })}>
       <div className={minimizedOrFullClass(minimized, audioMode, fullViewport)}>
         {/* Minimized (PiP) control strip — renderPlayerHeader returns null when
@@ -709,5 +697,6 @@ export default function PlayerModal({
       )}
       {hoverThumb.popover}
     </div>
+    </PrivateSettings.Provider>
   )
 }

@@ -133,12 +133,15 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
     savePlaylistSnapshot(playlist.name, playlist.items, playlist.order[playlist.position])
   }, [playlist, privateList])
 
+  // Only a public single title replaces the saved playlist. Decide after
+  // usePrivatePlayback has applied the sticky privacy of the current title.
+  useEffect(() => {
+    if (current && !playlist && !privatePlayback) clearPlaylistSnapshot()
+  }, [current, playlist, privatePlayback])
+
   const playSingle = useCallback((result: SearchResult, initialFileIndex?: number, initialSeek?: number, expand = false, passive = false) => {
     setStartExpanded(expand)
     setPlaylist(null)
-    // Single item replaces the playlist context — clears the snapshot so a
-    // cold boot doesn't resurrect an old list the user is no longer in.
-    clearPlaylistSnapshot()
     setCurrent({ result, fileIdx: initialFileIndex, initialSeek, passive })
   }, [])
 
@@ -185,8 +188,8 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
     setDeepLinkMode(false) // leaving the player exits full-viewport; later plays are modal
     // Close (X) = dismiss: don't restore on the next boot. Killing the app does NOT
     // go through here (the playlist persists in the snapshot → it's restored on reopen).
-    clearPlaylistSnapshot()
-  }, [])
+    if (!privatePlayback && !privateList) clearPlaylistSnapshot()
+  }, [privatePlayback, privateList])
 
   const goTo = useCallback((delta: number, passive = false) => {
     const pl = playlistRef.current

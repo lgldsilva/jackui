@@ -19,6 +19,7 @@ import { rejectionCheck, useSubtitleCheck } from './useSubtitleCheck'
 import { useToast } from '../Toast'
 
 type UseSubtitlesOpts = {
+  readonly privatePlayback: boolean
   readonly probe?: StreamProbe | null
   readonly videoError?: boolean
   readonly videoRef: RefObject<HTMLVideoElement>
@@ -53,7 +54,7 @@ export function useSubtitles(opts: UseSubtitlesOpts) {
   const [subResults, setSubResults] = useState<Subtitle[]>([])
   const [subLoading, setSubLoading] = useState(false)
   const [subError, setSubError] = useState('')
-  const [choice, setChoice] = useSubtitleChoicePersist(info, selectedFile)
+  const [choice, setChoice] = useSubtitleChoicePersist(info, selectedFile, opts.privatePlayback)
   const { subActive, embeddedSub, sidecarIdx, subOffset, autoSub, customSubURL, customSubName } = choice
   const [searchSource, setSearchSource] = useState<'hash' | 'title' | null>(null)
   const sub = effectiveSubtitle(choice)
@@ -219,23 +220,20 @@ export function useSubtitles(opts: UseSubtitlesOpts) {
   const trackKey = sub?.kind === 'sidecar' && info ? streamSidecarURL(info.infoHash, sub.id, mediaToken) : ''
   const originals = useSubtitleOffset({ videoRef, mediaToken, trackKey, videoError: opts.videoError, ...choice, fileKey: choice.key, localEmbeddedVttURL })
 
-  const verification = useSubtitleCheck({ choice, setChoice, info, selectedFile, probe: opts.probe, sidecars, originals: originals.current })
+  const verification = useSubtitleCheck({
+    choice, setChoice, info, selectedFile, probe: opts.probe, sidecars, originals: originals.current,
+    privatePlayback: opts.privatePlayback,
+  })
 
   useTrackProbe({
     info, selectedFile, serverReady, setProbe, setSidecars,
-    onDiscover: (kind, index) => setChoice(prev => {
-      // Check the latest state, including other responses in this React batch.
-      if (prev.manual) return prev
-      const track = kind === 'embedded' ? { embeddedSub: index } : { sidecarIdx: index }
-      if (effectiveSubtitle({ ...prev, ...track })?.kind !== kind) return prev
-      return { ...prev, ...emptySubtitle, check: undefined, ...track }
-    }),
+    onDiscover: verification.onDiscover,
   })
 
   useSubtitleAutoFetch({
     info, selectedFile, serverReady,
     isVideoFile: !!info?.files[selectedFile]?.isVideo,
-    autoFetchEnabled, manualPicked: choice.manual,
+    autoFetchEnabled: autoFetchEnabled && !choice.autoSettled, manualPicked: choice.manual,
     subActive, embeddedSub, sidecarIdx, customSubURL,
     onReady: (sub) => {
       setChoice(prev => prev.manual || effectiveSubtitle(prev) ? prev : { ...prev, autoSub: sub })
@@ -277,7 +275,7 @@ export function useSubtitles(opts: UseSubtitlesOpts) {
     : getSubtitleLabel(embeddedSub, subActive, autoSource, subLoading, autoSub !== null)
 
   return {
-    ...verification,
+    subtitleLoaded: verification.subtitleLoaded, subtitleCheck: verification.subtitleCheck,
     subOpen, subResults, subLoading, subError, subActive, subOffset, autoSource,
     embeddedSub, customSubURL, customSubName, localEmbeddedVttURL, sidecars, sidecarIdx,
     autoSub, autoFailed,

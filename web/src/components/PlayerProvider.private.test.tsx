@@ -35,6 +35,9 @@ function answer(url: string): unknown {
   const hash = url.includes(OTHER) ? OTHER : HASH
   if (/\/stream\/(info|metadata)\//.test(url)) return info(hash)
   if (/^\/library\/hash/.test(url)) return { id: hash === HASH ? 1 : 2, infoHash: hash, resumeSeconds: 0, durationSeconds: 0, lastFileIndex: -1, primaryFileIndex: 0 }
+  if (url.startsWith('/stream/probe/')) return {
+    durationSec: 6000, audio: [], subtitles: [{ index: 4, language: 'por', title: 'Coast', type: 'subtitle', codec: 'srt' }],
+  }
   if (url.startsWith('/local/play')) return { kind: 'direct', url: `/api/local/file?${url.split('?')[1]}` }
   if (url === '/auth/media-token') return { token: 'media', expiresIn: 21600 }
   if (/favorites|folders|devices|sessions/.test(url)) return []
@@ -203,4 +206,77 @@ it('a folder opened in incognito goes on in private by itself, also when it repe
   // The same folder opened again is another list.
   act(() => player.playPlaylist('s', folder()))
   await waitFor(() => expect(stored()).toEqual(['jackui:player.playlistSnapshot']))
+})
+
+const subtitleKey = `jackui:sub.${HASH}.0`
+const dialogue = 'Our hidden lighthouse is on the shore.'
+const checks = () => sent.filter(s => s.call === 'post /subtitles/check')
+
+async function loadEmbeddedTrack() {
+  const track = await waitFor(() => {
+    const element = document.querySelector<HTMLTrackElement>('video track[kind="subtitles"]')
+    expect(element?.src).toContain(`/stream/subtrack/${HASH}/0/4`)
+    return element!
+  })
+  const cues = [{ startTime: 2, endTime: 6, text: dialogue }]
+  Object.defineProperty(track, 'track', { configurable: true, value: { cues } })
+  await act(async () => { fireEvent.load(track) })
+}
+
+it('checks a loaded public subtitle with the original cues and persists its index', async () => {
+  await start(false)
+  await loadEmbeddedTrack()
+  await waitFor(() => expect(checks()).toHaveLength(1))
+  expect(checks()[0].body).toEqual({
+    video: 'E01.mp4', language: 'por', fileName: 'Coast', duration: 6000,
+    text: `WEBVTT\n\n00:00:02.000 --> 00:00:06.000\n${dialogue}`,
+  })
+  expect(JSON.parse(localStorage.getItem(subtitleKey)!)).toMatchObject({ embedded: 4 })
+})
+
+it('keeps loaded private subtitles out of requests and storage even after incognito is off', async () => {
+  const original = JSON.stringify({ external: null, embedded: 4, sidecar: null, offset: 1.5 })
+  mount(true)
+  localStorage.setItem(subtitleKey, original)
+  localStorage.setItem('jackui:player.playlistSnapshot', 'public list')
+  const writes = vi.spyOn(Storage.prototype, 'setItem')
+  const removals = vi.spyOn(Storage.prototype, 'removeItem')
+  try {
+    await open()
+    await loadEmbeddedTrack()
+    act(() => setIncognito(false))
+    await loadEmbeddedTrack()
+    fireEvent.volumeChange(await video())
+    const mode = document.querySelector<HTMLSelectElement>('select:has(option[value="compatibility"])')!
+    fireEvent.change(mode, { target: { value: 'direct' } })
+    expect(mode.value).toBe('direct')
+    await watch(4, 1)
+    act(() => player.close())
+    await act(async () => {})
+    expect.soft(checks()).toEqual([])
+    expect.soft(JSON.stringify(sent)).not.toContain(dialogue)
+    expect.soft(records()).toEqual([])
+    expect(writes.mock.calls.some(([key]) => key === 'jackui:incognito')).toBe(true)
+    const changes = [...writes.mock.calls, ...removals.mock.calls]
+    expect.soft(changes.filter(([key]) => key.startsWith('jackui:sub.'))).toEqual([])
+    expect.soft(changes.filter(([key]) => key !== 'jackui:incognito')).toEqual([])
+    expect(JSON.stringify(changes)).not.toContain(dialogue)
+    expect(localStorage.getItem(subtitleKey)).toBe(original)
+    expect(localStorage.getItem('jackui:player.playlistSnapshot')).toBe('public list')
+  } finally {
+    writes.mockRestore()
+    removals.mockRestore()
+  }
+})
+
+it('preserves the public playlist when switching files in the same private torrent', async () => {
+  const key = 'jackui:player.playlistSnapshot'
+  mount(true)
+  localStorage.setItem(key, 'previous public list')
+  await open()
+  act(() => setIncognito(false))
+  act(() => player.playSingle(title(HASH), 1))
+  expect(localStorage.getItem(key)).toBe('previous public list')
+  act(() => player.close())
+  expect(localStorage.getItem(key)).toBe('previous public list')
 })

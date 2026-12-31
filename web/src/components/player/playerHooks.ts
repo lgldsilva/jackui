@@ -428,6 +428,7 @@ function savedSubtitleChoice(key: string) {
 export type SubtitleChoice = typeof emptySubtitle & {
   key: string
   manual: boolean
+  autoSettled?: boolean
   subOffset: number
   picked?: SubtitleMetadata
   check?: SubtitleCheck
@@ -448,7 +449,7 @@ function restoreChoice(key: string): SubtitleChoice {
   return choice
 }
 
-export function useSubtitleChoicePersist(info: TorrentInfo | null, selectedFile: number) {
+export function useSubtitleChoicePersist(info: TorrentInfo | null, selectedFile: number, privatePlayback: boolean) {
   const key = info?.infoHash && selectedFile >= 0 ? `sub.${info.infoHash}.${selectedFile}` : ''
   const [choice, setChoice] = useState(() => restoreChoice(key))
   // Switch the whole choice before committing effects, even when the caller
@@ -456,9 +457,9 @@ export function useSubtitleChoicePersist(info: TorrentInfo | null, selectedFile:
   if (choice.key !== key) setChoice(restoreChoice(key))
   const { subActive, embeddedSub, sidecarIdx, subOffset, picked } = choice
   useEffect(() => {
-    if (!key || choice.key !== key) return
+    if (privatePlayback || !key || choice.key !== key) return
     save<SubChoiceLite>(key, { external: subActive, embedded: embeddedSub, sidecar: sidecarIdx, offset: subOffset, picked })
-  }, [key, choice.key, subActive, embeddedSub, sidecarIdx, subOffset, picked])
+  }, [privatePlayback, key, choice.key, subActive, embeddedSub, sidecarIdx, subOffset, picked])
   return [choice, setChoice] as const
 }
 

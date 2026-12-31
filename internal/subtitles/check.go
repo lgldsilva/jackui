@@ -92,8 +92,8 @@ func endSeconds(groups [][]byte) float64 {
 }
 
 func (t CheckTarget) videoSignal(end float64) string {
-	season, episode := episodeOf(t.Video)
-	if episode > 0 && t.hasConsistentEpisodeMismatch(season, episode) {
+	video := episodeOf(t.Video)
+	if video.episode > 0 && t.hasConsistentEpisodeMismatch(video) {
 		return "other"
 	}
 	// Sparse or forced tracks often end early. Allow short credit overruns too.
@@ -103,48 +103,50 @@ func (t CheckTarget) videoSignal(end float64) string {
 	return unknown
 }
 
-func (t CheckTarget) hasConsistentEpisodeMismatch(season, episode int) bool {
-	fileMatch, fileDiff := nameSignal(t.FileName, season, episode)
-	relMatch, relDiff := nameSignal(t.Release, season, episode)
-	metaMatch := t.Season > 0 && t.Episode > 0 && t.Season == season && t.Episode == episode
-	metaDiff := different(t, season, episode)
-	return (fileDiff || relDiff || metaDiff) && !(fileMatch || relMatch || metaMatch)
+type episodeMarker struct {
+	season, episode int
+	ambiguous       bool
 }
 
-func different(t CheckTarget, season, episode int) bool {
-	return t.Season > 0 && t.Season != season || t.Episode > 0 && t.Episode != episode
-}
-
-func nameSignal(name string, season, episode int) (matched, differed bool) {
-	s, e := episodeOf(name)
-	if e <= 0 {
-		return false, false
+func (t CheckTarget) hasConsistentEpisodeMismatch(video episodeMarker) bool {
+	if t.Season == video.season && t.Episode == video.episode {
+		return false
 	}
-	return s == season && e == episode, s != season || e != episode
+	mismatch := t.Season > 0 && t.Season != video.season || t.Episode > 0 && t.Episode != video.episode
+	for _, name := range []string{t.FileName, t.Release} {
+		mark := episodeOf(name)
+		// Ranges and release suffixes may include this episode. Only an
+		// absent marker leaves the decision entirely to other sources.
+		if mark.ambiguous || mark == video {
+			return false
+		}
+		mismatch = mismatch || mark.episode > 0
+	}
+	return mismatch
 }
 
 var episodeMark = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:[st]([0-9]{1,3})[ ._-]*e([0-9]{1,4})|([0-9]{1,2})x([0-9]{2,3}))`)
 var continuation = regexp.MustCompile(`(?i)^(?:[a-z0-9]|[^a-z0-9]+(?:and |to |até |a |e |y )?e?[0-9]{1,3}(?:[^a-z0-9]|$))`)
 
-func episodeOf(name string) (int, int) {
+func episodeOf(name string) episodeMarker {
 	name = path.Base(strings.ReplaceAll(name, "\\", "/"))
 	marks := episodeMark.FindAllStringSubmatchIndex(name, 2)
 	if len(marks) != 1 {
-		return 0, 0
+		return episodeMarker{ambiguous: len(marks) > 1}
 	}
 	m := marks[0]
 	if continuation.MatchString(name[m[1]:]) {
-		return 0, 0
+		return episodeMarker{ambiguous: true}
 	}
 	pair := m[2:6]
 	if pair[0] < 0 {
 		pair = m[6:]
 		codec := name[pair[2]:pair[3]]
 		if codec == "264" || codec == "265" {
-			return 0, 0
+			return episodeMarker{}
 		}
 	}
 	season, _ := strconv.Atoi(name[pair[0]:pair[1]])
 	episode, _ := strconv.Atoi(name[pair[2]:pair[3]])
-	return season, episode
+	return episodeMarker{season: season, episode: episode}
 }
