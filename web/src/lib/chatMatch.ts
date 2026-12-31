@@ -1,7 +1,9 @@
 import type { ChatIntent } from '../api/chat'
-import { MARKER_RE, NUMBER_WORDS, STOP_WORDS, normalizeTokens, stripAccents } from './chatText'
+import { MARKER_RE, NUMBER_WORDS, STOP_WORDS, normalizeText, normalizeTokens, stripAccents } from './chatText'
 
 export { normalizeText, normalizeTokens, stripAccents } from './chatText'
+
+export type LibraryFit = 'yes' | 'maybe' | 'no'
 
 const DIMENSION_RE = /(?:^|[^a-z0-9])\d{3,4}[x×]\d{3,4}p?(?=$|[^a-z0-9])/gi
 // Separate integer units from decimal sizes so "2021.10bit" or "2021.5GB" never swallows the release year.
@@ -16,7 +18,7 @@ const AUDIO_CH_RE = /(?:^|[^a-z0-9])[1-9]\.[0-9](?:\.[0-9])?(?:ch)?(?=$|[^a-z0-9
 const SE_TOKEN_RE = /(?:^|[^a-z0-9])(?:s\d{1,3}(?:[._\s-]*e\d{1,3})+(?:-\s*e?\d{1,3})?|s\d{1,3}|\d{1,2}x\d{1,3})(?=$|[^a-z0-9])/gi
 
 const YEAR_RE = /(?:^|[^a-z0-9])(18[89]\d|19\d{2}|20\d{2})(?=$|[^a-z0-9])/g
-const SE_CHAIN_RE = /(?:^|[^a-z0-9])s(\d{1,3})((?:\s*e\d{1,3})+)(?:-e?(\d{1,3})(?=$|[^a-z0-9]))?(?=$|[^a-z0-9])/gi
+const SE_CHAIN_RE = /(?:^|[^a-z0-9])s(\d{1,3})[\s-]*(e\d{1,3}(?:\s*e\d{1,3})*)(?:-e?(\d{1,3})(?=$|[^a-z0-9]))?(?=$|[^a-z0-9])/gi
 const CROSS_RE = /(?:^|[^a-z0-9])(\d{1,2})x(\d{1,3})(?=$|[^a-z0-9])/gi
 const SEASON_RE = /\bs(\d{1,3})\b|\b(?:season|temporada)\s*(\d{1,3})\b/gi
 // "2nd season", "2ª temporada"
@@ -152,21 +154,23 @@ function extractSeasons(name: string): number[] {
   return [...seasons]
 }
 
-function matchesSeasonEpisode(name: string, season: number, episode: number): boolean {
-  if (season <= 0) return true
-  if (episode > 0) {
-    return extractSeasonEpisodes(name).some(p => p.season === season && p.episode === episode)
-  }
-  return extractSeasons(name).includes(season)
+function seasonEpisodeFit(name: string, season: number, episode: number): LibraryFit {
+  if (episode <= 0) return season <= 0 || extractSeasons(name).includes(season) ? 'yes' : 'no'
+  const pairs = extractSeasonEpisodes(name)
+  // Without a season, a name that states no episode may be the pack it is in.
+  if (season <= 0 && pairs.length === 0) return 'maybe'
+  return pairs.some(p => p.episode === episode && (season <= 0 || p.season === season)) ? 'yes' : 'no'
 }
 
 // Everything that is not the title: replaced by a blank, or by a mark that
 // tells where the title ended.
 function stripTechMetadata(name: string, by = ' '): string {
+  // Audio channels never open a name: "9.1.1.2018" is the series 9-1-1.
+  const opening = name.replace(/^\d(?:\.\d)+(?!\d)/, m => m.replaceAll('.', ' '))
   return [
     DIMENSION_RE, CH_LAYOUT_RE, DEC_UNIT_RE, INT_UNIT_RE, RESOLUTION_RE,
     CODEC_RE, AUDIO_CODEC_CH_RE, AUDIO_CH_RE, SE_TOKEN_RE,
-  ].reduce((rest, re) => rest.replace(re, by), name)
+  ].reduce((rest, re) => rest.replace(re, by), opening)
 }
 
 function matchTargetTokens(phrase: string): string[] {
@@ -208,17 +212,26 @@ function phraseMatches(phrase: string, name: string): boolean {
 }
 
 // Files that come with a film but are not the film.
-const EXTRA_FILE_RE = /\.(?:srt|ass|ssa|vtt|sub|idx|sup|nfo|txt|jpe?g|png|url)$/i
+const EXTRA_FILE_RE = /\.(?:srt|ass|ssa|vtt|sub|idx|sup|nfo|txt|jpe?g|png|url|mp3|m4a|ogg|wav|wma|alac|mka)$/i
+// A lone track, or the folder of a film named after its audio.
+const AUDIO_ENDING_RE = /\.(?:e?ac3|dts|aac|flac|opus)$/i
+const EXTRA_WORD_RE = /\b(?:trailers?|teasers?|samples?|amostra|featurettes?)\b/i
+const BONUS_WORD_RE = /\b(?:extras?|bonus|behind the scenes|deleted scenes|making of|interviews?|gag reel|outtakes?)\b/i
 
-export type LibraryFit = 'yes' | 'maybe' | 'no'
+// Whether the name has a word that marks an extra and is not in the title.
+const marks = (re: RegExp, name: string, phrases: readonly string[]) =>
+  re.test(normalizeText(name)) && !phrases.some(p => re.test(normalizeText(p)))
 
 export function libraryFit(
   name: string,
   intent: Pick<ChatIntent, 'title' | 'year' | 'season' | 'episode'> & { readonly aliases?: readonly string[] },
 ): LibraryFit {
-  if (EXTRA_FILE_RE.test(name) || !matchesSeasonEpisode(name, intent.season, intent.episode)) return 'no'
   const phrases = [intent.title, ...(intent.aliases ?? [])]
+  const episode = seasonEpisodeFit(name, intent.season, intent.episode)
+  if (episode === 'no' || EXTRA_FILE_RE.test(name) || marks(EXTRA_WORD_RE, name, phrases)) return 'no'
   const matched = phrases.some((p) => phraseMatches(p, name) && matchesYear(name, intent.year, extractYears(p)))
   if (!matched) return 'no'
-  return onlyTitleWords(name, phrases) ? 'yes' : 'maybe'
+  const uncertain = episode === 'maybe' || AUDIO_ENDING_RE.test(name)
+    || marks(BONUS_WORD_RE, name, phrases) || !onlyTitleWords(name, phrases)
+  return uncertain ? 'maybe' : 'yes'
 }

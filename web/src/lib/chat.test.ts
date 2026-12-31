@@ -110,6 +110,7 @@ describe('buildSearchQuery / formatSeasonEpisode', () => {
     [{ title: 'Ruptura', season: 2, episode: 5, year: 2025 }, 'Ruptura S02E05'],
     [{ title: 'Duna', season: 0, episode: 0, year: 2021 }, 'Duna 2021'],
     [{ title: 'Duna', season: 0, episode: 0, year: 0 }, 'Duna'],
+    [{ title: 'Chernobyl', season: 0, episode: 3, year: 2019 }, 'Chernobyl S01E03'],
     [{ title: '  ', season: 1, episode: 2, year: 2020 }, ''],
   ])('builds query for %j', (intent, expected) => {
     expect(buildSearchQuery(intent)).toBe(expected)

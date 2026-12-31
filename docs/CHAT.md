@@ -70,7 +70,8 @@ responde `404`. Ao receber `404`, a tela relê `/api/auth/config`.
 - **Encontrado ou "pode ser":** se o nome do arquivo, até o ano ou a primeira marca
   técnica, tem palavras fora do título e dos apelidos (`Up in the Air`, `Up - Altas
   Aventuras`), ele aparece em "Pode ser um destes" e o botão das fontes continua.
-  Legendas, imagens e `.nfo` não contam como o filme.
+  Legendas, imagens, `.nfo`, trailers e amostras não contam como o filme. Episódio
+  pedido sem temporada vale para qualquer temporada no acervo e S01 nas fontes.
 - **Sugestões (`suggest`):** até 6 títulos com pôster via `tmdbMatch` (somente
   com permissão `play`). **Tenho?** só aparece com permissão `downloads`.
 - **Conversa em memória:** até 50 turnos. Trocar de conta, alternar modo

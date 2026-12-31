@@ -3,6 +3,7 @@ import {
   buildLibraryKeywords,
   extractYears,
   libraryFit,
+  type LibraryFit,
   normalizeText,
   normalizeTokens,
   pickSearchWord,
@@ -64,6 +65,11 @@ describe('extractYears', () => {
     expect(extractYears(name, ignored)).toEqual(expected)
   })
 })
+
+const fitOf = (want: boolean | LibraryFit): LibraryFit => {
+  if (typeof want === 'string') return want
+  return want ? 'yes' : 'no'
+}
 
 const MATCH_CASES = [
   // Dimensions & year-like numbers inside the title
@@ -143,7 +149,7 @@ const MATCH_CASES = [
 
 describe('libraryFit', () => {
   it.each(MATCH_CASES)('%s', (_label, name, intent, want) => {
-    expect(libraryFit(name, intent) === 'yes').toBe(want)
+    expect(libraryFit(name, intent)).toBe(fitOf(want))
   })
 })
 
@@ -159,7 +165,7 @@ describe('season packs', () => {
     ['Friends.S02E03-04.mkv', 4, false],
     ['Friends.S01.10bit.mkv', 5, false],
   ])('%s, season %i: %s', (name, season, expected) => {
-    expect(libraryFit(name, { title: 'Friends', aliases: [], year: 0, season, episode: 0 }) === 'yes').toBe(expected)
+    expect(libraryFit(name, { title: 'Friends', aliases: [], year: 0, season, episode: 0 })).toBe(fitOf(expected))
   })
 })
 
@@ -181,19 +187,19 @@ describe('numeric titles and channel layouts', () => {
     ['Duna 7', 0, 'Duna.2021.7.1.4CH.mkv', false],
     ['Toy Story 4', 0, 'Toy.Story.4.2.0CH.mkv', true],
   ])('%s (%i) in %s: %s', (title, year, name, expected) => {
-    expect(libraryFit(name, { title, aliases: [], year, season: 0, episode: 0 }) === 'yes').toBe(expected)
+    expect(libraryFit(name, { title, aliases: [], year, season: 0, episode: 0 })).toBe(fitOf(expected))
   })
 
   it.each(['Ruptura.Season2.1080p', 'Ruptura.Temporada2.1080p'])('season glued to its word: %s', (name) => {
-    expect(libraryFit(name, { title: 'Ruptura', aliases: [], year: 0, season: 2, episode: 0 }) === 'yes').toBe(true)
+    expect(libraryFit(name, { title: 'Ruptura', aliases: [], year: 0, season: 2, episode: 0 })).toBe('yes')
   })
 })
 
 describe('one-word titles', () => {
-  it.each([
-    ['Up', ['Altas Aventuras'], 2009, 'Up.in.the.Air.2009.1080p.mkv', false],
-    ['It', ['It: A Coisa'], 2017, 'It.Comes.at.Night.2017.1080p.BluRay.x264.mkv', false],
-    ['The Matrix', [], 0, 'The.Matrix.Reloaded.2003.mkv', false],
+  it.each<[string, string[], number, string, boolean | LibraryFit]>([
+    ['Up', ['Altas Aventuras'], 2009, 'Up.in.the.Air.2009.1080p.mkv', 'maybe'],
+    ['It', ['It: A Coisa'], 2017, 'It.Comes.at.Night.2017.1080p.BluRay.x264.mkv', 'maybe'],
+    ['The Matrix', [], 0, 'The.Matrix.Reloaded.2003.mkv', 'maybe'],
     ['Up', ['Altas Aventuras'], 2009, 'Up.2009.1080p.mkv', true],
     ['Up', ['Up: Altas Aventuras'], 2009, 'Up.Altas.Aventuras.2009.DUAL.mkv', true],
     ['It', ['It: A Coisa'], 2017, 'It.2017.1080p.BluRay.x264-GRUPO.mkv', true],
@@ -208,11 +214,11 @@ describe('one-word titles', () => {
     ['Alien 3', [], 0, 'Alien.1979.1080p.AC-3.5.1CH.mkv', false],
     ['Duna 2', [], 0, 'Duna.2021.1080p.BluRay.2.0 CH.x264.mkv', false],
   ])('%s %j (%i) in %s: %s', (title, aliases, year, name, expected) => {
-    expect(libraryFit(name, { title, aliases, year, season: 0, episode: 0 }) === 'yes').toBe(expected)
+    expect(libraryFit(name, { title, aliases, year, season: 0, episode: 0 })).toBe(fitOf(expected))
   })
 
   it.each(['Ruptura.S02E03.Quem.Vive.1080p.mkv', 'Ruptura 2ª Temporada E03 S02E03.mkv', 'Ruptura.Severance.S02E03.mkv'])('series: %s', (name) => {
-    expect(libraryFit(name, { title: 'Ruptura', aliases: ['Severance'], year: 2022, season: 2, episode: 3 }) === 'yes').toBe(true)
+    expect(libraryFit(name, { title: 'Ruptura', aliases: ['Severance'], year: 2022, season: 2, episode: 3 })).toBe('yes')
   })
 })
 
@@ -229,6 +235,44 @@ describe('uncertain names and extra files', () => {
     ['Duna', 2021, 'Duna.2021.1080p.pt-BR.srt', 'no'],
     ['Duna', 2021, 'Duna.2021.1080p.nfo', 'no'],
     ['Duna', 2021, 'Duna.2021.1080p', 'yes'],
+  ])('%s (%i) in %s: %s', (title, year, name, fit) => {
+    expect(libraryFit(name, { title, aliases: [], year, season: 0, episode: 0 })).toBe(fit)
+  })
+})
+
+describe('episodes without a season', () => {
+  it.each([
+    ['Chernobyl.2019.S01E01.1080p.mkv', 'no'],
+    ['Chernobyl.2019.S01E03.1080p.mkv', 'yes'],
+    ['Chernobyl.2019.S01E02-E04.1080p.mkv', 'yes'],
+    ['Chernobyl.2019.S01.1080p', 'maybe'],
+  ])('episode 3 in %s: %s', (name, fit) => {
+    expect(libraryFit(name, { title: 'Chernobyl', aliases: [], year: 2019, season: 0, episode: 3 })).toBe(fit)
+  })
+
+  it.each([
+    ['Chernobyl.2019.S01-E03.1080p.mkv', 3, 'yes'],
+    ['Chernobyl.2019.S01-E03.1080p.mkv', 4, 'no'],
+    ['Chernobyl.2019.S01E03-E05.1080p.mkv', 4, 'yes'],
+  ])('%s, S01E0%i: %s', (name, episode, fit) => {
+    expect(libraryFit(name, { title: 'Chernobyl', aliases: [], year: 2019, season: 1, episode })).toBe(fit)
+  })
+})
+
+describe('trailers, samples and lone audio', () => {
+  it.each([
+    ['Duna', 2021, 'Duna (2021)-trailer.mp4', 'no'],
+    ['Duna', 2021, 'Duna.2021.1080p.sample.mkv', 'no'],
+    ['Duna', 2021, 'Duna_2021_Sample.mkv', 'no'],
+    ['Duna', 2021, 'Duna.2021.mp3', 'no'],
+    ['Duna', 2021, 'Duna.2021.pt-BR.ac3', 'maybe'],
+    ['Duna', 2021, 'Duna.2021.Making.Of.mkv', 'maybe'],
+    ['Duna', 2021, 'Duna.2021.Extras.1080p.mkv', 'maybe'],
+    ['Trailer Park Boys', 2001, 'Trailer.Park.Boys.2001.S01E01.mkv', 'yes'],
+    ['The Interview', 2014, 'The.Interview.2014.1080p.mkv', 'yes'],
+    ['Extras', 2005, 'Extras.2005.S01E01.mkv', 'yes'],
+    ['9-1-1', 2018, '9.1.1.2018.S01E01.1080p.mkv', 'yes'],
+    ['9-1-1', 2018, '9-1-1.2018.S01E01.DDP5.1.mkv', 'yes'],
   ])('%s (%i) in %s: %s', (title, year, name, fit) => {
     expect(libraryFit(name, { title, aliases: [], year, season: 0, episode: 0 })).toBe(fit)
   })

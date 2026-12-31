@@ -126,7 +126,10 @@ export function buildSearchQuery(
 ): string {
   const base = intent.title.trim()
   if (!base) return ''
-  const tag = formatSeasonEpisode(intent.season, intent.episode)
+  // An episode asked without its season is most often of the first or only one;
+  // the card shows the query that was used.
+  const season = intent.season || (intent.episode > 0 ? 1 : 0)
+  const tag = formatSeasonEpisode(season, intent.episode)
   if (tag) return `${base} ${tag}`
   return intent.year > 0 ? `${base} ${intent.year}` : base
 }
