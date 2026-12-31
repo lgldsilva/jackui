@@ -21,6 +21,8 @@ const maxTitles = 5
 // SetTransport replaces the HTTP transport; tests point the client at a fake TMDB.
 func (c *Client) SetTransport(rt http.RoundTripper) { c.http.Transport = rt }
 
+var errUnfinishedSearch = errors.New("tmdb: search ended before any candidate")
+
 // Titles lists the catalog candidates for a title as typed, exact matches first
 // and at most maxTitles. Nothing is cut from it (Match's release-name cleaning
 // would turn "1917" into nothing and "Blade Runner 2049" into "Blade Runner").
@@ -45,8 +47,8 @@ func (c *Client) Titles(ctx context.Context, title string, year int, kind string
 	found = found[:min(len(found), maxTitles)]
 	if complete {
 		err = c.titlesCache.set(ctx, key, found)
-	} else {
-		err = ctx.Err()
+	} else if err = ctx.Err(); err == nil && len(found) == 0 {
+		err = errUnfinishedSearch
 	}
 	if err != nil {
 		return nil, err

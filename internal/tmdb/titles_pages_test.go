@@ -94,42 +94,62 @@ func checkCanceledPage(t *testing.T, lateSuccess bool) {
 	}
 }
 
-func TestTitlesSlowThirdPageKeepsBothEarlierPages(t *testing.T) {
-	c := catalogClient(t, func(w http.ResponseWriter, r *http.Request) {
+func TestTitlesFailedThirdPageKeepsBothEarlierPages(t *testing.T) {
+	var pages []string
+	c, _ := New("testkey", "", nil)
+	c.SetTransport(titlesTransport(func(r *http.Request) (*http.Response, error) {
 		page := r.URL.Query().Get("page")
+		pages = append(pages, page)
 		if page == "3" {
-			w.Header().Set("Retry-After", "5")
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return
+			return titlesResponse(http.StatusNotFound, ""), nil
 		}
-		_, _ = fmt.Fprintf(w, `{"total_pages":3,"results":[{"id":%s,"name":"X"}]}`, page)
-	})
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
-	got, err := c.Titles(ctx, "X", 0, "tv")
-	if err != nil || len(got) != 2 || got[0].TmdbID != 1 || got[1].TmdbID != 2 {
-		t.Fatalf("want the first two pages, got %+v, err %v", got, err)
+		return titlesResponse(200, fmt.Sprintf(`{"total_pages":3,"results":[{"id":%s,"name":"X"}]}`, page)), nil
+	}))
+	for range 2 { // the second search proves that a partial answer is not cached
+		got, err := c.Titles(t.Context(), "X", 0, "tv")
+		if err != nil || len(got) != 2 || got[0].TmdbID != 1 || got[1].TmdbID != 2 {
+			t.Fatalf("want the first two pages, got %+v, err %v", got, err)
+		}
+	}
+	if want := []string{"1", "2", "3", "1", "2", "3"}; !slices.Equal(pages, want) {
+		t.Fatalf("pages %v, want %v", pages, want)
+	}
+}
+
+func TestTitlesReportsAnUnfinishedSearchWithoutCandidates(t *testing.T) {
+	c, _ := New("testkey", "", nil)
+	c.SetTransport(titlesTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Query().Get("page") == "2" {
+			return titlesResponse(http.StatusNotFound, ""), nil
+		}
+		return titlesResponse(200, `{"total_pages":2,"results":[{"id":1,"name":"X","media_type":"person"}]}`), nil
+	}))
+	if got, err := c.Titles(t.Context(), "X", 0, ""); err == nil {
+		t.Fatalf("an unfinished search looks like one with no results: %+v", got)
 	}
 }
 
 func TestTitlesCallerCancelsDuringExtraPage(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	c := catalogClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("page") != "2" {
-			_, _ = io.WriteString(w, `{"total_pages":2,"results":[{"id":1,"name":"X"}]}`)
-			return
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		started := time.Now()
+		c, _ := New("testkey", "", nil)
+		c.SetTransport(titlesTransport(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Query().Get("page") != "2" {
+				return titlesResponse(200, `{"total_pages":2,"results":[{"id":1,"name":"X"}]}`), nil
+			}
+			cancel()
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		}))
+		if got, err := c.Titles(ctx, "X", 0, "tv"); got != nil || !errors.Is(err, context.Canceled) {
+			t.Fatalf("got %+v, want cancellation, err %v", got, err)
 		}
-		cancel()
-		select {
-		case <-r.Context().Done():
-		case <-time.After(2 * time.Second):
-			t.Error("caller cancellation did not reach TMDB")
+		if waited := time.Since(started); waited != 0 {
+			t.Fatalf("the page ended by its own limit after %v, not by the caller", waited)
 		}
 	})
-	if got, err := c.Titles(ctx, "X", 0, "tv"); got != nil || !errors.Is(err, context.Canceled) {
-		t.Fatalf("got %+v, want cancellation, err %v", got, err)
-	}
 }
 
 func TestTitlesRetriesTVWithinOneBudget(t *testing.T) {
