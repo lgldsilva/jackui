@@ -84,8 +84,8 @@ function movies(entries: Entry[], intent: FileIntent, titles: string[]): Match {
   return { indices }
 }
 
-// "2x03-04" and "S02E03 - 04": the second half of a double is only the next number.
-const SPLIT_DOUBLE_RE = /[ex]\d{1,3} ?- ?(\d{1,3})(?![a-z0-9])/i
+// "2x03-04": the second half of a double is only the next number, glued to the first.
+const SPLIT_DOUBLE_RE = /\dx\d{1,3}-(\d{1,3})(?![a-z0-9]|\.\d)/i
 
 function readEpisode(name: string, season: number): Episode | null {
   const pairs = extractSeasonEpisodes(name)

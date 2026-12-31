@@ -255,12 +255,14 @@ function splitPromotedOther(
 }
 
 function chosenCandidateFromIntent(chosenIntent: RankIntent): IdentityCandidate | null {
-  if (chosenIntent.kind !== 'movie' && chosenIntent.kind !== 'tv') return null
+  const { season, episode } = chosenIntent
+  const kind = season > 0 || episode > 0 ? 'tv' : chosenIntent.kind
+  if (kind !== 'movie' && kind !== 'tv') return null
   return {
     title: chosenIntent.title,
     ...(chosenIntent.aliases[0] ? { originalTitle: chosenIntent.aliases[0] } : {}),
     year: chosenIntent.year,
-    kind: chosenIntent.kind,
+    kind,
   }
 }
 
@@ -286,10 +288,11 @@ export function rankWithChosenIdentity(
       })
     : { identified: true as const }
   // A pack whose title is also in doubt says so: the title is the greater doubt.
-  const doubts = full.uncertain.map(item => {
+  const withTitleDoubt = (item: RankedResult) => {
     const decision = sameTitle(item.rank) ? identify(item) : { identified: true as const }
     return decision.identified ? item : asUncertain(item, decision.reason)
-  })
+  }
+  const doubts = full.uncertain.map(withTitleDoubt)
   for (const item of full.serve) {
     const decision = identify(item)
     if (decision.identified) keptServe.push(item)
@@ -304,7 +307,7 @@ export function rankWithChosenIdentity(
       total: full.total,
     }
   }
-  const uncertain = [...doubts, ...demotedServe, ...promoted]
+  const uncertain = [...doubts, ...demotedServe, ...promoted.map(withTitleDoubt)]
     .sort((a, b) => compareUncertain(a, b, chosenIntent))
   return {
     serve: keptServe.slice(0, RANK_SECTION_LIMIT),
