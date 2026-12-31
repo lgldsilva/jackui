@@ -109,6 +109,8 @@ func findFreshMatch(orig *history.CachedResult, fresh []jackett.Result) *jackett
 // means that the release is gone. A source no longer configured leaves only the
 // others: they can find the release, but not tell that it is gone.
 func freshMatch(ctx context.Context, jck *jackett.Client, row *history.CachedResult, query string) (*jackett.Result, error) {
+	ctx, cancel := context.WithTimeout(ctx, partialLimits.Total)
+	defer cancel()
 	indexers, err := jck.ListIndexersContext(ctx)
 	if err != nil {
 		return nil, err
@@ -124,8 +126,8 @@ func freshMatch(ctx context.Context, jck *jackett.Client, row *history.CachedRes
 		return nil, err
 	}
 	match := findFreshMatch(row, fresh)
-	if match == nil && len(source) != 1 {
-		return nil, errors.New("the source of this result is not configured and no other has it")
+	if len(source) != 1 && (match == nil || match.Seeders == 0) {
+		return nil, errors.New("the source of this result is not configured and no other seeds it")
 	}
 	return match, nil
 }

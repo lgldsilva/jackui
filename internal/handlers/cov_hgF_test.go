@@ -135,7 +135,11 @@ func Test_hgF_HistoryRefresh_Success_FreshPoll(t *testing.T) {
 	})
 
 	// Upstream returns a fresh result matching the seeded title (by infoHash).
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("t") == "indexers" {
+			_, _ = w.Write([]byte(`<indexers><indexer id="t1" configured="true"><title>T1</title></indexer></indexers>`))
+			return
+		}
 		_, _ = w.Write([]byte(`{"Results":[{"Title":"Blade Runner 2049","Tracker":"T1","Seeders":42,"Peers":50,"InfoHash":"hgfhash3"}]}`))
 	}))
 	defer srv.Close()

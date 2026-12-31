@@ -19,7 +19,7 @@ func TestDiscoverSourcesSurvivesABrokenIndexer(t *testing.T) {
 		case r.URL.Query().Get("t") == "indexers":
 			_, _ = fmt.Fprint(w, `<indexers><indexer id="bad" configured="true"/><indexer id="good" configured="true"/></indexers>`)
 		case strings.Contains(r.URL.Path, "/indexers/good/"):
-			_, _ = fmt.Fprint(w, `{"Results":[{"Title":"Show S01E01 1080p WEB","InfoHash":"alta","MagnetUri":"magnet:A","Size":1020000000,"Seeders":30}]}`)
+			_, _ = fmt.Fprint(w, `{"Results":[{"Title":"Show S01E01 1080p WEB","InfoHash":"`+strings.Repeat("a", 40)+`","MagnetUri":"magnet:?xt=urn:btih:`+strings.Repeat("a", 40)+`","Size":1020000000,"Seeders":30}]}`)
 		default:
 			w.WriteHeader(http.StatusBadRequest)
 		}
@@ -30,7 +30,7 @@ func TestDiscoverSourcesSurvivesABrokenIndexer(t *testing.T) {
 	w := newRotationWorker(t, store, jackett.New(srv.URL, "test"))
 	full, _ := store.Get(context.Background(), 1, d.ID)
 	w.discoverSources(*full)
-	if list, _ := store.ListSources(context.Background(), d.ID); len(list) != 1 || !strings.EqualFold(list[0].InfoHash, "alta") {
+	if list, _ := store.ListSources(context.Background(), d.ID); len(list) != 1 || list[0].InfoHash != strings.Repeat("a", 40) {
 		t.Fatalf("got %+v, want the alternative of the healthy indexer", list)
 	}
 }
