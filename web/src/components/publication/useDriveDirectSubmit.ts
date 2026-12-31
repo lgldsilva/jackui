@@ -13,7 +13,7 @@ import { failureOf, queuedOf, watchBatch } from '../../lib/driveBatch'
 import { usePublication } from './PublicationContext'
 import { useMountedRef } from '../../lib/useMountedRef'
 import {
-  captureDownloadSession, changeAfterSend, interruptionOf,
+  captureDownloadSession, interruptionOf,
   type DownloadSession, type SessionInterruption,
 } from '../downloadSession'
 
@@ -47,6 +47,8 @@ export type DriveSubmitOutcome = {
   readonly reason?: string
   // The opening was blocked before the POST (account or incognito change).
   readonly interrupted?: SessionInterruption
+  // The page stopped watching a batch the server is still running.
+  readonly detached?: boolean
 }
 
 // resolveSource finds the magnet + info hash to publish from. A result that
@@ -98,9 +100,6 @@ async function submitOne({ t, destLabel, source, indices, dest, seed = false, no
   const summary = summariseDirectResults([await publishOne(req)])
   const reason = summary.failed > 0 ? failureReason(t, summary.firstFailure) : undefined
   const error = reason !== undefined ? failureText(t, summary, reason) : null
-  if (error === null && changeAfterSend(session)) {
-    return { created: summary.created, failed: summary.failed, destLabel, error: t('publication.direct.batchDetached') }
-  }
   return { created: summary.created, failed: summary.failed, destLabel, error, reason }
 }
 
@@ -138,12 +137,8 @@ async function submitBatch({ t, destLabel, source, indices, all, dest, seed = fa
   onProgress?.(0, indices.length)
   const { job, detached } = await watchBatch(first, getBatchJob, { onProgress, stopped })
   const created = queuedOf(job)
-  if (detached) return { created: Math.max(created, 1), failed: 0, destLabel, error: t('publication.direct.batchDetached') }
-  const out = finishedBatchOutcome(t, destLabel, job, created, indices.length)
-  if (out.error === null && out.created > 0 && changeAfterSend(session)) {
-    return { ...out, error: t('publication.direct.batchDetached') }
-  }
-  return out
+  if (detached) return { created: Math.max(created, 1), failed: 0, destLabel, error: t('publication.direct.batchDetached'), detached }
+  return finishedBatchOutcome(t, destLabel, job, created, indices.length)
 }
 
 // useDriveDirectSubmit returns the modal's submit for a Drive destination:

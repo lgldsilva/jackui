@@ -985,7 +985,7 @@
       "source_cloud": "nuvem",
       "probable": "provável",
       "linkFailedRetry": "Falha ao vincular {{count}} arquivo(s): {{errors}}. Nada foi baixado; tente de novo para conferir o que falta.",
-      "linkFailed": "Falha ao vincular {{count}} arquivo(s): {{errors}}. Eles voltaram para a fila de download."
+      "linkFailed": "Falha ao vincular {{count}} arquivo(s): {{errors}}. Os que você selecionou voltaram para a fila de download."
     },
     "page": {
       "sectionAriaLabel": "Gerenciador de downloads — arraste arquivos .torrent ou links magnet",
@@ -1335,6 +1335,7 @@
       "interrupted": "A conta ou o modo anônimo mudou e o pedido foi interrompido. Recarregue para continuar.",
       "acceptedCreate": "A conta ou o modo anônimo mudou depois do envio. O pedido foi enviado e pode continuar no servidor; confira Downloads antes de repetir.",
       "acceptedBatch": "A conta ou o modo anônimo mudou depois do envio. O lote foi enviado e pode continuar no servidor; confira Downloads antes de repetir.",
+      "changedAfterAnswer": "A conta ou o modo anônimo mudou depois do envio. Recarregue para continuar.",
       "acceptedLink": "A conta ou o modo anônimo mudou durante o vínculo. Os arquivos podem ter sido vinculados, mas o restante não foi pedido; confira Downloads antes de repetir.",
       "acceptedExternal": "A conta ou o modo anônimo mudou depois do envio. O pedido foi enviado ao cliente externo e pode continuar no servidor; confira Downloads antes de repetir.",
       "reload": "Recarregar"

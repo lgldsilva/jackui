@@ -220,12 +220,13 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
     })
     if (out.interrupted) { stopIfInterrupted(session); return }
     const why = interruptionOf(session)
-    if (out.created > 0 && why && why !== 'closed') {
-      if (out.error && out.error !== t('publication.direct.batchDetached')) setError(out.error)
-      showNotice('drive')
+    if (why === 'closed') return
+    if (why) {
+      if (out.detached) { showNotice('drive'); return }
+      if (out.error) setError(out.error)
+      showNotice(out.created > 0 ? 'creation' : 'answered')
       return
     }
-    if (stopIfInterrupted(session)) return
     if (out.error) setError(out.error)
     if (out.created === 0) return
     save(KEY_CLIENT, INTERNAL_ID)

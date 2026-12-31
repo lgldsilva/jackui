@@ -35,9 +35,9 @@ export async function watchBatch(
   { onProgress, stopped = () => false, sleep = realSleep }: WatchOptions = {},
 ): Promise<BatchWatch> {
   const step = async (job: BatchJob, errors: number): Promise<BatchWatch> => {
-    if (stopped()) return { job, detached: true }
-    if (job.total > 0) onProgress?.(job.done, job.total)
+    if (!stopped() && job.total > 0) onProgress?.(job.done, job.total)
     if (job.status !== 'running') return { job, detached: false }
+    if (stopped()) return { job, detached: true }
     await sleep(BATCH_POLL_MS)
     if (stopped()) return { job, detached: true }
     try {

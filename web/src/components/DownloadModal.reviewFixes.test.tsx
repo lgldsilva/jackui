@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AxiosError, AxiosHeaders } from 'axios'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
@@ -199,6 +200,46 @@ describe('DownloadModal — change after the server accepted the request', () =>
 
     expect(await screen.findByText(i18n.t('publication.direct.batchDetached'))).toBeInTheDocument()
     expect(screen.queryByText(i18n.t('downloads.modal.interrupted'))).toBeNull()
+  })
+})
+
+describe('DownloadModal — Drive answers that arrive after a mode change', () => {
+  const refusal = (status: number, error: string) => new AxiosError('refused', undefined, undefined, undefined, {
+    status, statusText: '', headers: {}, config: { headers: new AxiosHeaders() }, data: { error },
+  })
+  const sendToDrive = async () => {
+    vi.mocked(pubApi.listPublicationDestinations).mockResolvedValue([{ accountId: 'me@example.com', logicalId: 'library' }])
+    const user = renderModal()
+    const confirm = await confirmButton()
+    await waitFor(() => expect(confirm).not.toBeDisabled())
+    await openOnDrive(user)
+    await waitFor(() => expect(confirm).not.toBeDisabled())
+    await user.click(confirm)
+  }
+
+  it('still says why a single file was refused', async () => {
+    let refuse!: (e: unknown) => void
+    api.publishDirect.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject }))
+    await sendToDrive()
+    await waitFor(() => expect(api.publishDirect).toHaveBeenCalledTimes(1))
+    setIncognito(true)
+    await act(async () => { refuse(refusal(409, 'motivo do servidor')) })
+    expect(await screen.findByText(/motivo do servidor/)).toBeInTheDocument()
+    expect(screen.getByText(i18n.t('downloads.modal.changedAfterAnswer'))).toBeInTheDocument()
+    expect(screen.queryByText(i18n.t('publication.direct.batchDetached'))).toBeNull()
+  })
+
+  it('reports a batch that ended refused, not one still running', async () => {
+    api.metadata.mockResolvedValue(infoThree())
+    let answer!: (value: pubApi.BatchJob) => void
+    api.publishDirectBatch.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+    await sendToDrive()
+    await waitFor(() => expect(api.publishDirectBatch).toHaveBeenCalledTimes(1))
+    setIncognito(true)
+    await act(async () => { answer(job({ status: 'finished', total: 3, done: 3, failed: 3, firstError: 'motivo do lote' })) })
+    expect(await screen.findByText(i18n.t('downloads.modal.changedAfterAnswer'))).toBeInTheDocument()
+    expect(screen.queryByText(i18n.t('publication.direct.batchDetached'))).toBeNull()
+    expect(document.querySelector('.text-red-400')).not.toBeNull()
   })
 })
 
