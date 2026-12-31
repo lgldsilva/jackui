@@ -1948,4 +1948,143 @@ describe('ChatPage title picking (PR 3)', () => {
       expect(screen.getByRole('heading', { name: 'Uncertain' }).closest('section')).toHaveTextContent(filename)
     }
   })
+
+  it('keeps "Duna 2" as the primary query on "e em 4K?" after choosing "Duna: Parte Dois"', async () => {
+    const dune2 = match({ tmdbId: 693134, title: 'Duna: Parte Dois', originalTitle: 'Dune: Part Two', year: 2024, kind: 'movie' })
+    const dune1 = match({ tmdbId: 438631, title: 'Duna', originalTitle: 'Dune', year: 2021, kind: 'movie' })
+    m.interpret
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Duna 2', year: 0, kind: 'unknown' }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Duna: Parte Dois', year: 2024, kind: 'movie', resolution: '2160p' }))
+    m.tmdbTitles.mockResolvedValueOnce([dune2, dune1])
+    m.search.mockImplementation(async (query: string) => (
+      query === 'Duna 2'
+        ? [release({ title: 'Duna.2.2024.2160p.WEB-DL', cached: true, quality: { resolution: '2160p' } })]
+        : []
+    ))
+
+    renderChat()
+    acceptNotice()
+    send('procura Duna 2')
+    fireEvent.click(await screen.findByRole('button', { name: /duna: parte dois \(2024\), movie/i }))
+    expect(await screen.findByText('Duna.2.2024.2160p.WEB-DL')).toBeInTheDocument()
+
+    m.search.mockClear()
+    send('e em 4K?')
+    await waitFor(() => expect(screen.getAllByText('Duna.2.2024.2160p.WEB-DL')).toHaveLength(2))
+    expect(m.search.mock.calls[0][0]).toBe('Duna 2')
+  })
+
+  it('keeps colon-less alias "Duna Parte Dois" as the primary query on "e em 4K?" after auto-identification', async () => {
+    const dune2 = match({ tmdbId: 693134, title: 'Duna: Parte Dois', originalTitle: 'Dune: Part Two', year: 2024, kind: 'movie' })
+    m.interpret
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Duna Parte Dois', year: 0, kind: 'unknown' }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Duna: Parte Dois', year: 2024, kind: 'movie', resolution: '2160p' }))
+    m.tmdbTitles.mockResolvedValueOnce([dune2])
+    m.search.mockImplementation(async (query: string) => (
+      query === 'Duna Parte Dois'
+        ? [release({ title: 'Duna.Parte.Dois.2024.2160p.WEB-DL', cached: true, quality: { resolution: '2160p' } })]
+        : []
+    ))
+
+    renderChat()
+    acceptNotice()
+    send('procura Duna Parte Dois')
+    expect(await screen.findByText('Duna.Parte.Dois.2024.2160p.WEB-DL')).toBeInTheDocument()
+
+    m.search.mockClear()
+    send('e em 4K?')
+    await waitFor(() => expect(screen.getAllByText('Duna.Parte.Dois.2024.2160p.WEB-DL')).toHaveLength(2))
+    expect(m.search.mock.calls[0][0]).toBe('Duna Parte Dois')
+  })
+
+  it('keeps user year 2025 for Ruptura 2025 follow-ups when interpreter echoes catalog year 2022', async () => {
+    const ruptura = match({ tmdbId: 95396, title: 'Ruptura', originalTitle: 'Severance', year: 2022, kind: 'tv' })
+    m.interpret
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Ruptura', year: 2025, kind: 'tv' }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Ruptura', year: 2022, kind: 'tv', resolution: '2160p' }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Ruptura', year: 2022, kind: 'tv', resolution: '2160p' }))
+    m.tmdbTitles.mockResolvedValueOnce([ruptura])
+    m.search.mockImplementation(async (query: string) => (
+      query === 'Ruptura 2025'
+        ? [release({ title: 'Ruptura.S02.2025.2160p.WEB-DL', categoryId: 5000, cached: true, quality: { resolution: '2160p' } })]
+        : []
+    ))
+
+    renderChat()
+    acceptNotice()
+    send('procura Ruptura 2025')
+    fireEvent.click(await screen.findByRole('button', { name: /ruptura \(2022\), tv/i }))
+    expect(await screen.findByText('Ruptura.S02.2025.2160p.WEB-DL')).toBeInTheDocument()
+
+    m.search.mockClear()
+    send('e em 4K?')
+    await waitFor(() => expect(screen.getAllByText('Ruptura.S02.2025.2160p.WEB-DL')).toHaveLength(2))
+    expect(m.search.mock.calls.map((c) => c[0])).toEqual(['Ruptura 2025', 'Severance 2025'])
+
+    m.search.mockClear()
+    send('Ruptura 2022 em 4K?')
+    await waitFor(() => expect(m.search).toHaveBeenCalled())
+    expect(m.search.mock.calls[0][0]).toBe('Ruptura 2022')
+  })
+
+  it('keeps original requestTitle and userYear on library follow-ups', async () => {
+    const dune2 = match({ tmdbId: 693134, title: 'Duna: Parte Dois', originalTitle: 'Dune: Part Two', year: 2024, kind: 'movie' })
+    const dune1 = match({ tmdbId: 438631, title: 'Duna', originalTitle: 'Dune', year: 2021, kind: 'movie' })
+    m.interpret
+      .mockResolvedValueOnce(intent({ action: 'library', title: 'Duna 2', year: 0, kind: 'unknown' }))
+      .mockResolvedValueOnce(intent({ action: 'library', title: 'Duna: Parte Dois', year: 2024, kind: 'movie', resolution: '2160p' }))
+    m.tmdbTitles.mockResolvedValueOnce([dune2, dune1])
+    m.fetchPage.mockResolvedValue({ items: [file('d2', 'Duna.2.2024.2160p.mkv')], total: 1 })
+
+    renderChat()
+    acceptNotice()
+    send('tenho Duna 2?')
+    fireEvent.click(await screen.findByRole('button', { name: /duna: parte dois \(2024\), movie/i }))
+    expect(await screen.findByText('Duna.2.2024.2160p.mkv')).toBeInTheDocument()
+
+    m.fetchPage.mockClear()
+    send('e em 4K?')
+    await waitFor(() => expect(m.fetchPage).toHaveBeenCalled())
+    expect(m.fetchPage.mock.calls.some((c) => c[0].search === 'duna')).toBe(true)
+    expect(await screen.findAllByText('Duna.2.2024.2160p.mkv')).toHaveLength(2)
+
+    const ruptura = match({ tmdbId: 95396, title: 'Ruptura', originalTitle: 'Severance', year: 2022, kind: 'tv' })
+    m.interpret
+      .mockResolvedValueOnce(intent({ action: 'library', title: 'Ruptura', year: 2025, kind: 'tv', season: 2, episode: 3 }))
+      .mockResolvedValueOnce(intent({ action: 'library', title: 'Ruptura', year: 2022, kind: 'tv', season: 2, episode: 3, resolution: '2160p' }))
+    m.tmdbTitles.mockResolvedValueOnce([ruptura])
+    m.fetchPage.mockResolvedValue({
+      items: [file('r2025', 'Ruptura.S02E03.2025.2160p.mkv'), file('r2022', 'Ruptura.S02E03.2022.2160p.mkv')],
+      total: 2,
+    })
+
+    send('tenho Ruptura 2025 S02E03?')
+    fireEvent.click(await screen.findByRole('button', { name: /ruptura \(2022\), tv/i }))
+    await waitFor(() => expect(screen.getByText('Ruptura.S02E03.2025.2160p.mkv')).toBeInTheDocument())
+
+    send('e em 4K?')
+    await waitFor(() => expect(screen.getAllByText('Ruptura.S02E03.2025.2160p.mkv')).toHaveLength(2))
+    expect(screen.queryByText('Ruptura.S02E03.2022.2160p.mkv')).not.toBeInTheDocument()
+  })
+
+  it('respects an explicitly typed alternative title on a reused follow-up', async () => {
+    const dune2 = match({ tmdbId: 693134, title: 'Duna: Parte Dois', originalTitle: 'Dune: Part Two', year: 2024, kind: 'movie' })
+    const dune1 = match({ tmdbId: 438631, title: 'Duna', originalTitle: 'Dune', year: 2021, kind: 'movie' })
+    m.interpret
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Duna 2', year: 0, kind: 'unknown' }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Dune: Part Two', year: 2024, kind: 'movie', resolution: '2160p' }))
+    m.tmdbTitles.mockResolvedValueOnce([dune2, dune1])
+    m.search.mockResolvedValue([])
+
+    renderChat()
+    acceptNotice()
+    send('procura Duna 2')
+    fireEvent.click(await screen.findByRole('button', { name: /duna: parte dois \(2024\), movie/i }))
+    await waitFor(() => expect(m.search).toHaveBeenCalled())
+
+    m.search.mockClear()
+    send('Dune: Part Two em 4K?')
+    await waitFor(() => expect(m.search).toHaveBeenCalled())
+    expect(m.search.mock.calls[0][0]).toBe('Dune: Part Two')
+  })
 })

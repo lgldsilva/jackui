@@ -3,13 +3,14 @@ import type { ChatIntent } from '../api/chat'
 import type { SearchResult } from '../api/client'
 import type { TmdbMatch } from '../api/tmdb'
 import { applyChosenTitle, rankWithChosenIdentity, toRankCandidates } from './chatPick'
+import { rankSearchResults } from './chatRank'
 import {
   MAX_SEARCH_QUERIES,
+  applySavedTurnQuery,
   canReuseTurnContext,
   executeSearchQueries,
   hasKnownHomonym,
   makeSavedTurnContext,
-  mergeSearchResults,
   nextCatalogSearchQuery,
   yearOriginFromContext,
 } from './chatQueries'
@@ -41,43 +42,192 @@ function makeRelease(title: string, overrides: Partial<SearchResult> = {}): Sear
   }
 }
 
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0
+    let t = Math.imul(state ^ (state >>> 15), 1 | state)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+function makeGeneratedRow(rand: () => number, index: number): SearchResult {
+  const names = [
+    'Dune.2021.1080p.WEB-DL',
+    'Dune.1984.1080p.WEB-DL',
+    'Dune.2021.2160p.WEB-DL',
+    'Duna.2021.1080p.DUB',
+    'Dune.1080p.BluRay',
+  ]
+  const hashes = ['', 'a'.repeat(40), 'b'.repeat(40), 'c'.repeat(40)]
+  const trackers = ['TrackerA', 'TrackerB', 'TrackerC']
+  const hash = hashes[Math.floor(rand() * hashes.length)]
+  const tracker = trackers[Math.floor(rand() * trackers.length)]
+  const size = [1_000, 2_000][Math.floor(rand() * 2)]
+  const cached = rand() < 0.4
+  const seeders = cached ? 50 : Math.floor(rand() * 30)
+  const link = hash ? '' : `https://priv.example/${tracker}/${Math.floor(rand() * 4)}`
+  return makeRelease(names[Math.floor(rand() * names.length)], {
+    tracker,
+    size,
+    seeders,
+    cached,
+    infoHash: hash,
+    magnetUri: hash ? `magnet:?xt=urn:btih:${hash}` : '',
+    link,
+    categoryId: rand() < 0.7 ? 2000 : 0,
+    category: index % 2 === 0 ? 'Movies' : '',
+  })
+}
+
+function splitRowsAcrossQueries(rand: () => number, rows: readonly SearchResult[]): SearchResult[][] {
+  const count = 1 + Math.floor(rand() * 3)
+  const buckets: SearchResult[][] = Array.from({ length: count }, () => [])
+  for (const row of rows) {
+    buckets[Math.floor(rand() * count)].push(row)
+  }
+  return buckets
+}
+
 describe('chatQueries', () => {
-  describe('mergeSearchResults', () => {
-    it('deduplicates by infoHash preferring live results and backfilling missing metadata', () => {
+  describe('raw result preservation and ranking', () => {
+    it.each([
+      {
+        label: 'Dune 2021 vs 1984',
+        intent: makeIntent({ title: 'Dune', year: 2021, kind: 'movie' }),
+        first: makeRelease('Dune.2021.1080p', { tracker: 'TrackerA', seeders: 25 }),
+        second: makeRelease('Dune.1984.1080p', { tracker: 'TrackerB', seeders: 5 }),
+      },
+      {
+        label: 'Severance S02E03 vs S02E04',
+        intent: makeIntent({ title: 'Severance', year: 2022, kind: 'tv', season: 2, episode: 3 }),
+        first: makeRelease('Severance.S02E03', { tracker: 'TrackerA', categoryId: 5000, seeders: 25 }),
+        second: makeRelease('Severance.S02E04', { tracker: 'TrackerB', categoryId: 5000, seeders: 5 }),
+      },
+      {
+        label: 'Friends S02 vs S02 Vol1',
+        intent: makeIntent({ title: 'Friends', year: 1994, kind: 'tv', season: 2 }),
+        first: makeRelease('Friends S02', { tracker: 'TrackerA', categoryId: 5000, seeders: 25 }),
+        second: makeRelease('Friends S02 Vol1', { tracker: 'TrackerB', categoryId: 5000, seeders: 5 }),
+      },
+    ])('preserves contradicting same-hash rows for $label across 1 or 2 queries and both orders', async ({ intent, first, second }) => {
+      const chosen = makeMatch({
+        tmdbId: 100, title: intent.title, originalTitle: `${intent.title} Alt`, year: intent.year, kind: intent.kind as 'movie' | 'tv',
+      })
+      const applied = applyChosenTitle(intent, chosen)
+      const pairs: [SearchResult, SearchResult][] = [[first, second], [second, first]]
+
+      for (const pair of pairs) {
+        const expected = rankSearchResults(pair, applied.intent, toRankCandidates([chosen]))
+        expect(expected.serve).toHaveLength(0)
+        expect(expected.uncertain).toHaveLength(1)
+
+        const singleOut = await executeSearchQueries({
+          requestIntent: intent, appliedIntent: applied.intent, extraAliases: applied.extraAliases,
+          chosen, candidates: [chosen],
+          search: vi.fn(async (q: string) => (q === `${intent.title}${intent.season > 0 ? ` S0${intent.season}${intent.episode > 0 ? `E0${intent.episode}` : ''}` : ` ${intent.year}`}` ? pair : [])),
+          signal: new AbortController().signal,
+        })
+        expect(singleOut?.ranked).toEqual(expected)
+
+        let callIdx = 0
+        const splitIntent = { ...intent, resolution: '2160p' as const }
+        const splitApplied = applyChosenTitle(splitIntent, chosen)
+        const splitExpected = rankSearchResults(pair, splitApplied.intent, toRankCandidates([chosen]))
+        expect(splitExpected.serve).toHaveLength(0)
+        expect(splitExpected.uncertain).toHaveLength(1)
+        const splitSearch = vi.fn(async () => [pair[callIdx++]].filter(Boolean))
+        const splitOut = await executeSearchQueries({
+          requestIntent: splitIntent, appliedIntent: splitApplied.intent, extraAliases: splitApplied.extraAliases,
+          chosen, candidates: [chosen],
+          search: splitSearch,
+          signal: new AbortController().signal,
+        })
+        expect(splitSearch).toHaveBeenCalledTimes(2)
+        expect(splitOut?.ranked).toEqual(splitExpected)
+      }
+    })
+
+    it('preserves both private tracker rows without hash when links differ, in both orders', async () => {
+      const oppenheimer = makeMatch({ tmdbId: 872585, title: 'Oppenheimer', originalTitle: 'Oppenheimer', year: 2023, kind: 'movie' })
+      const requestIntent = makeIntent({ title: 'Oppenheimer', year: 2023, kind: 'movie' })
+      const applied = applyChosenTitle(requestIntent, oppenheimer)
+      const a = makeRelease('Oppenheimer.2023.1080p.WEB-DL', {
+        tracker: 'PrivateA', link: 'https://a.example/download/1.torrent', infoHash: '', magnetUri: '', size: 4_000_000_000, seeders: 10,
+      })
+      const b = makeRelease('Oppenheimer.2023.1080p.WEB-DL', {
+        tracker: 'PrivateB', link: 'https://b.example/download/2.torrent', infoHash: '', magnetUri: '', size: 4_000_000_000, seeders: 8,
+      })
+
+      for (const order of [[a, b], [b, a]]) {
+        const out = await executeSearchQueries({
+          requestIntent, appliedIntent: applied.intent, extraAliases: [], chosen: oppenheimer, candidates: [oppenheimer],
+          search: vi.fn(async () => order), signal: new AbortController().signal,
+        })
+        const expected = rankSearchResults(order, applied.intent, toRankCandidates([oppenheimer]))
+        expect(out?.ranked).toEqual(expected)
+        expect(out?.ranked.serve.map((r) => r.link).sort()).toEqual([a.link, b.link])
+      }
+    })
+
+    it('counts and displays the same torrent only once when returned by two queries and prefers live data', async () => {
+      const dune = makeMatch({ tmdbId: 438631, title: 'Duna', originalTitle: 'Dune', year: 2021, kind: 'movie' })
+      const requestIntent = makeIntent({ title: 'Duna', year: 0, kind: 'movie' })
+      const applied = applyChosenTitle(requestIntent, dune)
       const hash = 'a'.repeat(40)
       const cached = makeRelease('Duna.2021.1080p', {
-        infoHash: hash, magnetUri: `magnet:?xt=urn:btih:${hash}`, cached: true, seeders: 50,
-        categoryId: 2000, category: 'Movies', tracker: 'History',
+        infoHash: hash, magnetUri: `magnet:?xt=urn:btih:${hash}`, cached: true, seeders: 50, tracker: 'History',
       })
       const live = makeRelease('Duna.2021.1080p', {
-        infoHash: hash, magnetUri: `magnet:?xt=urn:btih:${hash}`, cached: false, seeders: 8,
-        categoryId: 0, category: '', tracker: 'TrackerB',
+        infoHash: hash, magnetUri: `magnet:?xt=urn:btih:${hash}`, cached: false, seeders: 8, tracker: 'TrackerB',
       })
-      const merged = mergeSearchResults([cached], [live])
-      expect(merged).toHaveLength(1)
-      expect(merged[0].cached).toBe(false)
-      expect(merged[0].seeders).toBe(8)
-      expect(merged[0].tracker).toBe('TrackerB')
-      expect(merged[0].categoryId).toBe(2000)
-      expect(merged[0].category).toBe('Movies')
+      const out = await executeSearchQueries({
+        requestIntent, appliedIntent: applied.intent, extraAliases: [], chosen: dune, candidates: [dune],
+        search: vi.fn(async (q: string) => (q === 'Duna' ? [cached] : [live])),
+        signal: new AbortController().signal,
+      })
+      expect(out?.attemptedQueries).toEqual(['Duna', 'Dune'])
+      expect(out?.ranked.total.serve).toBe(1)
+      expect(out?.ranked.serve).toHaveLength(1)
+      expect(out?.ranked.serve[0].rank.seenBefore).toBe(false)
+      expect(out?.ranked.serve[0].rank.seeds).toBe(8)
+
+      const exactSameOut = await executeSearchQueries({
+        requestIntent, appliedIntent: applied.intent, extraAliases: [], chosen: dune, candidates: [dune],
+        search: vi.fn(async () => [cached]),
+        signal: new AbortController().signal,
+      })
+      expect(exactSameOut?.ranked.total.serve).toBe(1)
+      expect(exactSameOut?.ranked.serve).toHaveLength(1)
     })
 
-    it('falls back to normalized name + size when no infoHash exists and never drops distinct items', () => {
-      const a = makeRelease('Duna.2021.1080p', { infoHash: '', magnetUri: '', size: 100, seeders: 3 })
-      const b = makeRelease('duna 2021 1080p', { infoHash: '', magnetUri: '', size: 100, seeders: 12 })
-      const c = makeRelease('Duna.2021.1080p', { infoHash: '', magnetUri: '', size: 200, seeders: 1 })
-      const merged = mergeSearchResults([a], [b, c])
-      expect(merged).toHaveLength(2)
-      expect(merged[0].seeders).toBe(12)
-      expect(merged[1].size).toBe(200)
-    })
+    it('matches ranking the whole list for any list of rows split across queries (property test)', async () => {
+      const rand = seededRandom(20261231)
+      const dune = makeMatch({ tmdbId: 438631, title: 'Duna', originalTitle: 'Dune', year: 2021, kind: 'movie' })
+      const requestIntent = makeIntent({ title: 'Duna', year: 0, kind: 'movie' })
+      const applied = applyChosenTitle(requestIntent, dune)
+      const rankCandidates = toRankCandidates([dune])
 
-    it('keeps distinct infoHashes even with identical title and size', () => {
-      const h1 = '1'.repeat(40)
-      const h2 = '2'.repeat(40)
-      const a = makeRelease('Duna.2021.1080p', { infoHash: h1, magnetUri: `magnet:?xt=urn:btih:${h1}` })
-      const b = makeRelease('Duna.2021.1080p', { infoHash: h2, magnetUri: `magnet:?xt=urn:btih:${h2}` })
-      expect(mergeSearchResults([a], [b])).toHaveLength(2)
+      for (let trial = 0; trial < 150; trial++) {
+        const len = Math.floor(rand() * 12)
+        const rows = Array.from({ length: len }, (_, i) => makeGeneratedRow(rand, i))
+        const splits = splitRowsAcrossQueries(rand, rows)
+        const used: SearchResult[] = []
+        let callIdx = 0
+        const out = await executeSearchQueries({
+          requestIntent, appliedIntent: applied.intent, extraAliases: applied.extraAliases,
+          chosen: dune, candidates: [dune],
+          search: vi.fn(async () => {
+            const batch = splits[callIdx++] ?? []
+            used.push(...batch)
+            return batch
+          }),
+          signal: new AbortController().signal,
+        })
+        const expected = rankWithChosenIdentity(used, applied.intent, applied.extraAliases, rankCandidates, requestIntent.title)
+        expect(out?.ranked).toEqual(expected)
+      }
     })
   })
 
@@ -126,6 +276,45 @@ describe('chatQueries', () => {
       expect(hasKnownHomonym(abbeyTv, [abbeyTv, abbeyMovie])).toBe(true)
       expect(hasKnownHomonym(abbeyTv, [abbeyTv])).toBe(false)
       expect(hasKnownHomonym(undefined, [abbeyTv, abbeyMovie])).toBe(false)
+    })
+
+    it('restores original requestTitle and userYear for filter-only continuations while keeping explicit overrides', () => {
+      const dune2 = makeMatch({ tmdbId: 693134, title: 'Duna: Parte Dois', originalTitle: 'Dune: Part Two', year: 2024, kind: 'movie' })
+      const duneSaved = makeSavedTurnContext(
+        { title: 'Duna 2', kind: 'unknown' },
+        { chosen: dune2, candidates: [dune2], catalogUnchecked: false },
+        0,
+      )!
+      const duneFollow = makeIntent({ title: 'Duna: Parte Dois', year: 2024, kind: 'movie', resolution: '2160p' })
+      expect(applySavedTurnQuery(duneFollow, 0, duneSaved, 'e em 4K?')).toEqual({
+        intent: { ...duneFollow, title: 'Duna 2', year: 0 },
+        userYear: 0,
+      })
+      const typedAlt = makeIntent({ title: 'Dune: Part Two', year: 2024, kind: 'movie', resolution: '2160p' })
+      expect(applySavedTurnQuery(typedAlt, 0, duneSaved, 'Dune: Part Two em 4K?')).toEqual({
+        intent: { ...typedAlt, title: 'Dune: Part Two', year: 0 },
+        userYear: 0,
+      })
+
+      const ruptura = makeMatch({ tmdbId: 95396, title: 'Ruptura', originalTitle: 'Severance', year: 2022, kind: 'tv' })
+      const rupturaSaved = makeSavedTurnContext(
+        { title: 'Ruptura', kind: 'tv' },
+        { chosen: ruptura, candidates: [ruptura], catalogUnchecked: false },
+        2025,
+      )!
+      const rupturaEcho = makeIntent({ title: 'Ruptura', year: 2022, kind: 'tv', resolution: '2160p' })
+      expect(applySavedTurnQuery(rupturaEcho, 2022, rupturaSaved, 'e em 4K?')).toEqual({
+        intent: { ...rupturaEcho, year: 2025 },
+        userYear: 2025,
+      })
+      expect(applySavedTurnQuery({ ...rupturaEcho, year: 0 }, 0, rupturaSaved, 'e em 4K?')).toEqual({
+        intent: { ...rupturaEcho, year: 2025 },
+        userYear: 2025,
+      })
+      expect(applySavedTurnQuery(rupturaEcho, 2022, rupturaSaved, 'Ruptura 2022 em 4K?')).toEqual({
+        intent: { ...rupturaEcho, year: 2022 },
+        userYear: 2022,
+      })
     })
   })
 
@@ -265,6 +454,59 @@ describe('chatQueries', () => {
       expect(out?.ranked.serve).toHaveLength(1)
       expect(out?.secondQueryFailed).toBe('Dune')
       expect(search).toHaveBeenCalledTimes(2)
+    })
+
+    it('queries original title only when query differs and no live full serve hit exists', async () => {
+      const ruptura = makeMatch({ tmdbId: 95396, title: 'Ruptura', originalTitle: 'Severance', year: 2022, kind: 'tv' })
+      const requestIntent = makeIntent({ title: 'Ruptura', year: 0, kind: 'tv', season: 2, episode: 3, resolution: '1080p' })
+      const applied = applyChosenTitle(requestIntent, ruptura)
+
+      const runWith = async (batch: SearchResult[], chosen = ruptura) => {
+        const search = vi.fn(async (q: string) => (q === 'Ruptura S02E03' ? batch : []))
+        const out = await executeSearchQueries({
+          requestIntent, appliedIntent: applied.intent, extraAliases: applied.extraAliases,
+          chosen, candidates: [chosen], search, signal: new AbortController().signal,
+        })
+        return out?.attemptedQueries
+      }
+
+      expect(await runWith([makeRelease('Ruptura.S02E03.2025.1080p', { categoryId: 5000, seeders: 10 })])).toEqual(['Ruptura S02E03'])
+      expect(await runWith([makeRelease('Ruptura.S02E03.2025.1080p', { categoryId: 5000, cached: true, seeders: 50 })])).toEqual(['Ruptura S02E03', 'Severance S02E03'])
+      expect(await runWith([makeRelease('Ruptura.S02E03.2025.720p', { categoryId: 5000, quality: { resolution: '720p' }, seeders: 10 })])).toEqual(['Ruptura S02E03', 'Severance S02E03'])
+      expect(await runWith([makeRelease('Ruptura.S02E03.2025.720p', { categoryId: 5000, quality: { resolution: '720p' }, seeders: 10 })], { ...ruptura, originalTitle: 'Ruptura' })).toEqual(['Ruptura S02E03'])
+    })
+
+    it('omits catalog year on primary queries for series and movies without user year, keeping explicit user year', async () => {
+      const bb = makeMatch({ tmdbId: 1396, title: 'Breaking Bad', originalTitle: 'Breaking Bad', year: 2008, kind: 'tv' })
+      const bbNoYear = await executeSearchQueries({
+        requestIntent: makeIntent({ title: 'Breaking Bad', year: 0, kind: 'unknown' }),
+        appliedIntent: applyChosenTitle(makeIntent({ title: 'Breaking Bad', year: 0, kind: 'unknown' }), bb).intent,
+        extraAliases: [], chosen: bb, candidates: [bb], search: vi.fn(async () => []), signal: new AbortController().signal,
+      })
+      expect(bbNoYear?.attemptedQueries[0]).toBe('Breaking Bad')
+
+      const bbWithYear = await executeSearchQueries({
+        requestIntent: makeIntent({ title: 'Breaking Bad', year: 2008, kind: 'tv' }),
+        appliedIntent: applyChosenTitle(makeIntent({ title: 'Breaking Bad', year: 2008, kind: 'tv' }), bb).intent,
+        extraAliases: [], chosen: bb, candidates: [bb], search: vi.fn(async () => []), signal: new AbortController().signal,
+      })
+      expect(bbWithYear?.attemptedQueries).toEqual(['Breaking Bad 2008'])
+
+      const duna = makeMatch({ tmdbId: 438631, title: 'Duna', originalTitle: 'Dune', year: 2021, kind: 'movie' })
+      const dunaNoYear = await executeSearchQueries({
+        requestIntent: makeIntent({ title: 'Duna', year: 0, kind: 'unknown' }),
+        appliedIntent: applyChosenTitle(makeIntent({ title: 'Duna', year: 0, kind: 'unknown' }), duna).intent,
+        extraAliases: [], chosen: duna, candidates: [duna], search: vi.fn(async () => []), signal: new AbortController().signal,
+      })
+      expect(dunaNoYear?.attemptedQueries).toEqual(['Duna', 'Dune', 'Duna 2021'])
+
+      const ruptura = makeMatch({ tmdbId: 95396, title: 'Ruptura', originalTitle: 'Severance', year: 2022, kind: 'tv' })
+      const rupturaNoYear = await executeSearchQueries({
+        requestIntent: makeIntent({ title: 'Ruptura', year: 0, kind: 'tv' }),
+        appliedIntent: applyChosenTitle(makeIntent({ title: 'Ruptura', year: 0, kind: 'tv' }), ruptura).intent,
+        extraAliases: [], chosen: ruptura, candidates: [ruptura], search: vi.fn(async () => []), signal: new AbortController().signal,
+      })
+      expect(rupturaNoYear?.attemptedQueries).toEqual(['Ruptura', 'Severance', 'Ruptura 2022'])
     })
   })
 })

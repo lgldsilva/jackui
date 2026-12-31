@@ -22,6 +22,7 @@ import {
   resolveUserYear,
 } from '../../lib/chatPick'
 import {
+  applySavedTurnQuery,
   canReuseTurnContext,
   executeSearchQueries,
   makeSavedTurnContext,
@@ -317,13 +318,16 @@ export function useChatSession({
         ? saved.resolved
         : undefined
       if (!reusable) savedContextRef.current = null
-      if (intent.action === 'library' || intent.action === 'search') {
-        stage = intent.action
-        retry = { retryIntent: intent, retryUserYear: userYear, retryResolved: reusable }
+      const reused = reusable && saved
+        ? applySavedTurnQuery(intent, userYear, saved, text)
+        : { intent, userYear }
+      if (reused.intent.action === 'library' || reused.intent.action === 'search') {
+        stage = reused.intent.action
+        retry = { retryIntent: reused.intent, retryUserYear: reused.userYear, retryResolved: reusable }
       }
-      await executeIntent(intent, ctx, {
+      await executeIntent(reused.intent, ctx, {
         resolved: reusable,
-        userYear,
+        userYear: reused.userYear,
         onResolved: (resolved) => { retry = { ...retry, retryResolved: resolved } },
       })
     } catch (err) {

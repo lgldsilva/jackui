@@ -3,7 +3,7 @@ import type { SearchResult } from '../api/client'
 import type { TmdbMatch } from '../api/tmdb'
 import { buildSearchQuery, classifyChatError, effectiveSeason, isAbortError } from './chat'
 import { titleMatchesCandidate } from './chatIdentity'
-import { normalizeText } from './chatMatch'
+import { normalizeText, extractYears } from './chatMatch'
 import {
   isStrongLiveServe,
   makeYearOrigin,
@@ -13,7 +13,6 @@ import {
   type YearOrigin,
 } from './chatPick'
 import type { RankedSearch } from './chatRank'
-import { canonicalInfoHash } from './magnet'
 
 export const MAX_SEARCH_QUERIES = 3
 
@@ -116,6 +115,44 @@ export function canReuseTurnContext(
   return isCompatibleYear(userYear, saved)
 }
 
+function mentionsNormalizedTitle(message: string | undefined, title: string): boolean {
+  if (!message) return false
+  const target = normalizeText(title)
+  if (!target) return false
+  return ` ${normalizeText(message)} `.includes(` ${target} `)
+}
+
+function resolveReusedYear(
+  intentYear: number,
+  userYear: number,
+  saved: SavedTurnContext,
+  userMessage?: string,
+): number {
+  const writtenYears = userMessage ? extractYears(userMessage) : []
+  if (intentYear > 0 && writtenYears.includes(intentYear)) return intentYear
+  if (intentYear <= 0 || (saved.catalogYear > 0 && intentYear === saved.catalogYear)) {
+    return saved.userYear
+  }
+  return userYear
+}
+
+/** Restores the original requestTitle and userYear for filter-only continuations,
+ * while preserving a title or year explicitly typed in the current message. */
+export function applySavedTurnQuery(
+  intent: ChatIntent,
+  userYear: number,
+  saved: SavedTurnContext,
+  userMessage?: string,
+): { intent: ChatIntent; userYear: number } {
+  const nextYear = resolveReusedYear(intent.year, userYear, saved, userMessage)
+  const keepTypedTitle = Boolean(saved.requestTitle) && mentionsNormalizedTitle(userMessage, intent.title)
+  const nextTitle = saved.requestTitle && !keepTypedTitle ? saved.requestTitle : intent.title
+  return {
+    intent: { ...intent, title: nextTitle, year: nextYear },
+    userYear: nextYear,
+  }
+}
+
 export function hasKnownHomonym(
   chosen: TmdbMatch | undefined,
   candidates: readonly TmdbMatch[],
@@ -131,47 +168,6 @@ export function hasKnownHomonym(
       return Boolean(norm) && chosenNames.has(norm)
     })
   })
-}
-
-function searchResultMergeKey(result: SearchResult): string {
-  const hash = canonicalInfoHash(result.infoHash, result.magnetUri)
-  if (hash) return `h:${hash}`
-  return `n:${normalizeText(result.title)}|${result.size}`
-}
-
-function pickPreferredResult(a: SearchResult, b: SearchResult): SearchResult {
-  const bLiveWins = !b.cached && Boolean(a.cached)
-  const moreSeeds = Boolean(a.cached) === Boolean(b.cached) && b.seeders > a.seeders
-  const winner = bLiveWins || moreSeeds ? b : a
-  const fallback = winner === a ? b : a
-  return {
-    ...winner,
-    categoryId: winner.categoryId || fallback.categoryId,
-    category: winner.category || fallback.category,
-    magnetUri: winner.magnetUri || fallback.magnetUri,
-    link: winner.link || fallback.link,
-    infoHash: winner.infoHash || fallback.infoHash,
-    tracker: winner.tracker || fallback.tracker,
-  }
-}
-
-export function mergeSearchResults(
-  existing: readonly SearchResult[],
-  incoming: readonly SearchResult[],
-): SearchResult[] {
-  const byKey = new Map<string, number>()
-  const out: SearchResult[] = []
-  for (const row of [...existing, ...incoming]) {
-    const key = searchResultMergeKey(row)
-    const idx = byKey.get(key)
-    if (idx === undefined) {
-      byKey.set(key, out.length)
-      out.push(row)
-    } else {
-      out[idx] = pickPreferredResult(out[idx], row)
-    }
-  }
-  return out
 }
 
 function hasUsefulResult(ranked: RankedSearch, intent: ChatIntent): boolean {
@@ -240,7 +236,7 @@ async function runSingleQuery(
     const batch = await input.search(query, input.signal)
     if (input.stillValid && !input.stillValid()) return 'canceled'
     state.succeeded.push(query)
-    state.raw = mergeSearchResults(state.raw, batch)
+    state.raw = [...state.raw, ...batch]
     state.ranked = rank(state.raw)
     return 'continue'
   } catch (err) {

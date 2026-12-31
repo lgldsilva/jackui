@@ -16,10 +16,8 @@ import {
   knownCategoryFromId,
   makeYearOrigin,
   mapWithConcurrency,
-  needsOriginalTitleSearch,
   partitionByChosenMovieYear,
   pickExactCandidate,
-  queryIntentForSearch,
   rankWithChosenIdentity,
   resolveUserYear,
   toRankCandidates,
@@ -263,32 +261,6 @@ describe('chatPick', () => {
       duna,
     )
     expect(withMovieYear.year).toBe(2021)
-  })
-
-  it('requests a second search by original title only when query differs and no live full serve hit exists', () => {
-    const intent = makeIntent({ title: 'Ruptura', aliases: ['Severance'], year: 2022, kind: 'tv', season: 2, episode: 3, resolution: '1080p' })
-    const liveGood = rankWithChosenIdentity(
-      [makeRelease('Ruptura.S02E03.2025.1080p', { categoryId: 5000, seeders: 10 })],
-      intent,
-      [],
-      [],
-    )
-    const cachedOnly = rankWithChosenIdentity(
-      [makeRelease('Ruptura.S02E03.2025.1080p', { categoryId: 5000, cached: true, seeders: 50 })],
-      intent,
-      [],
-      [],
-    )
-    const wrongRes = rankWithChosenIdentity(
-      [makeRelease('Ruptura.S02E03.2025.720p', { categoryId: 5000, quality: { resolution: '720p' }, seeders: 10 })],
-      intent,
-      [],
-      [],
-    )
-    expect(needsOriginalTitleSearch(liveGood, intent, 'Ruptura S02E03', 'Severance')).toBeNull()
-    expect(needsOriginalTitleSearch(cachedOnly, intent, 'Ruptura S02E03', 'Severance')).toBe('Severance S02E03')
-    expect(needsOriginalTitleSearch(wrongRes, intent, 'Ruptura S02E03', 'Severance')).toBe('Severance S02E03')
-    expect(needsOriginalTitleSearch(wrongRes, intent, 'Ruptura S02E03', 'Ruptura')).toBeNull()
   })
 
   it('validates IMDb ids and checks versioned notice acceptance', () => {
@@ -860,25 +832,6 @@ describe('chatPick', () => {
       )
       expect(noYearOut.items.map((x) => x.name)).toEqual(['Harry.Potter.e.a.Camara.Secreta.mkv'])
       expect(noYearOut.maybe.map((x) => x.name)).toEqual(['Harry.Potter.1.mkv'])
-    })
-  })
-
-  describe('queryIntentForSearch', () => {
-    it('omits catalog year for series without user year while keeping it for movies and explicit-year series', () => {
-      const bbChosen = makeMatch({ tmdbId: 1396, title: 'Breaking Bad', originalTitle: 'Breaking Bad', year: 2008, kind: 'tv' })
-      const bbApplied = applyChosenTitle(makeIntent({ title: 'Breaking Bad', year: 0, kind: 'unknown' }), bbChosen).intent
-      expect(queryIntentForSearch(bbApplied, 0).year).toBe(0)
-      expect(queryIntentForSearch(bbApplied, 2008).year).toBe(2008)
-
-      const dunaChosen = makeMatch({ tmdbId: 438631, title: 'Duna', originalTitle: 'Dune', year: 2021, kind: 'movie' })
-      const dunaApplied = applyChosenTitle(makeIntent({ title: 'Duna', year: 0, kind: 'unknown' }), dunaChosen).intent
-      expect(queryIntentForSearch(dunaApplied, 0).year).toBe(2021)
-
-      const rupturaChosen = makeMatch({ tmdbId: 95396, title: 'Ruptura', originalTitle: 'Severance', year: 2022, kind: 'tv' })
-      const rupturaApplied = applyChosenTitle(makeIntent({ title: 'Ruptura', year: 0, kind: 'tv' }), rupturaChosen).intent
-      const queryIntent = queryIntentForSearch(rupturaApplied, 0)
-      const emptyRanked = rankWithChosenIdentity([], rupturaApplied, [], toRankCandidates([rupturaChosen]))
-      expect(needsOriginalTitleSearch(emptyRanked, queryIntent, 'Ruptura', 'Severance')).toBe('Severance')
     })
   })
 

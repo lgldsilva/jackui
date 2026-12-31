@@ -1,7 +1,7 @@
 import type { ChatIntent, ChatSuggestion } from '../api/chat'
 import type { SearchResult } from '../api/client'
 import type { TmdbMatch, TmdbTitlesRequest } from '../api/tmdb'
-import { buildSearchQuery, isAbortError } from './chat'
+import { isAbortError } from './chat'
 import {
   dedupeAliases,
   identifyChosenTitle,
@@ -153,19 +153,6 @@ export function resolveUserYear(
   return kindMatches ? 0 : intent.year
 }
 
-/** Keeps the catalog year out of source search queries for series when the user
- * did not supply a year (season/episode queries already omit it). Classification
- * still uses the full chosen intent with the catalog year. */
-export function queryIntentForSearch(
-  appliedIntent: ChatIntent,
-  userYear: number,
-): ChatIntent {
-  if (appliedIntent.kind === 'tv' && userYear <= 0) {
-    return { ...appliedIntent, year: 0 }
-  }
-  return appliedIntent
-}
-
 /** Applies a chosen catalog title for library lookup: keep the user's year except
  * when it equals the chosen series's premiere year, so e.g. a 2025 episode file
  * still matches a show that premiered in 2022. */
@@ -228,20 +215,6 @@ export function isStrongLiveServe(item: RankedResult, intent: RankIntent): boole
     && !item.rank.seenBefore
     && item.rank.seeds > 0
     && meetsSearchRequest(item, intent)
-}
-
-export function needsOriginalTitleSearch(
-  ranked: RankedSearch,
-  intent: RankIntent,
-  firstQuery: string,
-  originalTitle?: string,
-): string | null {
-  const alt = originalTitle?.trim() ?? ''
-  if (!alt) return null
-  if (ranked.serve.some((item) => isStrongLiveServe(item, intent))) return null
-  const secondQuery = buildSearchQuery({ ...intent, title: alt })
-  if (!secondQuery || normalizeText(secondQuery) === normalizeText(firstQuery)) return null
-  return secondQuery
 }
 
 function assessWithExtraAliases(
