@@ -24,14 +24,14 @@ type Input = {
 export function useDownloadFiles({ result, session, internal, drive, chatIntent, initialFileIndices }: Input) {
   const { t } = useTranslation()
   const [all, setAll] = useState(false)
-  const [manual, select] = useState<Set<number> | null>(null)
+  const [manual, setManual] = useState<Set<number> | null>(null)
   // Stop the outstanding lookup so it cannot replace the explicit whole-torrent choice.
   const whole = !!chatIntent && internal && !drive && all
   useEffect(() => { if (drive || !internal) setAll(false) }, [drive, internal])
   const meta = useTorrentFiles(
     result, internal && !whole,
     { notYet: t('downloads.modal.metadataNotYet'), fallbackFailed: t('downloads.modal.metadataResolveFailed') },
-    resolved => { if (!chatIntent) select(pickInitialSelection(resolved, initialFileIndices)) },
+    resolved => { if (!chatIntent) setManual(pickInitialSelection(resolved, initialFileIndices)) },
     session,
   )
   const files = whole ? null : meta.files
@@ -44,7 +44,7 @@ export function useDownloadFiles({ result, session, internal, drive, chatIntent,
   const blocked = internal && (chatIntent ? !whole && (!files || !selected.size) : needsFiles && !files)
   const retry = () => { setAll(false); meta.retry() }
   return {
-    ...meta, files, selected, select, retry, whole, setAll, blocked, needsFiles, drive, internal,
+    ...meta, files, selected, select: setManual, retry, whole, setAll, blocked, needsFiles, drive, internal,
     chat: !!chatIntent, reason: manual ? undefined : match?.reason,
   }
 }

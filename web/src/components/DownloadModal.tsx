@@ -53,7 +53,7 @@ function useClients(session: DownloadSession) {
   const [recentPaths] = useState(() => load<string[]>(KEY_RECENT_PATHS, []))
   useEffect(() => {
     let cancelled = false
-    getClients().catch(() => []).then(data => {
+    void getClients().catch(() => []).then(data => {
       if (cancelled || interruptionOf(session) === 'closed') return
       if (interruptionOf(session)) { setClients([]); return }
       setClients(data)
@@ -146,7 +146,7 @@ function DownloadBody({ modal, result, renew }: {
   )
 }
 
-function ClientPicker({ clients, client, setClient }: ReturnType<typeof useClients>) {
+function ClientPicker({ clients, client, setClient }: Readonly<ReturnType<typeof useClients>>) {
   const { t } = useTranslation()
   return (
     <div>
