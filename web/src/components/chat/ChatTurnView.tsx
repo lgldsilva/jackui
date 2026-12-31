@@ -1,9 +1,9 @@
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+import { sameTitle } from '../../lib/chatRank'
 import type { TFunction } from 'i18next'
 import { AlertCircle, AlertTriangle, Loader2, RefreshCw } from 'lucide-react'
 import type { ChatIntent, ChatSuggestion } from '../../api/chat'
-import type { SearchResult } from '../../api/client'
 import type { TmdbMatch } from '../../api/tmdb'
 import type { ChatErrorInfo, ChatStage } from '../../lib/chat'
 import ChatLibraryCard from './ChatLibraryCard'
@@ -11,7 +11,7 @@ import ChatPickCard from './ChatPickCard'
 import ChatPickedBanner from './ChatPickedBanner'
 import ChatSearchCard from './ChatSearchCard'
 import ChatSuggestCard from './ChatSuggestCard'
-import { CHAT_EXAMPLES, type ChatTurn, type ResolvedTitle } from './types'
+import { CHAT_EXAMPLES, type ChatDownload, type ChatTurn, type ResolvedTitle } from './types'
 
 type ChatTurnViewProps = {
   readonly turn: ChatTurn
@@ -21,7 +21,7 @@ type ChatTurnViewProps = {
   readonly onFocused: () => void
   readonly onExample: (text: string) => void
   readonly onSearchSources: (intent: ChatIntent, resolved?: ResolvedTitle) => void
-  readonly onDownload: (result: SearchResult) => void
+  readonly onDownload: (target: ChatDownload) => void
   readonly onCheckLibrary: (suggestion: ChatSuggestion, originYear?: number) => void
   readonly onSearchSuggestion: (suggestion: ChatSuggestion, originYear?: number) => void
   readonly onPick: (turnId: number, choiceKey: string) => void
@@ -218,7 +218,7 @@ function renderLibraryTurn(
 function renderSearchTurn(
   turn: Extract<ChatTurn, { kind: 'search' }>,
   canDownload: boolean,
-  onDownload: (result: SearchResult) => void,
+  onDownload: (target: ChatDownload) => void,
 ) {
   return (
     <div className="space-y-2">
@@ -235,7 +235,7 @@ function renderSearchTurn(
         canDownload={canDownload}
         secondQueryFailed={turn.secondQueryFailed}
         resultQueries={turn.resultQueries}
-        onDownload={onDownload}
+        onDownload={result => onDownload({ result, intent: { ...turn.intent, doubtful: !sameTitle(result.rank) } })}
       />
     </div>
   )

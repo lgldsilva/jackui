@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import type { AudioFlags, SearchResult } from '../api/client'
 import type { ChatRankCandidate, RankIntent, RankVerdict } from './chatRank'
-import { RANK_SECTION_LIMIT, rankSearchResults, resultIdentity } from './chatRank'
+import { RANK_SECTION_LIMIT, rankSearchResults, resultIdentity, sameTitle } from './chatRank'
 
 type Release = {
   readonly id?: string
@@ -1452,5 +1452,56 @@ describe('what one name proves is not lost beside another', () => {
     ])
     expect(list).not.toContain('The.Office.US.2005.S02E03.1080p')
     expect(list).not.toContain(undefined)
+  })
+})
+
+describe('sameTitle', () => {
+  const office = { title: 'The Office', aliases: [], year: 2001, kind: 'tv' as const, season: 2, episode: 3, resolution: '' as const, audio: '' as const }
+  const both = [2001, 2005].map(year => ({ title: 'The Office', year, kind: 'tv' as const }))
+  const rankOf = (title: string) => {
+    const out = rankSearchResults([{ title, infoHash: 'a'.repeat(40), seeders: 5 } as SearchResult], office, both)
+    return [...out.serve, ...out.uncertain, ...out.other][0].rank
+  }
+  it.each([
+    ['The.Office.2001.S02E03.1080p', true], ['The.Office.2001.S02.1080p', true],
+    ['The.Office.2005.S02E03.1080p', false], ['The.Office.2005.S02.1080p', false], ['The.Office.2005.S01-S09.1080p', false],
+  ])('%s: %s', (title, expected) => expect(sameTitle(rankOf(title))).toBe(expected))
+})
+
+// Names seen in real searches.
+describe('real names', () => {
+  const ask = (intent: Partial<RankIntent>) => ({ title: '', aliases: [], year: 0, kind: 'tv' as const, season: 0, episode: 0, resolution: '' as const, audio: '' as const, ...intent })
+  const verdict = (title: string, intent: Partial<RankIntent>, extra: Partial<SearchResult> = {}) => {
+    const out = rankSearchResults([{ title, infoHash: 'a'.repeat(40), seeders: 5, ...extra } as SearchResult], ask(intent))
+    const [item] = [...out.serve, ...out.uncertain, ...out.other]
+    return [item.rank.verdict, item.rank.reason]
+  }
+  it.each([
+    ['Ruptura 2ª Temporada 03º EPISÓDIO Dual 5.1 1080P', 'serve', undefined],
+    ['Ruptura 2ª Temporada 06º EPISÓDIO Dual 5.1 1080P', 'other', 'episode'],
+    ['Ruptura 2ª Temporada 10º Episódio', 'other', 'episode'],
+    ['Ruptura 2ª Temporada 3º Episódio 720p', 'serve', undefined],
+    ['Ruptura 2ª Temporada 4º Episódio 1080p', 'other', 'episode'],
+    ['Ruptura 2ª Temporada 01º e 02º Episódio', 'other', 'episode'],
+    ['Ruptura Temporada 2 - 03º Episódio', 'serve', undefined],
+    ['Ruptura Temporada 2 - 04º Episódio', 'other', 'episode'],
+    ['Ruptura 2ª Temporada 03º Episódio 5.1 1080p', 'serve', undefined],
+    ['Ruptura 2ª Temporada 1º ao 5º Episódio', 'uncertain', 'episodeUnmarked'],
+  ])('%s', (title, expected, reason) => {
+    expect(verdict(title, { title: 'Ruptura', season: 2, episode: 3 })).toEqual([expected, reason])
+  })
+  it('keeps adult releases away from the matches', () => {
+    expect(verdict('Dark Side [1080p]', { title: 'Dark' }, { categoryId: 6000 })).toEqual(['other', 'adult'])
+    expect(verdict('Dark S01 1080p', { title: 'Dark', season: 1 }, { categoryId: 6040 })).toEqual(['other', 'adult'])
+  })
+  it.each([[6040, 0], [0, 6040]])('believes the source that says adult: %d, %d', (...categories) => {
+    const rows = categories.map((categoryId, i) => ({ title: 'Dark S01 1080p', infoHash: 'a'.repeat(40), seeders: 5, tracker: `t${i}`, categoryId } as SearchResult))
+    expect(rankSearchResults(rows, ask({ title: 'Dark', season: 1 })).other.map(r => r.rank.reason)).toEqual(['adult'])
+  })
+  it('does not take a longer title for the requested one', () => {
+    expect(verdict('La.Casa.de.Papel.S01.1080p', { title: 'Casa de Papel', season: 1 })[0]).toBe('serve')
+    expect(verdict('In.The.Dark.S01.1080p', { title: 'Dark', season: 1 })).toEqual(['uncertain', 'titleWords'])
+    expect(verdict('In.The.Dark.S01.1080p', { title: 'In the Dark', season: 1 })[0]).toBe('serve')
+    expect(verdict('The.Office.S01.1080p', { title: 'Office', season: 1 })[0]).toBe('serve')
   })
 })

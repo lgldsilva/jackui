@@ -7,6 +7,7 @@ import type { DedupMatch } from '../api/client'
 type DedupPromptProps = {
   readonly matches: DedupMatch[]
   readonly totalFiles: number
+  readonly selectedFiles?: number
   readonly busy: boolean
   readonly onUseExisting: () => void
   readonly onDownloadAll: () => void
@@ -23,7 +24,7 @@ function SourceIcon({ source }: { readonly source: DedupMatch['source'] }) {
 // DedupPrompt asks the user whether to link the files a torrent already has on
 // disk (library/cloud/queue) instead of re-downloading them. Presentational: the
 // link + reduced-enqueue logic lives in the caller's callbacks.
-export default function DedupPrompt({ matches, totalFiles, busy, onUseExisting, onDownloadAll, onCancel }: DedupPromptProps) {
+export default function DedupPrompt({ matches, totalFiles, selectedFiles, busy, onUseExisting, onDownloadAll, onCancel }: DedupPromptProps) {
   const { t } = useTranslation()
   return (
     <Sheet
@@ -50,7 +51,9 @@ export default function DedupPrompt({ matches, totalFiles, busy, onUseExisting, 
     >
       <div className="flex flex-col gap-3">
         <p className="text-sm text-text-primary">
-          {t('downloads.dedup.summary', { count: matches.length, total: totalFiles })}
+          {selectedFiles === undefined
+            ? t('downloads.dedup.summary', { count: matches.length, total: totalFiles })
+            : t('downloads.dedup.summarySelected', { count: matches.length, total: selectedFiles })}
         </p>
         <p className="text-xs text-text-muted">{t('downloads.dedup.explain')}</p>
         <ul className="bg-surface border border-default rounded-lg max-h-60 overflow-y-auto divide-y divide-default">

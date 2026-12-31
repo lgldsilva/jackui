@@ -1,7 +1,9 @@
+import type { SearchResult } from '../../api/client'
 import type { ChatIntent, ChatPrevious, ChatSuggestion } from '../../api/chat'
 import type { TmdbMatch } from '../../api/tmdb'
 import type { ManagerFile } from '../downloads/manager/filesApi'
 import type { ChatErrorInfo, ChatStage } from '../../lib/chat'
+import type { FileIntent } from '../../lib/chatFiles'
 import type { RankedSearch } from '../../lib/chatRank'
 
 // Kept as a re-export so existing chat components keep a single import site.
@@ -13,6 +15,8 @@ export type ResolvedTitle = {
   readonly candidates: readonly TmdbMatch[]
   readonly catalogUnchecked: boolean
 }
+
+export type ChatDownload = { readonly result: SearchResult; readonly intent: ChatIntent & FileIntent }
 
 export type PickStatus = 'open' | 'chosen' | 'expired' | 'canceled'
 

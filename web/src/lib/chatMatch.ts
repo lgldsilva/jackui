@@ -123,11 +123,15 @@ function startsWithTokens(name: string, target: readonly string[]): boolean {
 
 // "Up" is also a word of "Up in the Air". Words that belong neither to the title
 // nor to its aliases may be a translated title or another film: only a person can tell.
+const ARTICLES = new Set(['the', 'a', 'an', 'o', 'os', 'as', 'um', 'uma', 'la', 'le', 'les', 'el', 'los', 'las', 'un', 'una'])
+
 export function onlyTitleWords(name: string, phrases: readonly string[]): boolean {
   const marked = normalizeSeparators(stripTechMetadata(withoutPrefix(name), '|'), true)
   const known = new Set(['1', 'us', 'uk', ...phrases.flatMap(normalizeTokens)])
-  return normalizeTokens(marked.split(TITLE_END_RE)[0])
-    .every(tok => known.has(tok) || STOP_WORDS.has(tok) || MARKER_RE.test(tok))
+  const words = normalizeTokens(marked.split(TITLE_END_RE)[0])
+  // "In the Dark" is not "Dark": only an article may come before the title.
+  if (words.length > 0 && STOP_WORDS.has(words[0]) && !ARTICLES.has(words[0]) && !known.has(words[0])) return false
+  return words.every(tok => known.has(tok) || STOP_WORDS.has(tok) || MARKER_RE.test(tok))
 }
 
 export function phraseMatches(phrase: string, name: string): boolean {

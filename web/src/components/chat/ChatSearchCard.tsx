@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { AlertTriangle, Download, ExternalLink } from 'lucide-react'
 import type { ChatIntent } from '../../api/chat'
-import type { SearchResult } from '../../api/client'
 import { formatBytes } from '../../lib/format'
 import { searchHref } from '../../lib/cardNav'
 import { normalizeText } from '../../lib/chatMatch'
@@ -16,12 +15,12 @@ type ChatSearchCardProps = {
   readonly canDownload: boolean
   readonly secondQueryFailed?: string
   readonly resultQueries?: readonly string[]
-  readonly onDownload: (result: SearchResult) => void
+  readonly onDownload: (result: RankedResult) => void
 }
 
 type RowProps = {
   readonly canDownload: boolean
-  readonly onDownload: (result: SearchResult) => void
+  readonly onDownload: (result: RankedResult) => void
 }
 
 type ListProps = RowProps & { readonly items: readonly RankedResult[] }
@@ -51,6 +50,7 @@ const REASON_KEY: Readonly<Record<RankReason, string>> = {
   audioOnly: 'chat.search.reason.audioOnly',
   book: 'chat.search.reason.book',
   game: 'chat.search.reason.game',
+  adult: 'chat.search.reason.adult',
   dualDub: 'chat.search.dualUnknown',
   conflict: 'chat.search.reason.conflict',
 }
