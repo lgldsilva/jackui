@@ -14,6 +14,8 @@ const CH_LAYOUT_RE = /(?:^|[^a-z0-9])(?:[579][._\s]1[._\s][246]|[1-9][._\s]\d)[.
 const AUDIO_CH_RE = /(?:^|[^a-z0-9])[1-9]\.[0-9](?:\.[0-9])?(?:ch)?(?=$|[^a-z0-9])/gi
 // The usual layouts written alone ("5.1", "2.0"), told apart from "Temporada.2.5.1".
 const BARE_LAYOUT_RE = /(?:^|[^a-z0-9])[1-9]\.[01](?:\.[246])?(?=$|[^a-z0-9])/gi
+// "6 episódios", "2 OVAs": how many, not which.
+const COUNT_RE = /(?:^|[^a-z0-9])\d{1,3}[._\s-]*(?:epis[oó]dios|episodes|eps|especiais|specials|ovas|filmes|movies|discos|discs|dvds)(?=$|[^a-z0-9])/gi
 const SE_TOKEN_RE = /(?:^|[^a-z0-9])(?:[st]\d{1,3}(?:[._\s-]*e\d{1,3})+(?:-\s*e?\d{1,3})?|s\d{1,3}|\d{1,2}x\d{1,3})(?=$|[^a-z0-9])/gi
 
 const SE_CHAIN_RE = /(?:^|[^a-z0-9])[st](\d{1,3})[\s-]*(e\d{1,3}(?:\s*e\d{1,3})*)(?:(?:-e?|\s+-\s*e)(\d{1,3})(?=$|[^a-z0-9]))?(?=$|[^a-z0-9])/gi
@@ -57,7 +59,7 @@ function expandEpisodeList(epGroup: string, rangeEnd?: string): number[] {
 function stripMeasures(name: string): string {
   return [
     DIMENSION_RE, CH_LAYOUT_RE, BARE_LAYOUT_RE, DEC_UNIT_RE, INT_UNIT_RE, RESOLUTION_RE,
-    CODEC_RE, AUDIO_CODEC_CH_RE,
+    CODEC_RE, AUDIO_CODEC_CH_RE, COUNT_RE,
   ].reduce((rest, re) => rest.replace(re, ' '), name)
 }
 
@@ -88,33 +90,47 @@ function numbersIn(list: string): number[] {
   return (list.match(/\d+/g) ?? []).map(Number)
 }
 
+type Seasons = { all: Set<number>; sure: Set<number>; rest: string }
+
 // The seasons a name states, and the name without them. Each number is read
-// once, the longest form first, so none is left to pass for an episode.
-function takeSeasons(name: string): { seasons: Set<number>; rest: string } {
-  const seasons = new Set<number>()
-  const add = (first: number, last: number) => {
-    for (let n = first; n <= last; n++) seasons.add(n)
+// once, the longest form first, so none is left to pass for an episode. `sure`
+// are those marked as a season: "S03", "3ª", or next to the word.
+function takeSeasons(name: string): Seasons {
+  const all = new Set<number>()
+  const sure = new Set<number>()
+  const add = (n: number, marked = true) => {
+    all.add(n)
+    if (marked) sure.add(n)
     return ' '
   }
-  const addEach = (list: string) => {
-    for (const n of numbersIn(list)) seasons.add(n)
+  const addRange = (first: number, last: number, marked = true) => {
+    for (let n = first; n <= last; n++) add(n, marked || n === first)
+    return ' '
+  }
+  // `beside` is the position of the number next to the word (-1: the last).
+  const addList = (list: string, beside: number) => {
+    const items = [...list.matchAll(/(s?)(\d{1,2})([aªº°]?)(?![a-z0-9])/gi)]
+    items.forEach((m, i) => add(Number(m[2]), Boolean(m[1] || m[3]) || i === (beside + items.length) % items.length))
     return ' '
   }
   const rest = spaced(name)
-    .replace(ORDINAL_LIST_RE, addEach)
-    .replace(SEASON_LIST_RE, addEach)
-    .replace(SEASON_RANGE_RE, (_, a, b) => add(Number(a), Number(b)))
-    .replace(ORDINAL_RANGE_RE, (_, a, b) => add(Number(a), Number(b)))
-    .replace(SEASON_COUNT_RE, (_, n) => add(1, Number(n)))
-    .replace(ORDINAL_SEASON_RE, (_, n) => add(Number(n), Number(n)))
-    .replace(SEASON_RE, (_, a, b) => add(Number(a ?? b), Number(a ?? b)))
-  return { seasons, rest }
+    .replace(ORDINAL_LIST_RE, m => addList(m, -1))
+    .replace(SEASON_LIST_RE, m => addList(m, 0))
+    .replace(SEASON_RANGE_RE, (m, a, b) => addRange(Number(a), Number(b), !/^s\d+-\d+$/i.test(m)))
+    .replace(ORDINAL_RANGE_RE, (_, a, b) => addRange(Number(a), Number(b)))
+    .replace(SEASON_COUNT_RE, (_, n) => addRange(1, Number(n)))
+    .replace(ORDINAL_SEASON_RE, (_, n) => add(Number(n)))
+    .replace(SEASON_RE, (_, a, b) => add(Number(a ?? b)))
+  return { all, sure, rest }
 }
 
-function extractSeasons(name: string): number[] {
-  const { seasons } = takeSeasons(name)
-  for (const pair of extractSeasonEpisodes(name)) seasons.add(pair.season)
-  return [...seasons]
+function extractSeasons(name: string): Seasons {
+  const found = takeSeasons(name)
+  for (const { season } of extractSeasonEpisodes(name)) {
+    found.all.add(season)
+    found.sure.add(season)
+  }
+  return found
 }
 
 // `sure` are the numbers called episodes; the rest up to `last` is only likely.
@@ -130,15 +146,13 @@ function loneEpisodes(name: string): { first: number; last: number; sure: number
 }
 
 function packFit(name: string, season: number): LibraryFit {
-  const seasons = extractSeasons(name)
-  return season <= 0 || seasons.length === 0 || seasons.includes(season) ? 'maybe' : 'no'
+  const { all } = extractSeasons(name)
+  return season <= 0 || all.size === 0 || all.has(season) ? 'maybe' : 'no'
 }
 
 function seasonFit(name: string, season: number): LibraryFit {
-  if (season <= 0) return 'yes'
-  const seasons = extractSeasons(name)
-  if (seasons.length === 0) return 'maybe'
-  return seasons.includes(season) ? 'yes' : 'no'
+  if (season <= 0 || extractSeasons(name).sure.has(season)) return 'yes'
+  return packFit(name, season)
 }
 
 export function seasonEpisodeFit(name: string, season: number, episode: number): LibraryFit {

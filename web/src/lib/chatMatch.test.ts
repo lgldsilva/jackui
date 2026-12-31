@@ -399,12 +399,42 @@ describe('names against every season and episode', () => {
     for (const season of [0, ...all]) {
       for (const episode of [0, ...all]) {
         const fit = libraryFit(name, { title: 'Friends', aliases: [], year: 1994, season, episode })
-        const holding = episode === 0 ? 'yes' : held
-        const want = holds(seasons, season) && holds(episodes, episode) ? holding : 'no'
-        if (fit !== want) wrong.push(`S${season}E${episode}: ${fit}`)
+        const holding = holds(seasons, season) && holds(episodes, episode)
+        // Whether a listed season is sure is checked below.
+        const good = episode === 0 ? holding === (fit !== 'no') : fit === (holding ? held : 'no')
+        if (!good) wrong.push(`S${season}E${episode}: ${fit}`)
       }
     }
     expect(wrong).toEqual([])
+  })
+
+  // Seasons asked for without an episode: only a number marked as a season is sure.
+  it.each<[string, number[], number[]]>([
+    ['Temporada 8, 6 episódios', [8], []],
+    ['Season 8, 6 Episodes', [8], []],
+    ['Temporada 8 - 6 eps', [8], []],
+    ['S01 + 2 Especiais', [1], []],
+    ['S01 + 2 OVAs', [1], []],
+    ['S01, 2 Filmes', [1], []],
+    ['S01 + 2 Curtas', [1], [2]],
+    ['Temporada 2 E 10 - Aquele com o Russ.mkv', [2], [10]],
+    ['Temporadas 1, 3 e 5', [1], [3, 5]],
+    ['Temporada 1 e 3 Completas', [1], [3]],
+    ['1, 3 e 5 Temporadas', [5], [1, 3]],
+    ['1ª, 3ª e 5ª Temporadas', [1, 3, 5], []],
+    ['S01, S03 e S05', [1, 3, 5], []],
+    ['S01-S03', [1, 2, 3], []],
+    ['Temporadas 1 a 3', [1, 2, 3], []],
+    ['1ª a 3ª Temporada', [1, 2, 3], []],
+    ['S01-03', [1], [2, 3]],
+  ])('%s: which seasons are sure', (tail, sure, likely) => {
+    const got = { sure: [] as number[], likely: [] as number[] }
+    for (let season = 1; season <= 12; season++) {
+      const fit = libraryFit(`Friends (1994) - ${tail}`, { title: 'Friends', aliases: [], year: 1994, season, episode: 0 })
+      if (fit === 'yes') got.sure.push(season)
+      if (fit === 'maybe') got.likely.push(season)
+    }
+    expect(got).toEqual({ sure, likely })
   })
 
   it('only offers what is inside a range of named episodes', () => {
