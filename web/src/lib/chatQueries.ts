@@ -125,37 +125,19 @@ function mentionsNormalizedTitle(message: string | undefined, title: string): bo
   return ` ${normalizeText(message)} `.includes(` ${target} `)
 }
 
-function mentionsAnyTitle(
-  message: string | undefined,
-  saved: SavedTurnContext,
-  extraTitles: readonly string[],
-): boolean {
-  if (!message) return false
-  const titles = [saved.requestTitle, saved.title, saved.originalTitle ?? '', ...extraTitles]
-  return titles.some((title) => mentionsNormalizedTitle(message, title))
-}
-
+// The interpreter decides: it answers 0 when told to drop the year. A year it
+// only repeats is the one asked for before, not the catalog's own.
 function resolveReusedYear(
   intentYear: number,
   userYear: number,
   saved: SavedTurnContext,
-  userMessage?: string,
-  extraTitles: readonly string[] = [],
+  userMessage = '',
 ): number {
-  const writtenYears = userMessage ? extractYears(userMessage) : []
-  if (intentYear > 0 && writtenYears.includes(intentYear)) return intentYear
-  const isKnownOrEmpty = intentYear <= 0
-    || (saved.userYear > 0 && intentYear === saved.userYear)
-    || (saved.catalogYear > 0 && intentYear === saved.catalogYear)
-  if (!isKnownOrEmpty) return userYear
-  const message = normalizeText(userMessage ?? '')
-  const aboutYear = YEAR_WORD_RE.test(message)
-  // The interpreter answers 0 when told to drop the year. One it repeats is the
-  // year asked for before, not the catalog's own.
-  if (intentYear > 0) return saved.userYear || (aboutYear ? intentYear : 0)
-  // No year: a decision when the message is about the title or the year, an
-  // omission when it only filters ("e em 4K?").
-  return aboutYear || mentionsAnyTitle(userMessage, saved, extraTitles) ? 0 : saved.userYear
+  if (intentYear <= 0) return 0
+  if (extractYears(userMessage).includes(intentYear)) return intentYear
+  const repeated = intentYear === saved.userYear || intentYear === saved.catalogYear
+  if (!repeated) return userYear
+  return saved.userYear || (YEAR_WORD_RE.test(normalizeText(userMessage)) ? intentYear : 0)
 }
 
 /** Restores the original requestTitle and userYear for filter-only continuations,
@@ -166,7 +148,7 @@ export function applySavedTurnQuery(
   saved: SavedTurnContext,
   userMessage?: string,
 ): { intent: ChatIntent; userYear: number } {
-  const nextYear = resolveReusedYear(intent.year, userYear, saved, userMessage, [intent.title, ...intent.aliases])
+  const nextYear = resolveReusedYear(intent.year, userYear, saved, userMessage)
   const keepTypedTitle = Boolean(saved.requestTitle) && mentionsNormalizedTitle(userMessage, intent.title)
   const nextTitle = saved.requestTitle && !keepTypedTitle ? saved.requestTitle : intent.title
   return {
