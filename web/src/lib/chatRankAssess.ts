@@ -32,6 +32,7 @@ export type Evidence = {
   readonly episodes: number[]
   readonly years: number[]
   readonly hasTvMarks: boolean
+  readonly country: boolean
 }
 export type Assessed = { readonly result: SearchResult; readonly assessment: Assessment; readonly evidence: Evidence }
 export type ArticleMatch = { readonly exact: number[]; readonly diff: number[]; readonly years: number[] }
@@ -44,7 +45,8 @@ export type AskContext = {
 type ArticleTitle = { readonly article: string; readonly core: string }
 type Pair = { readonly season: number; readonly episode: number }
 type Lone = { readonly first: number; readonly last: number; readonly sure: number[] } | null
-type Marks = { readonly seasons: Seasons; readonly pairs: readonly Pair[]; readonly lone: Lone; readonly loose: boolean }
+type Leftover = '' | 'number' | 'part'
+type Marks = { readonly seasons: Seasons; readonly pairs: readonly Pair[]; readonly lone: Lone; readonly leftover: Leftover }
 
 export const VERDICT_RANK: Readonly<Record<RankVerdict, number>> = { serve: 0, uncertain: 1, other: 2 }
 export const SERVE: Assessment = { verdict: 'serve' }
@@ -70,16 +72,27 @@ const isMovieCategory = (catId: number) => catId >= 2000 && catId < 3000
 const isAudioCategory = (catId: number) => catId >= 3000 && catId < 4000
 const wrongSeason = (season: number, seasons: Seasons) =>
   season > 0 && seasons.all.size > 0 && !seasons.all.has(season)
-function marksOf(name: string, phrases: readonly string[]): Marks {
+function marksOf(name: string, matched: readonly string[]): Marks {
   const seasons = extractSeasons(name)
-  return { seasons, pairs: extractSeasonEpisodes(name), lone: loneEpisodes(name), loose: hasLooseNumber(seasons.rest, phrases) }
+  return { seasons, pairs: extractSeasonEpisodes(name), lone: loneEpisodes(name), leftover: leftoverOf(seasons.rest, matched) }
 }
 
-// A number that is not the season, the title's or the format's. It may well be
-// which episodes a pack holds, written in a way nobody taught us to read.
-function hasLooseNumber(rest: string, phrases: readonly string[]): boolean {
-  const known = new Set(phrases.flatMap(p => p.match(/\d+/g) ?? []).map(Number))
-  return [...rest.matchAll(/(?:^|[^a-z0-9])(\d{1,3})(?![a-z0-9])/gi)].some(m => !known.has(Number(m[1])))
+const NUMBER_RE = /(?:^|[^a-z0-9])(\d{1,3})(?![a-z0-9])/gi
+const PART_RE = /(?:^|[^a-z0-9])(?:vol(?:ume)?|part[es]?|pt|dis[ck]o?|cd|dvd(?=[ ._-]|[1-4]))s?[ ._-]*\d{1,3}(?![a-z0-9])/i
+
+// What is left once the season, the title and the format are taken out. A bare
+// number may well be which episodes a pack holds, written in a way nobody
+// taught us to read; a volume is never the whole season.
+function leftoverOf(rest: string, matched: readonly string[]): Leftover {
+  if (PART_RE.test(rest) && !matched.some(p => PART_RE.test(p))) return 'part'
+  const inTitle = matched.map(p => [...p.matchAll(NUMBER_RE)].map(m => m[1]))
+  const found = [...rest.matchAll(NUMBER_RE)].map(m => m[1])
+  // Each number of the title excuses one of the name: "9-1-1 S02 [01-09]".
+  const explained = inTitle.some(title => {
+    const left = [...title]
+    return found.every(n => left.includes(n) && left.splice(left.indexOf(n), 1).length > 0)
+  })
+  return found.length === 0 || explained ? '' : 'number'
 }
 
 const unwrapParenSequel = (name: string) => name.replace(PAREN_SEQUEL_RE, m => ` ${m.slice(1, -1)} `)
@@ -190,8 +203,9 @@ const hasUnambiguousTvMarks = (marks: Marks, ignoreLoneEpisode = false) =>
 
 export function assessResult(result: SearchResult, intent: RankIntent, ctx: AskContext): Assessed {
   const name = result.title
-  const marks = marksOf(name, ctx.phrases)
-  const title = ctx.phrases.some(p => matchesPhraseCore(p, name, ctx.titleYears))
+  const matched = ctx.phrases.filter(p => matchesPhraseCore(p, name, ctx.titleYears))
+  const marks = marksOf(name, matched)
+  const title = matched.length > 0
   const season = effectiveSeason(intent)
   const ignoreLone = intent.kind === 'movie' && season <= 0 && intent.episode <= 0 && isMovieTitleEpisode(name, ctx.phrases)
   const hasTvMarks = hasUnambiguousTvMarks(marks, ignoreLone)
@@ -201,6 +215,7 @@ export function assessResult(result: SearchResult, intent: RankIntent, ctx: AskC
     episodes: episodeMarks(marks),
     years: [...new Set(extractYears(name, ctx.titleYears))],
     hasTvMarks,
+    country: namesCountry(name, matched),
   }
   const series = intent.kind === 'tv' || season > 0 || intent.episode > 0
     || (intent.kind !== 'movie' && (marks.seasons.all.size > 0 || marks.pairs.length > 0 || marks.lone !== null))
@@ -257,7 +272,8 @@ function seasonContent(name: string, season: number, marks: Marks): Assessment {
   if (!seasons.all.has(season)) return { verdict: 'other', reason: 'season' }
   if (seasons.all.size > 1) return { verdict: 'uncertain', reason: 'seasonPack' }
   const complete = COMPLETE_RE.test(name)
-  if (!hasEps) return marks.loose && !complete ? { verdict: 'uncertain', reason: 'episodeUnmarked' } : { verdict: 'serve', complete }
+  if (marks.leftover === 'part') return { verdict: 'uncertain', reason: 'episodeRange' }
+  if (!hasEps) return marks.leftover && !complete ? { verdict: 'uncertain', reason: 'episodeUnmarked' } : { verdict: 'serve', complete }
   if (!hasEpisodeRange(season, marks)) return { verdict: 'other', reason: 'loneEpisode' }
   return complete ? { verdict: 'serve', complete: true } : { verdict: 'uncertain', reason: 'episodeRange' }
 }
@@ -309,14 +325,20 @@ export function audioAssessment(flags: AudioFlags | undefined, audio: ChatAudio)
   return { verdict: 'uncertain', reason: 'dualDub' }
 }
 
+// "The Office US": which of the series with that name.
+const COUNTRY_RE = /[ ._(-](?:us|uk|au|nz)[ ._)-]+(?=s\d|(?:19|20)\d\d|season|temporada|\d{1,2}[ªa]?[ ._-]temporada)/i
+const COUNTRY_WORD_RE = /\b(?:us|uk|au|nz)\b/i
+const namesCountry = (name: string, matched: readonly string[]) =>
+  COUNTRY_RE.test(name) && !matched.some(p => COUNTRY_WORD_RE.test(p))
+
 export type YearFit = 'exact' | 'fine' | 'later' | 'missing' | 'remake'
 
 // Another year on a first season is likely a remake. Later seasons carry their
 // own year, so there it only yields to a name that states the asked one ('later').
-export function yearFitOf({ years, seasons }: Evidence, intent: RankIntent): YearFit {
+export function yearFitOf({ years, seasons, country }: Evidence, intent: RankIntent): YearFit {
   if (intent.year <= 0) return 'fine'
   if (years.includes(intent.year)) return 'exact'
-  if (effectiveSeason(intent) > 1) return years.length > 0 ? 'later' : 'fine'
+  if (effectiveSeason(intent) > 1) return years.length > 0 || country ? 'later' : 'fine'
   return years.length > 0 && seasons.every(n => n <= 1) ? 'remake' : 'missing'
 }
 

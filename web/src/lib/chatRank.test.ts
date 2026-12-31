@@ -1264,6 +1264,7 @@ describe('every way of writing which episodes a name holds', () => {
 
   it.each([
     '[01-10]', '(01-10)', '01-10', '01 - 10', '(06 - 10 episódios)', '[06 - 10 eps]', '1 a 10', '1~10', '01_10', '[05]', '[05 de 12]', 'Parte 1', 'Disco 2', 'Vol. 3',
+    'Vol1', 'Volume1', 'Part1', 'Pt1', 'Parte01', 'Disc2', 'CD1',
   ])('a number nobody explains never makes a whole season: S02 %s', tail => {
     const part = `Friends S02 ${tail} [1080p]`
     const whole = 'Friends S02 Completa [1080p]'
@@ -1287,5 +1288,51 @@ describe('every way of writing which episodes a name holds', () => {
       expect(section(name, 0), name).toBe('serve')
       expect(section(name, 7), name).toBe('uncertain')
     }
+  })
+})
+
+describe('what one name proves is not lost beside another', () => {
+  const tv = (name: string, seeds: number, more: Partial<Release> = {}): Release => ({ name, verdict: 'serve', seeds, categoryId: 5000, ...more })
+  const permutations = <T,>(list: T[]): T[][] => (list.length < 2 ? [list]
+    : list.flatMap((x, i) => permutations(list.filter((_, j) => j !== i)).map(rest => [x, ...rest])))
+  const firsts = (intent: Partial<RankIntent>, releases: Release[]) =>
+    permutations(releases).map(list => run({ about: '', intent: { kind: 'tv', ...intent }, first: '', releases: list }).serve[0]?.title)
+  const allAre = (list: (string | undefined)[], title: string) => expect(new Set(list)).toEqual(new Set([title]))
+
+  it.each(['[01-09]', '[01]', '[09]', '[1-9]', 'Part 1', 'Part1', '01 - 09'])('a title number excuses only itself: 9-1-1 S02 %s', tail => {
+    allAre(firsts({ title: '9-1-1', season: 2 }, [tv(`9-1-1 S02 ${tail} [1080p]`, 40), tv('9-1-1.S02.COMPLETE.1080p.WEB-DL', 5)]), '9-1-1.S02.COMPLETE.1080p.WEB-DL')
+  })
+
+  it('a volume is not the season, not even a complete one', () => {
+    allAre(firsts({ title: 'Stranger Things', season: 4 }, [
+      tv('Stranger.Things.S04.Vol1.1080p.NF.WEB-DL', 40, { size: 12 * GB }), tv('Stranger.Things.S04.Vol.2.COMPLETE.1080p.NF.WEB-DL', 45, { size: 8 * GB }),
+      tv('Stranger.Things.S04.COMPLETE.1080p.NF.WEB-DL', 50, { size: 16 * GB }),
+    ]), 'Stranger.Things.S04.COMPLETE.1080p.NF.WEB-DL')
+  })
+
+  it.each(['[01-10]', '- 01 a 10', 'E01-E10', 'Vol1'])('a plain name does not hide that the same torrent is a part: %s', tail => {
+    allAre(firsts({ title: 'Friends', season: 2 }, [
+      tv('Friends S02 Completa [1080p]', 50, { size: 16 * GB }),
+      tv(`Friends S02 ${tail} [1080p]`, 40, { id: 'b', size: 8 * GB }), tv('Friends S02 [1080p]', 10, { id: 'b', size: 8 * GB }),
+    ]), 'Friends S02 Completa [1080p]')
+  })
+
+  it('an episode asked for is still served when another name leaves it unmarked', () => {
+    allAre(firsts({ title: 'Friends', season: 2, episode: 3 }, [
+      tv('Friends S02 - 03 [1080p]', 40, { id: 'b' }), tv('Friends.S02E03.1080p', 10, { id: 'b' }),
+    ]), 'Friends.S02E03.1080p')
+  })
+
+  it.each([1, 2, 5])('the country of a remake counts in season %i', season => {
+    const ep = `S0${season}E03`
+    allAre(firsts({ title: 'The Office', year: 2001, season, episode: 3 }, [tv(`The.Office.US.${ep}.1080p`, 40), tv(`The.Office.UK.2001.${ep}.1080p`, 5)]), `The.Office.UK.2001.${ep}.1080p`)
+  })
+
+  it('the asked year counts whichever name of the torrent states it', () => {
+    const list = firsts({ title: 'The Office', year: 2001, season: 2, episode: 3 }, [
+      tv('The.Office.UK.2001.S02E03.1080p', 5, { id: 'a' }), tv('The.Office.S02E03.1080p', 4, { id: 'a' }), tv('The.Office.US.2005.S02E03.1080p', 40),
+    ])
+    expect(list).not.toContain('The.Office.US.2005.S02E03.1080p')
+    expect(list).not.toContain(undefined)
   })
 })

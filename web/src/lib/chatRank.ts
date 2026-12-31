@@ -2,12 +2,13 @@ import type { ChatResolution } from '../api/chat'
 import type { AudioFlags, SearchResult } from '../api/client'
 import { normalizeText } from './chatMatch'
 import {
-  VERDICT_RANK, articleMatchOf, askContext, assessResult, audioAssessment,
+  SERVE, VERDICT_RANK, articleMatchOf, askContext, assessResult, audioAssessment,
   groupCategoryAssessment, hasArticleRival, worstOf, yearFitOf,
   type ArticleMatch, type AskContext, type Assessed, type Assessment,
   type ChatRankCandidate, type RankIntent, type RankReason, type RankVerdict, type YearFit,
 } from './chatRankAssess'
 import { groupByInfoHash } from './group'
+import { effectiveSeason } from './chat'
 import { canonicalInfoHash } from './magnet'
 
 export type { ChatRankCandidate, RankIntent, RankReason, RankVerdict }
@@ -186,8 +187,22 @@ function mergeGroup(members: readonly Assessed[], intent: RankIntent, ctx: AskCo
   return {
     item,
     article: articleMatchOf(best.result.title, best.evidence.years, ctx),
-    year: yearFitOf(best.evidence, intent),
+    year: yearFitOf(groupYears(sorted), intent),
   }
+}
+
+// Any name of the torrent may be the one that states the year or the country.
+function groupYears(members: readonly Assessed[]): Assessed['evidence'] {
+  const same = members.filter(m => m.assessment.verdict !== 'other').map(m => m.evidence)
+  const best = members[0].evidence
+  return { ...best, years: [...new Set([...best.years, ...same.flatMap(e => e.years)])], country: best.country || same.some(e => e.country) }
+}
+
+// "[01-10]" beside a plain "S02" of the same torrent: it is the part.
+function partOfSeason(sorted: readonly Assessed[], intent: RankIntent): Assessment {
+  const asked = effectiveSeason(intent) > 0 && intent.episode <= 0
+  if (!asked || sorted.some(m => m.assessment.verdict === 'serve' && m.assessment.complete)) return SERVE
+  return sorted.find(m => m.assessment.reason === 'episodeRange' || m.assessment.reason === 'episodeUnmarked')?.assessment ?? SERVE
 }
 
 const evidenceScore = (m: Assessed) =>
@@ -215,7 +230,7 @@ function groupAssessment(
     || clashes(m.evidence.episodes, best.evidence.episodes)
     || clashes(m.evidence.years, best.evidence.years))
   const base = contradicts ? { verdict: 'uncertain' as const, reason: 'conflict' as const } : best.assessment
-  const final = worstOf([base, groupCategoryAssessment(sorted, intent), audioAssessment(audioFlags, intent.audio)])
+  const final = worstOf([base, partOfSeason(sorted, intent), groupCategoryAssessment(sorted, intent), audioAssessment(audioFlags, intent.audio)])
   const complete = final.verdict === 'serve' && sorted.some(m => m.assessment.verdict === 'serve' && m.assessment.complete === true)
   return { ...final, complete }
 }
