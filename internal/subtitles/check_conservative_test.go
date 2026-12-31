@@ -237,11 +237,13 @@ func TestCheckOwnEpisodeNumberElsewhereNeverRejects(t *testing.T) {
 		{Video: "Serie.S01E02.mkv", FileName: "Serie.S01E01-02.x264.srt"},
 		{Video: "Serie.S01E02.mkv", Release: "Serie.S01E01-02.x265.WEB"},
 		{Video: "Anime - 13 (S02E01).mkv", FileName: "Anime.S01E13.pt.srt", Release: "Anime.S01E13.WEB-DL"},
-		{Video: "Anime - S02 - 01 (S01E13).mkv", FileName: "Anime.S02E01.pt.srt"},
+		{Video: "Anime - S02 - 01 (S01E13).mkv", FileName: "Anime.S02E01.pt.srt", Season: 2, Episode: 1},
 		{Video: "Anime.S02E01.mkv", FileName: "Anime.S02.1.pt.srt", Release: "Anime.S01E13"},
 		{Video: "Anime.S02E01.mkv", FileName: "Anime - S02 - 01.2CH.pt.srt", Release: "Anime.S01E13"},
 	} {
-		target.Season, target.Episode = 1, 13
+		if target.Season == 0 {
+			target.Season, target.Episode = 1, 13
+		}
 		if got := Check(text, target); got.Video != unknown {
 			t.Errorf("%+v got %q, want unknown", target, got.Video)
 		}
@@ -249,6 +251,25 @@ func TestCheckOwnEpisodeNumberElsewhereNeverRejects(t *testing.T) {
 	for _, name := range []string{"Show.S01E03.1080p.WEB-DL.DDP5.1.H.264.srt", "Show.S01E03.2021.x265.10bit.srt", "Show.S01E03.AAC2.0.srt"} {
 		if got := Check(text, CheckTarget{Video: "Show.S01E01.mkv", FileName: name}); got.Video != "other" {
 			t.Errorf("%q got %q, want other", name, got.Video)
+		}
+	}
+}
+
+// Absolute numbering: S01E13 may be S02E01 of a show with a 12-episode first
+// season. Then the lower season always carries the higher episode.
+func TestCheckAbsoluteNumbering(t *testing.T) {
+	text := vttFromCues("Olá!")
+	for _, tc := range []struct{ video, file, want string }{
+		{"Anime.S02E01.mkv", "Anime.S01E13.pt.srt", unknown},
+		{"Anime.S01E13.mkv", "Anime.S02E01.pt.srt", unknown},
+		{"Anime.S03E02.mkv", "Anime.S01E26.pt.srt", unknown},
+		{"Drama.S02E01.mkv", "Drama - 1.2CH (S01E01).pt.srt", unknown},
+		{"Show.S02E01.mkv", "Show.S01E01.pt.srt", "other"},
+		{"Show.S01E01.mkv", "Show.S02E02.pt.srt", "other"},
+		{"Show.S02E05.mkv", "Show.S02E13.pt.srt", "other"},
+	} {
+		if got := Check(text, CheckTarget{Video: tc.video, FileName: tc.file}); got.Video != tc.want {
+			t.Errorf("%s with %s got %q, want %q", tc.video, tc.file, got.Video, tc.want)
 		}
 	}
 }

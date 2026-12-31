@@ -131,6 +131,7 @@ func TestAutoDoesNotRejectSeasonAndCodecWithAbsoluteMetadata(t *testing.T) {
 		{"file_x264", "Anime - Temporada 2 E 01.x264.pt.srt", "Anime WEB-DL"},
 		{"release_x265", "Anime.pt.srt", "Anime - 2ª Temporada - 01.x265.pt.srt"},
 		{"release_x264", "Anime.pt.srt", "Anime.Temporada.2.01.x264.srt"},
+		{"absolute_numbering", "Anime.S01E13.pt.srt", "Anime.S01E13.WEB-DL"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newPipeFixture(t, func(w http.ResponseWriter, _ *http.Request) {

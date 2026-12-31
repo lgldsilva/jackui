@@ -109,8 +109,17 @@ type episodeMarker struct {
 }
 
 // Audio channels (DDP5.1, AAC2.0) are no episode number.
-var audioChannels = regexp.MustCompile(`(?i)(?:ddpa?|dd\+?|e?ac-?3|aac|dts(?:-?(?:hd|ma|x))*|ma|truehd|atmos|l?pcm|flac|opus)[ ._-]*[1-9]\.[0-2](?:[^0-9]|$)`)
+var audioChannels = regexp.MustCompile(`(?i)(?:^|[^a-z])(?:ddpa?|dd\+?|e?ac-?3|aac|dts(?:-?(?:hd|ma|x))*|ma|truehd|atmos|l?pcm|flac|opus)[ ._-]*[1-9]\.[0-2](?:[^0-9]|$)`)
 var standaloneNumber = regexp.MustCompile(`[0-9]+`)
+
+// maybeAbsolute reports whether one marker may count episodes across seasons
+// (S01E13 for S02E01): the lower season then has the higher episode.
+func maybeAbsolute(a, b episodeMarker) bool {
+	if a.season > b.season {
+		a, b = b, a
+	}
+	return b.episode > 0 && a.season < b.season && a.episode > b.episode
+}
 
 // mentions reports whether n shows up outside the marker: another numbering or
 // a range, so the marker alone does not prove a different episode.
@@ -134,7 +143,7 @@ func (t CheckTarget) hasConsistentEpisodeMismatch(video episodeMarker, videoRest
 		mark, rest := readEpisode(name)
 		// Ranges and release suffixes may include this episode. Only an
 		// absent marker leaves the decision entirely to other sources.
-		if mark.ambiguous || mark == video || mentions(rest, video.episode) || mark.episode > 0 && mentions(videoRest, mark.episode) {
+		if mark.ambiguous || mark == video || mentions(rest, video.episode) || mark.episode > 0 && mentions(videoRest, mark.episode) || maybeAbsolute(mark, video) {
 			return false
 		}
 		mismatch = mismatch || mark.episode > 0
