@@ -12,6 +12,7 @@ export type PlaybackFailure = {
   readonly reason: ServerReason | 'timeout' | 'server' | 'unsupported' | 'playback'
   readonly status?: number
   readonly tokenExpired?: boolean
+  readonly preventive?: boolean
   readonly detail?: string
 }
 

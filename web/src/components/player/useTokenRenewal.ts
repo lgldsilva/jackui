@@ -77,12 +77,13 @@ type NativePlayback = {
   videoRef: React.RefObject<HTMLVideoElement | null>
   token: string
   fileKey: string
+  progressive?: boolean
   replay: () => void
   onFailure?: (failure: PlaybackFailure) => void
 }
 
 // Native media events hide the HTTP status. Only a known expiry warrants a reload.
-export function useNativeTokenRecovery({ videoRef, token, fileKey, onFailure, replay }: NativePlayback) {
+export function useNativeTokenRecovery({ videoRef, token, fileKey, progressive = false, onFailure, replay }: NativePlayback) {
   const playing = useRef(false)
   const pending = useRef('')
   useEffect(() => {
@@ -95,18 +96,18 @@ export function useNativeTokenRecovery({ videoRef, token, fileKey, onFailure, re
     replay()
   }, [token, replay])
 
-  const recover = () => {
+  const recover = (preventive = false) => {
     if (!token || !onFailure || videoRef.current?.error?.code === 1) return false
     if (!isMediaTokenExpired(token)) return false
     pending.current = token
-    onFailure({ reason: 'playback', tokenExpired: true })
+    onFailure({ reason: 'playback', tokenExpired: true, ...(preventive ? { preventive: true } : {}) })
     return true
   }
   return {
     recover,
     onPlay() { playing.current = true; pending.current = '' },
     onPause() { if (!videoRef.current?.error) playing.current = false },
-    onWait() { if (playing.current) recover() },
+    onWait() { if (playing.current && !progressive) recover(true) },
     paused: !!pending.current && !playing.current,
   }
 }

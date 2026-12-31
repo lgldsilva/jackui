@@ -552,3 +552,83 @@ describe('useStreamSession — viewer lease', () => {
     expect(mocks.streamViewerClose).toHaveBeenCalledTimes(1)
   })
 })
+
+function album(hash: string, trackCount = 6, primaryFile = 0): TorrentInfo {
+  const files = Array.from({ length: trackCount }, (_, index) => ({
+    index,
+    path: `Track ${index + 1}.mp3`,
+    size: 1000,
+    downloaded: 1000,
+    progress: 1,
+    isVideo: false,
+    isAudio: true,
+    priority: 'normal' as const,
+  }))
+  return { ...torrent(hash, 1), files, primaryFile }
+}
+
+describe('useStreamSession — retry after failed streamAdd', () => {
+  beforeEach(() => {
+    mocks.streamAdd.mockClear()
+    mocks.fetchMediaToken.mockClear()
+    mocks.streamMetadata.mockReset().mockResolvedValue(null)
+  })
+
+  it.each([
+    { label: 'primary file when initialFileIndex is omitted', initialFileIndex: undefined, expected: 0 },
+    { label: 'initialFileIndex when specified', initialFileIndex: 2, expected: 2 },
+  ])('retries B with $label instead of A track 4 and preserves the valid token', async ({ initialFileIndex, expected }) => {
+    const albumA = album(HASH_A, 6, 0)
+    const albumB = album(HASH_B, 6, 0)
+    const deps = makeDeps()
+    mocks.streamAdd.mockResolvedValueOnce(albumA)
+    const { rerender, result } = renderHook((d: Deps) => useStreamSession(d), {
+      initialProps: { ...deps, result: makeResult(HASH_A), info: null, selectedFile: -1 } as Deps,
+    })
+    await flushMicrotasks()
+    rerender({ ...deps, result: makeResult(HASH_A), info: albumA, selectedFile: 4 })
+    await flushMicrotasks()
+
+    mocks.streamAdd.mockRejectedValueOnce({ message: 'B failed' })
+    rerender({ ...deps, result: makeResult(HASH_B), info: albumA, selectedFile: 4, initialFileIndex })
+    await flushMicrotasks()
+    expect(deps.setError).toHaveBeenCalledWith('B failed')
+
+    vi.mocked(deps.setMediaToken).mockClear()
+    vi.mocked(deps.setSelectedFile).mockClear()
+    mocks.fetchMediaToken.mockClear()
+    mocks.streamAdd.mockResolvedValueOnce(albumB)
+
+    act(() => { result.current.retrySession() })
+    await flushMicrotasks()
+
+    expect(deps.setMediaToken).not.toHaveBeenCalled()
+    expect(mocks.fetchMediaToken).not.toHaveBeenCalled()
+    expect(deps.setSelectedFile).toHaveBeenCalledWith(expected)
+  })
+
+  it('reuses selectedFile when retrying B whose metadata already matches B and keeps the valid token', async () => {
+    const albumB = album(HASH_B, 6, 0)
+    const deps = makeDeps()
+    mocks.streamMetadata.mockResolvedValueOnce(albumB)
+    mocks.streamAdd.mockRejectedValueOnce({ message: 'B failed' })
+    const { rerender, result } = renderHook((d: Deps) => useStreamSession(d), {
+      initialProps: { ...deps, result: makeResult(HASH_B), info: null, selectedFile: -1, initialFileIndex: 1 } as Deps,
+    })
+    await flushMicrotasks()
+    rerender({ ...deps, result: makeResult(HASH_B), info: albumB, selectedFile: 3, initialFileIndex: 1 })
+    await flushMicrotasks()
+
+    vi.mocked(deps.setMediaToken).mockClear()
+    vi.mocked(deps.setSelectedFile).mockClear()
+    mocks.fetchMediaToken.mockClear()
+    mocks.streamAdd.mockResolvedValueOnce(albumB)
+
+    act(() => { result.current.retrySession() })
+    await flushMicrotasks()
+
+    expect(deps.setMediaToken).not.toHaveBeenCalled()
+    expect(mocks.fetchMediaToken).not.toHaveBeenCalled()
+    expect(deps.setSelectedFile).toHaveBeenCalledWith(3)
+  })
+})

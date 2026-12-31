@@ -512,6 +512,7 @@ export default function PlayerModal({
     const diag = { ...videoDiagnostic(), failure }
     const failedSource = latestURL.current
     if (await renewToken(failure) || latestURL.current !== failedSource) return
+    if (failure.preventive && !videoRef.current?.error) return
     keepRetryPosition()
     setLastErrorDiag(diag)
     setVideoError(true)

@@ -93,9 +93,12 @@ export function useStreamSession(deps: {
   const [tokenAttempt, setTokenAttempt] = useState(0)
   const [addAttempt, setAddAttempt] = useState(0)
   const retrySession = () => {
-    if (addFailedHash !== null) setAddAttempt(n => n + 1)
-    setMediaToken('')
-    setTokenAttempt(n => n + 1)
+    const retryAdd = addFailedHash !== null
+    if (retryAdd) setAddAttempt(n => n + 1)
+    if (!retryAdd || tokenFailed) {
+      setMediaToken('')
+      setTokenAttempt(n => n + 1)
+    }
   }
   const videoGeneration = audioMode ? null : deps.fileGeneration ?? 0
   useEffect(() => {
@@ -132,8 +135,10 @@ export function useStreamSession(deps: {
     // reset, no regression); cold start (1st track) also resets normally.
     const warmHold = everReadyRef.current && audioMode
     streamAddDoneRef.current = false
-    const retrying = addFailedHash === (result.infoHash ?? '').toLowerCase()
-    const openingFile = retrying && selectedFile >= 0 ? selectedFile : initialFileIndex
+    const resultHash = (result.infoHash ?? '').toLowerCase()
+    const retrying = addFailedHash === resultHash
+    const sameInfo = !!info && !!resultHash && info.infoHash.toLowerCase() === resultHash
+    const openingFile = retrying && sameInfo && selectedFile >= 0 ? selectedFile : initialFileIndex
     setAddFailedHash(null)
     // A full reset tears the outgoing player down NOW, so its lease goes with
     // it. A warm hold keeps the outgoing torrent playing with its lease until

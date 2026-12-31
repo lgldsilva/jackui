@@ -63,6 +63,8 @@ beforeEach(() => {
   clearMediaToken()
   addStream.mockReset()
   issue.mockReset()
+  subtitleSettingsAnswer.mockReset().mockReturnValue({ default_languages: 'pt-BR,pt', auto_fetch: false, burn_default: false })
+  subtitleAutoAnswer.mockReset().mockReturnValue({ status: 'none' })
   browser.url = ''
   vi.spyOn(globalThis, 'scrollTo').mockImplementation(() => {})
   vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'))
@@ -80,8 +82,13 @@ async function answer(url: string) {
   if (url === '/stream/playback') return { status: 'active' }
   if (url.startsWith('/stream/probe/')) return { audio: [], subtitles: [] }
   if (url.startsWith('/stream/metadata/')) return null
+  if (url === '/settings/subtitles') return subtitleSettingsAnswer()
+  if (url.endsWith('/subtitles/auto')) return subtitleAutoAnswer()
   return []
 }
+
+const subtitleSettingsAnswer = vi.fn(() => ({ default_languages: 'pt-BR,pt', auto_fetch: false, burn_default: false }))
+const subtitleAutoAnswer = vi.fn((): Record<string, unknown> => ({ status: 'none' }))
 
 afterEach(async () => {
   cleanup()
@@ -284,7 +291,7 @@ it.each([2400, 0])('retries the current episode at %is after a failed renewal', 
   video.currentTime = 2400
   vi.setSystemTime(Date.now() + ttl)
   const finish = holdToken()
-  fireEvent.waiting(video)
+  fireEvent.error(video)
   await settle()
   video.currentTime = target
   await finish('')
@@ -546,4 +553,78 @@ it('retries a failed stream add from the current cached episode', async () => {
   expect(add).toHaveBeenCalledTimes(2)
   expect(view.queryByText('offline')).toBeNull()
   expect(view.container.querySelector('video')?.src).toContain('/1?token=')
+})
+
+it('keeps the video mounted when a waiting renewal fails after playback resumes, and retries on the next wait', async () => {
+  const { video, container, queryByRole } = await open('Safari')
+  fireEvent.play(video)
+  fireEvent.playing(video)
+  video.currentTime = 456
+  vi.setSystemTime(Date.now() + ttl)
+  const finish = holdToken()
+  fireEvent.waiting(video)
+  await settle()
+  fireEvent.playing(video)
+  video.currentTime = 470
+  fireEvent.timeUpdate(video)
+  await finish('')
+  expect(container.querySelector('video')).toBe(video)
+  expect(queryByRole('button', retryButton)).toBeNull()
+  expect(issue).toHaveBeenCalledTimes(2)
+
+  fireEvent.waiting(video)
+  await settle()
+  expect(issue).toHaveBeenCalledTimes(3)
+})
+
+it('stays mounted after a failed waiting renewal while paused, then shows retry on a real media error', async () => {
+  const { video, container, queryByRole } = await open('Range')
+  fireEvent.play(video)
+  fireEvent.playing(video)
+  video.currentTime = 456
+  vi.setSystemTime(Date.now() + ttl)
+  issue.mockRejectedValueOnce(new Error('offline'))
+  fireEvent.waiting(video)
+  await settle()
+  expect(container.querySelector('video')).toBe(video)
+  expect(queryByRole('button', retryButton)).toBeNull()
+
+  fireEvent.pause(video)
+  issue.mockRejectedValueOnce(new Error('offline'))
+  fireEvent.error(video)
+  await settle()
+  expect(issue).toHaveBeenCalledTimes(3)
+  expect(container.querySelector('video')).toBeNull()
+  expect(queryByRole('button', retryButton)).toBeTruthy()
+})
+
+it('skips preventive renewal on progressive burned-subtitle transcode but still handles real errors', async () => {
+  browser.native = true
+  changePreference('auto')
+  subtitleSettingsAnswer.mockReturnValue({ default_languages: 'pt-BR,pt', auto_fetch: true, burn_default: true })
+  subtitleAutoAnswer.mockReturnValue({
+    status: 'ready',
+    subtitle: { id: '77', language: 'pt-BR', vttUrl: '/api/subtitles/download/77' },
+  })
+  const view = render(modal(0))
+  await settle()
+  const video = view.container.querySelector('video')!
+  const url = new URL(video.src, document.baseURI)
+  expect(url.pathname).toContain(`/api/stream/transcode/${hash}/0`)
+  expect(url.searchParams.get('burnsub')).toBe('77')
+
+  fireEvent.play(video)
+  fireEvent.playing(video)
+  video.currentTime = 300
+  vi.setSystemTime(Date.now() + ttl)
+  fireEvent.waiting(video)
+  fireEvent.stalled(video)
+  await settle()
+  expect(issue).toHaveBeenCalledTimes(1)
+  expect(video.src).toBe(url.href)
+
+  fireEvent.error(video)
+  await settle()
+  expect(issue).toHaveBeenCalledTimes(2)
+  expect(video.src).not.toBe(url.href)
 })

@@ -62,6 +62,7 @@ type VideoPlayerElementProps = {
   readonly showResumePrompt: boolean
   readonly resumePosition: number | null
   readonly isTranscoded: boolean
+  readonly progressive?: boolean
   readonly transcodeFallbackAttempted: boolean
   // Honest loading-overlay copy: codecIncompatFallback is probe-backed
   // (needsTranscode); slowSourceFallback marks a fallback that engaged despite
@@ -216,6 +217,7 @@ export function VideoPlayerElement({
   showResumePrompt,
   resumePosition,
   isTranscoded,
+  progressive = false,
   transcodeFallbackAttempted,
   codecIncompatFallback,
   slowSourceFallback,
@@ -269,7 +271,7 @@ export function VideoPlayerElement({
     failed: videoError || sessionFailed, ownsSrc: iosNative, autoStart: !disableNativeAutoplay, promptOpen: showResumePrompt,
   })
   const native = useNativeTokenRecovery({
-    videoRef, fileKey, replay: pendingPlay.replay, token: viaHlsJs ? '' : mediaToken, onFailure: onPlaybackFailure,
+    videoRef, fileKey, progressive, replay: pendingPlay.replay, token: viaHlsJs ? '' : mediaToken, onFailure: onPlaybackFailure,
   })
   const needsTap = disableNativeAutoplay || pendingPlay.refused
   const showStartAudioOverlay = shouldShowStartAudioOverlay({
