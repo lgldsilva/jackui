@@ -3187,6 +3187,10 @@
         "noEpisode": "Sem episódio no nome",
         "episodePack": "Pacote da temporada: deve estar nele",
         "episodeUnmarked": "Número sem “episódio” no nome: confira",
+        "tvContent": "Série ou episódio, não filme",
+        "tvCategory": "Categoria de TV",
+        "extra": "Trailer, amostra ou extra",
+        "audioOnly": "Áudio ou trilha sonora, não vídeo",
         "conflict": "As fontes divergem sobre este torrent"
       }
     },

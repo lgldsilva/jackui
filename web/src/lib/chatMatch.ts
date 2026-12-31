@@ -162,6 +162,41 @@ const BONUS_WORD_RE = /\b(?:extras?|bonus|behind the scenes|deleted scenes|makin
 const marks = (re: RegExp, name: string, phrases: readonly string[]) =>
   re.test(normalizeText(name)) && !phrases.some(p => re.test(normalizeText(p)))
 
+export type ExtraKind = 'none' | 'extra' | 'bonus' | 'audio'
+
+export function classifyExtra(name: string, phrases: readonly string[]): ExtraKind {
+  if (EXTRA_FILE_RE.test(name) || marks(EXTRA_WORD_RE, name, phrases)) return 'extra'
+  if (AUDIO_ENDING_RE.test(name)) return 'audio'
+  if (marks(BONUS_WORD_RE, name, phrases)) return 'bonus'
+  return 'none'
+}
+
+// Slice the title portion before year/metadata boundaries while allowing 4-digit
+// numbers that are part of the requested title itself (e.g. "Blade Runner 2049").
+export function extractTitlePart(name: string, allowedYears: readonly string[] = []): string {
+  let rest = normalizeSeparators(stripTechMetadata(withoutPrefix(name), '|'), true)
+  const kept = new Set(allowedYears)
+  const parts: string[] = []
+  while (rest) {
+    const match = TITLE_END_RE.exec(rest)
+    if (!match) {
+      parts.push(rest)
+      break
+    }
+    const token = match[0].replace(/[^a-z0-9]/gi, '')
+    const end = match.index + match[0].length
+    if (kept.has(token)) {
+      parts.push(rest.slice(0, end))
+      rest = rest.slice(end)
+      kept.delete(token)
+      continue
+    }
+    parts.push(rest.slice(0, match.index))
+    break
+  }
+  return parts.join(' ')
+}
+
 export function libraryFit(
   name: string,
   intent: Pick<ChatIntent, 'title' | 'year' | 'season' | 'episode'> & { readonly aliases?: readonly string[] },

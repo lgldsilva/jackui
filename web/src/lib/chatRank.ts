@@ -1,7 +1,11 @@
 import type { ChatAudio, ChatIntent, ChatMediaKind, ChatResolution } from '../api/chat'
 import type { AudioFlags, SearchResult } from '../api/client'
+import { effectiveSeason } from './chat'
 import { extractSeasonEpisodes, extractSeasons, loneEpisodes, type Seasons } from './chatEpisodes'
-import { extractYears, normalizeText, onlyTitleWords, phraseMatches } from './chatMatch'
+import {
+  classifyExtra, extractTitlePart, extractYears, normalizeText, normalizeTokens, onlyTitleWords, phraseMatches, stripAccents,
+} from './chatMatch'
+import { MARKER_RE, STOP_WORDS } from './chatText'
 import { groupByInfoHash } from './group'
 import { canonicalInfoHash } from './magnet'
 
@@ -12,6 +16,7 @@ export type RankReason =
   | 'year' | 'noYear' | 'oddYear' | 'otherSeries'
   | 'season' | 'noSeason' | 'seasonPack' | 'loneEpisode'
   | 'episode' | 'noEpisode' | 'episodePack' | 'episodeUnmarked'
+  | 'tvContent' | 'tvCategory' | 'extra' | 'audioOnly'
   | 'dualDub' | 'conflict'
 
 export type RankIntent = Pick<ChatIntent,
@@ -55,6 +60,9 @@ type Marks = { readonly seasons: Seasons; readonly pairs: readonly Pair[]; reado
 const VERDICT_RANK: Readonly<Record<RankVerdict, number>> = { serve: 0, uncertain: 1, other: 2 }
 const SERVE: Assessment = { verdict: 'serve' }
 const COMPLETE_RE = /\bcomplet(?:[ao]s?|e)\b/i
+const SOUNDTRACK_RE = /\b(?:soundtracks?|ost|trilha\s+sonora|original\s+motion\s+picture\s+score)\b/i
+// Technical counts like "2 Áudios" or "2 CDs" are metadata, never title numbers.
+const TITLE_COUNT_RE = /(?:^|[^a-z0-9])(?:\d{1,3}\s*(?:cds?|dvds?|discos?|discs?|audios?|idiomas?|legendas?|eps?|episodios?|episodes?|ovas?|especiais?|specials?|faixas?|tracks?|filmes?|movies?|arqs?|arquivos?|files?)|(?:cds?|dvds?|discos?|discs?|audios?|idiomas?|legendas?)\s*\d{1,3})(?=$|[^a-z0-9])/gi
 const THEATER_SOURCES: ReadonlySet<string> = new Set(['cam', 'ts'])
 const PREFERRED_RESOLUTIONS: readonly ChatResolution[] = ['1080p', '2160p', '720p']
 // Seed floors of each band, best first: 20+, 5-19, 1-4, 0.
@@ -62,6 +70,9 @@ const SEED_BAND_FLOORS: readonly number[] = [20, 5, 1]
 const AUDIO_FLAG: Readonly<Partial<Record<ChatAudio, 'dub' | 'dual'>>> = { dubbed: 'dub', dual: 'dual' }
 // Same bucket as groupByInfoHash: a tracker may list a torrent twice, once without its hash.
 const LISTING_SIZE_BUCKET = 10 * 1024 * 1024
+const isTvCategory = (catId: number) => catId >= 5000 && catId < 6000
+const isMovieCategory = (catId: number) => catId >= 2000 && catId < 3000
+const isAudioCategory = (catId: number) => catId >= 3000 && catId < 4000
 
 // By code unit, so every browser orders the same.
 const compareText = (a: string, b: string) => (a < b ? -1 : Number(a > b))
@@ -108,7 +119,7 @@ export function rankSearchResults(
     arr.push(assessResult(result, intent, ctx))
     groups.set(key, arr)
   }
-  const ranked = [...groups.values()].map(mergeGroup).sort((a, b) => compareResults(a, b, intent))
+  const ranked = [...groups.values()].map(members => mergeGroup(members, intent)).sort((a, b) => compareResults(a, b, intent))
   return splitByVerdict(ranked, limit)
 }
 
@@ -124,10 +135,40 @@ function askContext(intent: RankIntent, candidates: readonly ChatRankCandidate[]
   return { phrases, titleYears: phrases.flatMap(p => extractYears(p)), otherPremieres }
 }
 
+function rankPhraseMatches(phrase: string, name: string): boolean {
+  if (!phraseMatches(phrase, name)) return false
+  const numbers = normalizeTokens(phrase)
+    .filter(tok => !MARKER_RE.test(tok) && !STOP_WORDS.has(tok) && /^\d+$/.test(tok))
+  if (numbers.length === 0) return true
+  const titleYears = extractYears(phrase).map(String)
+  const titlePart = stripAccents(extractTitlePart(name, titleYears)).replace(TITLE_COUNT_RE, ' ')
+  const titleTokens = new Set(normalizeTokens(titlePart))
+  return numbers.every(n => titleTokens.has(n))
+}
+
+function extraAssessment(result: SearchResult, phrases: readonly string[]): Assessment {
+  if (result.mediaKind === 'audio' || isAudioCategory(result.categoryId)) {
+    return { verdict: 'other', reason: 'audioOnly' }
+  }
+  const extra = classifyExtra(result.title, phrases)
+  if (extra === 'extra') return { verdict: 'other', reason: 'extra' }
+  if (extra === 'audio') return { verdict: 'uncertain', reason: 'audioOnly' }
+  if (extra === 'bonus') return { verdict: 'uncertain', reason: 'extra' }
+  const normName = normalizeText(result.title)
+  if (SOUNDTRACK_RE.test(normName) && !phrases.some(p => SOUNDTRACK_RE.test(normalizeText(p)))) {
+    return { verdict: 'uncertain', reason: 'audioOnly' }
+  }
+  return SERVE
+}
+
+const hasUnambiguousTvMarks = (marks: Marks) =>
+  marks.pairs.length > 0 || marks.seasons.sure.size > 0 || (marks.lone !== null && marks.lone.sure.length > 0)
+
 function assessResult(result: SearchResult, intent: RankIntent, ctx: AskContext): Assessed {
   const name = result.title
   const marks = marksOf(name)
-  const title = ctx.phrases.some(p => phraseMatches(p, name))
+  const title = ctx.phrases.some(p => rankPhraseMatches(p, name))
+  const season = effectiveSeason(intent)
   const evidence: Evidence = {
     title,
     seasons: [...marks.seasons.all],
@@ -135,16 +176,19 @@ function assessResult(result: SearchResult, intent: RankIntent, ctx: AskContext)
     years: [...new Set(extractYears(name, ctx.titleYears))],
   }
   // A series name may carry its season's year: only one before the premiere is another series.
-  const series = intent.kind === 'tv' || intent.season > 0 || intent.episode > 0
+  const series = intent.kind === 'tv' || season > 0 || intent.episode > 0
     || (intent.kind !== 'movie' && (marks.seasons.all.size > 0 || marks.pairs.length > 0 || marks.lone !== null))
-  const content = contentAssessment(name, intent.season, intent.episode, marks)
+  const movieTvClash = intent.kind === 'movie' && season <= 0 && intent.episode <= 0 && hasUnambiguousTvMarks(marks)
+  const content = movieTvClash
+    ? { verdict: 'other' as const, reason: 'tvContent' as const }
+    : contentAssessment(name, season, intent.episode, marks)
   const assessment = worstOf([
     titleAssessment(title, name, ctx.phrases),
+    extraAssessment(result, ctx.phrases),
     content,
     yearAssessment(evidence.years, intent.year, series, ctx.otherPremieres),
-    audioAssessment(result.audioFlags, intent.audio),
   ])
-  // "Complete season" is claimed only for a season pack that serves, and only when the name says so.
+  // Audio and TV-only category verdicts are decided after merging group attributes.
   return { result, assessment: { ...assessment, complete: assessment.verdict === 'serve' && content.complete === true }, evidence }
 }
 
@@ -191,7 +235,11 @@ function episodeContent(season: number, episode: number, marks: Marks): Assessme
     return wrongSeason(season, seasons) ? { verdict: 'other', reason: 'season' } : { verdict: 'uncertain', reason: 'episodePack' }
   }
   if (wrongSeason(season, seasons)) return { verdict: 'other', reason: 'season' }
-  if (lone.sure.includes(episode)) return SERVE
+  if (lone.sure.includes(episode)) {
+    if (season > 0 && seasons.all.size === 0) return { verdict: 'uncertain', reason: 'noSeason' }
+    if (season > 0 && seasons.all.size > 1) return { verdict: 'uncertain', reason: 'seasonPack' }
+    return SERVE
+  }
   // A bare number after a dash is likely the episode; only the word makes it sure.
   return episode < lone.first || episode > lone.last
     ? { verdict: 'other', reason: 'episode' }
@@ -228,19 +276,63 @@ function audioAssessment(flags: AudioFlags | undefined, audio: ChatAudio): Asses
   return { verdict: 'uncertain', reason: 'dualDub' }
 }
 
-function mergeGroup(members: readonly Assessed[]): RankedResult {
+function mergeAudioFlags(members: readonly Assessed[]): AudioFlags | undefined {
+  const all = members.map(m => m.result.audioFlags).filter((f): f is AudioFlags => f !== undefined)
+  if (all.length === 0) return undefined
+  return {
+    dual: all.some(f => f.dual),
+    dub: all.some(f => f.dub),
+    ptbr: all.some(f => f.ptbr),
+    multi: all.some(f => f.multi),
+    legendado: all.some(f => f.legendado),
+    latino: all.some(f => f.latino),
+  }
+}
+
+const resolutionOrder = (value: string) => {
+  const idx = PREFERRED_RESOLUTIONS.indexOf(normalizeResolution(value))
+  return idx < 0 ? PREFERRED_RESOLUTIONS.length : idx
+}
+
+function pickResolution(members: readonly Assessed[]): string | undefined {
+  const values = members.map(m => m.result.quality?.resolution?.trim()).filter((r): r is string => Boolean(r))
+  if (values.length === 0) return undefined
+  return [...values].sort((a, b) => resolutionOrder(a) - resolutionOrder(b) || compareText(a, b))[0]
+}
+
+function pickSource(members: readonly Assessed[]): string | undefined {
+  const values = members.map(m => m.result.quality?.source?.trim()).filter((s): s is string => Boolean(s))
+  if (values.length === 0) return undefined
+  const theater = values.filter(s => THEATER_SOURCES.has(s.toLowerCase()))
+  return [...(theater.length > 0 ? theater : values)].sort(compareText)[0]
+}
+
+function mergeQuality(members: readonly Assessed[], base: SearchResult['quality']): SearchResult['quality'] {
+  const resolution = pickResolution(members)
+  const source = pickSource(members)
+  if (!base && resolution === undefined && source === undefined) return undefined
+  return {
+    ...base,
+    ...(resolution !== undefined ? { resolution } : {}),
+    ...(source !== undefined ? { source } : {}),
+  }
+}
+
+function mergeGroup(members: readonly Assessed[], intent: RankIntent): RankedResult {
   const sorted = [...members].sort(compareMembers)
   const [best] = sorted
   const [merged] = groupByInfoHash(sorted.map(m => m.result))
   const live = sorted.filter(m => !m.result.cached)
-  const assessment = groupAssessment(sorted)
+  const audioFlags = mergeAudioFlags(sorted)
+  const quality = mergeQuality(sorted, best.result.quality ?? merged.quality)
+  const assessment = groupAssessment(sorted, intent, audioFlags)
   // groupByInfoHash keeps the primary's count; the magnet-bearing row is not always the most seeded.
   const seeders = Math.max(...(live.length > 0 ? live : sorted).map(m => m.result.seeders))
   return {
     ...merged,
     title: best.result.title,
-    quality: best.result.quality ?? merged.quality,
-    audioFlags: best.result.audioFlags ?? merged.audioFlags,
+    quality,
+    audioFlags,
     infoHash: merged.infoHash || sorted.find(m => m.result.infoHash)?.result.infoHash || '',
     seeders,
     rank: {
@@ -253,13 +345,30 @@ function mergeGroup(members: readonly Assessed[]): RankedResult {
   }
 }
 
+const evidenceScore = (m: Assessed) =>
+  Number(Boolean(m.result.quality?.resolution?.trim())) * 2
+  + Number(Boolean(m.result.audioFlags?.dub))
+  + Number(Boolean(m.result.audioFlags?.dual))
+
 const compareMembers = (a: Assessed, b: Assessed) => VERDICT_RANK[a.assessment.verdict] - VERDICT_RANK[b.assessment.verdict]
+  || evidenceScore(b) - evidenceScore(a)
   || compareText(a.result.title, b.result.title)
   || compareText(a.result.tracker, b.result.tracker)
   || compareText(a.result.link, b.result.link)
 
+function groupCategoryAssessment(members: readonly Assessed[], intent: RankIntent): Assessment {
+  if (intent.kind !== 'movie' || effectiveSeason(intent) > 0 || intent.episode > 0) return SERVE
+  const hasTv = members.some(m => isTvCategory(m.result.categoryId))
+  const hasMovie = members.some(m => isMovieCategory(m.result.categoryId))
+  return hasTv && !hasMovie ? { verdict: 'uncertain', reason: 'tvCategory' } : SERVE
+}
+
 // Contradicting rows: one of them is wrong, and the name cannot say which.
-function groupAssessment(sorted: readonly Assessed[]): Assessment {
+function groupAssessment(
+  sorted: readonly Assessed[],
+  intent: RankIntent,
+  audioFlags: AudioFlags | undefined,
+): Assessment {
   const [best, ...rest] = sorted
   const verdict = best.assessment.verdict
   const contradicts = rest.some(m => (verdict !== 'other' && m.assessment.verdict === 'other')
@@ -267,7 +376,10 @@ function groupAssessment(sorted: readonly Assessed[]): Assessment {
     || clashes(m.evidence.seasons, best.evidence.seasons)
     || clashes(m.evidence.episodes, best.evidence.episodes)
     || clashes(m.evidence.years, best.evidence.years))
-  return contradicts ? { verdict: 'uncertain', reason: 'conflict' } : best.assessment
+  const base = contradicts ? { verdict: 'uncertain' as const, reason: 'conflict' as const } : best.assessment
+  const final = worstOf([base, groupCategoryAssessment(sorted, intent), audioAssessment(audioFlags, intent.audio)])
+  const complete = final.verdict === 'serve' && sorted.some(m => m.assessment.verdict === 'serve' && m.assessment.complete === true)
+  return { ...final, complete }
 }
 
 function compareResults(a: RankedResult, b: RankedResult, intent: RankIntent): number {

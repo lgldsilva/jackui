@@ -15,6 +15,9 @@ type Release = {
   readonly size?: number
   readonly cached?: boolean
   readonly source?: string
+  readonly categoryId?: number
+  readonly category?: string
+  readonly mediaKind?: SearchResult['mediaKind']
   readonly audio?: Partial<AudioFlags>
 }
 
@@ -37,8 +40,8 @@ function toResult(rel: Release): SearchResult {
   return {
     title: rel.name,
     tracker: rel.tracker ?? 'Pub',
-    categoryId: 2000,
-    category: 'Movies',
+    categoryId: rel.categoryId ?? 2000,
+    category: rel.category ?? 'Movies',
     size: rel.size ?? 2 * GB,
     seeders: rel.seeds ?? 10,
     leechers: 1,
@@ -48,6 +51,7 @@ function toResult(rel: Release): SearchResult {
     infoHash: hashed ? hashOf(id) : '',
     publishDate: '2026-01-01',
     cached: rel.cached,
+    mediaKind: rel.mediaKind,
     quality: { resolution, source: rel.source },
     audioFlags: {
       dual, dub: !dual && /DUB(?:LADO)?\b/i.test(rel.name), ptbr: false, multi: false, legendado: false, latino: false,
@@ -429,18 +433,24 @@ describe('properties', () => {
   it('keeps every criterion of the order in sequence', () => {
     const base: Release = { name: 'Dune.2021.1080p.BluRay', verdict: 'serve', seeds: 50, size: 2 * GB }
     const ask = (releases: readonly Release[]): string[] => run({ about: 'order', intent: { title: 'Duna', aliases: ['Dune'], year: 2021 }, releases, first: '' })
-      .serve.map(r => r.title)
-    // Not a cinema recording beats seeds; current seeds beat resolution; resolution beats the seed band; the band beats size.
-    expect(ask([base, { name: 'Dune.2021.1080p.BluRay', id: 'cam', verdict: 'serve', seeds: 500, source: 'TS', size: 1 * GB }]))
-      .toEqual(['Dune.2021.1080p.BluRay', 'Dune.2021.1080p.BluRay'])
-    expect(ask([base, { name: 'Dune.2021.2160p.BluRay', verdict: 'serve', seeds: 0, size: 1 * GB }]))
-      .toEqual(['Dune.2021.1080p.BluRay', 'Dune.2021.2160p.BluRay'])
-    expect(ask([base, { name: 'Dune.2021.2160p.BluRay', verdict: 'serve', seeds: 900, size: 1 * GB }]))
-      .toEqual(['Dune.2021.1080p.BluRay', 'Dune.2021.2160p.BluRay'])
-    expect(ask([base, { name: 'Dune.2021.1080p.BluRay', id: 'few', verdict: 'serve', seeds: 19, size: 1 * GB }]))
-      .toEqual(['Dune.2021.1080p.BluRay', 'Dune.2021.1080p.BluRay'])
-    expect(ask([base, { name: 'Dune.2021.1080p.BluRay', id: 'big', verdict: 'serve', seeds: 50, size: 3 * GB }]))
-      .toEqual(['Dune.2021.1080p.BluRay', 'Dune.2021.1080p.BluRay'])
+      .serve.map(resultIdentity)
+    const pairs: ReadonlyArray<readonly [Release, Release]> = [
+      // Not a cinema recording beats seeds.
+      [base, { name: 'Dune.2021.1080p.BluRay', id: 'cam', verdict: 'serve', seeds: 500, source: 'TS', size: 1 * GB }],
+      // Current seeds beat resolution.
+      [base, { name: 'Dune.2021.2160p.BluRay', verdict: 'serve', seeds: 0, size: 1 * GB }],
+      // Resolution beats the seed band.
+      [base, { name: 'Dune.2021.2160p.BluRay', verdict: 'serve', seeds: 900, size: 1 * GB }],
+      // The seed band beats size.
+      [base, { name: 'Dune.2021.1080p.BluRay', id: 'few', verdict: 'serve', seeds: 19, size: 1 * GB }],
+      // Smaller size wins ties.
+      [base, { name: 'Dune.2021.1080p.BluRay', id: 'big', verdict: 'serve', seeds: 50, size: 3 * GB }],
+    ]
+    for (const [first, second] of pairs) {
+      const want = [identityOfRelease(first), identityOfRelease(second)]
+      expect(ask([first, second])).toEqual(want)
+      expect(ask([second, first])).toEqual(want)
+    }
   })
 })
 
@@ -566,5 +576,165 @@ describe('hostile names', () => {
     const started = performance.now()
     rankSearchResults(results, { ...INTENT, title: 'Friends', aliases: ['Dune'], year: 1994, season: 1, episode: 1 }, [], 3)
     expect(performance.now() - started).toBeLessThan(500)
+  })
+})
+
+describe('review regressions', () => {
+  it('requires title numbers in the title part, not in audio/technical metadata', () => {
+    const out = rankSearchResults([
+      toResult({ name: 'Duna (2021) 1080p BluRay x264 [2 Áudios]', verdict: 'other', seeds: 61 }),
+      toResult({ name: 'Duna.Parte.Dois.2024.1080p.BluRay', verdict: 'serve', seeds: 6 }),
+      toResult({ name: 'Duna 2 Áudios', verdict: 'other' }),
+      toResult({ name: 'Duna 2 CDs', verdict: 'other' }),
+      toResult({ name: 'Duna 5.1', verdict: 'other' }),
+      toResult({ name: 'Duna DDP2.0', verdict: 'other' }),
+      toResult({ name: 'Duna x2', verdict: 'other' }),
+      toResult({ name: 'Duna.II.2024.1080p', verdict: 'serve' }),
+      toResult({ name: 'Duna.Parte.2.2024.1080p', verdict: 'serve' }),
+    ], { ...INTENT, title: 'Duna 2', aliases: ['Dune Part Two'], kind: 'movie' })
+    expect(out.serve.map(r => r.title).sort()).toEqual([
+      'Duna.II.2024.1080p',
+      'Duna.Parte.2.2024.1080p',
+      'Duna.Parte.Dois.2024.1080p.BluRay',
+    ])
+    const reviewerPair = rankSearchResults([
+      toResult({ name: 'Duna (2021) 1080p BluRay x264 [2 Áudios]', verdict: 'other', seeds: 61 }),
+      toResult({ name: 'Duna.Parte.Dois.2024.1080p.BluRay', verdict: 'serve', seeds: 6 }),
+    ], { ...INTENT, title: 'Duna 2', aliases: ['Dune Part Two'], kind: 'movie' })
+    expect(reviewerPair.serve.map(r => r.title)).toEqual(['Duna.Parte.Dois.2024.1080p.BluRay'])
+    expect(reviewerPair.other.map(r => r.title)).toEqual(['Duna (2021) 1080p BluRay x264 [2 Áudios]'])
+    expect(out.other.map(r => r.title)).toEqual(expect.arrayContaining([
+      'Duna (2021) 1080p BluRay x264 [2 Áudios]',
+      'Duna 2 Áudios',
+      'Duna 2 CDs',
+      'Duna 5.1',
+      'Duna DDP2.0',
+      'Duna x2',
+    ]))
+  })
+
+  it('rejects roman numeral / 4-digit title numbers when only in metadata', () => {
+    const rocky = rankSearchResults([
+      toResult({ name: 'Rocky.1976.1080p [4 Áudios]', verdict: 'other' }),
+      toResult({ name: 'Rocky.IV.1985.1080p.BluRay', verdict: 'serve' }),
+    ], { ...INTENT, title: 'Rocky IV', kind: 'movie' })
+    expect(rocky.serve.map(r => r.title)).toEqual(['Rocky.IV.1985.1080p.BluRay'])
+    expect(rocky.other.map(r => r.title)).toEqual(['Rocky.1976.1080p [4 Áudios]'])
+
+    const blade = rankSearchResults([
+      toResult({ name: 'Blade.Runner.2017.1080p [2049]', verdict: 'other' }),
+      toResult({ name: 'Blade.Runner.2049.2017.1080p', verdict: 'serve' }),
+    ], { ...INTENT, title: 'Blade Runner 2049', kind: 'movie' })
+    expect(blade.serve.map(r => r.title)).toEqual(['Blade.Runner.2049.2017.1080p'])
+    expect(blade.other.map(r => r.title)).toEqual(['Blade.Runner.2017.1080p [2049]'])
+  })
+
+  it('rejects TV episodes/seasons for movie requests and marks TV-only category uncertain', () => {
+    const out = rankSearchResults([
+      toResult({ name: 'Fargo.S01E01.1080p.BluRay.x264-DEMAND', verdict: 'other', categoryId: 5000, category: 'TV', seeds: 90 }),
+      toResult({ name: 'Fargo.S01.1080p.WEB-DL', verdict: 'other', categoryId: 5000, category: 'TV' }),
+      toResult({ name: 'Fargo.Episodio.01.1080p', verdict: 'other', categoryId: 5000, category: 'TV' }),
+      toResult({ name: 'Fargo.1996.1080p.BluRay.x264', verdict: 'serve', categoryId: 2000, category: 'Movies', seeds: 15 }),
+      toResult({ name: 'Fargo.1996.1080p.TVOnly', verdict: 'uncertain', categoryId: 5040, category: 'TV/HD' }),
+    ], { ...INTENT, title: 'Fargo', kind: 'movie' })
+    expect(out.serve.map(r => r.title)).toEqual(['Fargo.1996.1080p.BluRay.x264'])
+    expect(out.uncertain.map(r => r.title)).toEqual(['Fargo.1996.1080p.TVOnly'])
+    expect(out.uncertain[0].rank.reason).toBe('tvCategory')
+    expect(out.other.map(r => r.title).sort()).toEqual([
+      'Fargo.Episodio.01.1080p',
+      'Fargo.S01.1080p.WEB-DL',
+      'Fargo.S01E01.1080p.BluRay.x264-DEMAND',
+    ])
+  })
+
+  it('never serves trailers, samples, extras, soundtracks or mediaKind audio', () => {
+    const out = rankSearchResults([
+      toResult({ name: 'Duna (2021)-trailer.mp4', verdict: 'other' }),
+      toResult({ name: 'Duna.2021.1080p.sample.mkv', verdict: 'other' }),
+      toResult({ name: 'Duna.2021.1080p.Extras.mkv', verdict: 'uncertain' }),
+      toResult({ name: 'Dune (2021) [Original Motion Picture Soundtrack] [FLAC]', verdict: 'other', mediaKind: 'audio', categoryId: 3000 }),
+      toResult({ name: 'Dune (2021) Soundtrack FLAC', verdict: 'uncertain', categoryId: 2000 }),
+      toResult({ name: 'Duna.2021.flac', verdict: 'uncertain' }),
+      toResult({ name: 'Duna.2021.1080p.BluRay', verdict: 'serve' }),
+    ], { ...INTENT, title: 'Duna', aliases: ['Dune'], year: 2021, kind: 'movie' })
+    expect(out.serve.map(r => r.title)).toEqual(['Duna.2021.1080p.BluRay'])
+    expect(out.other.map(r => r.title)).toEqual(expect.arrayContaining([
+      'Duna (2021)-trailer.mp4',
+      'Duna.2021.1080p.sample.mkv',
+      'Dune (2021) [Original Motion Picture Soundtrack] [FLAC]',
+    ]))
+    expect(out.uncertain.map(r => r.title)).toEqual(expect.arrayContaining([
+      'Duna.2021.1080p.Extras.mkv',
+      'Dune (2021) Soundtrack FLAC',
+      'Duna.2021.flac',
+    ]))
+  })
+
+  it('keeps titles whose own name contains extra words like Trailer or Extras', () => {
+    const tpb = rankSearchResults([
+      toResult({ name: 'Trailer.Park.Boys.2001.S01E01.1080p.mkv', verdict: 'serve', categoryId: 5000 }),
+    ], { ...INTENT, title: 'Trailer Park Boys', year: 2001, kind: 'tv', season: 1, episode: 1 })
+    expect(tpb.total.serve).toBe(1)
+
+    const extras = rankSearchResults([
+      toResult({ name: 'Extras.2005.S01E01.1080p.mkv', verdict: 'serve', categoryId: 5000 }),
+    ], { ...INTENT, title: 'Extras', year: 2005, kind: 'tv', season: 1, episode: 1 })
+    expect(extras.total.serve).toBe(1)
+  })
+
+  it('requires season evidence for episodes and uses the same effective season as the query', () => {
+    const explicit = rankSearchResults([
+      toResult({ name: 'Friends.1994.EP03.1080p.WEB-DL', verdict: 'uncertain', categoryId: 5000 }),
+      toResult({ name: 'Friends.1994.S02E03.1080p.WEB-DL', verdict: 'serve', categoryId: 5000 }),
+    ], { ...INTENT, title: 'Friends', year: 1994, kind: 'tv', season: 2, episode: 3 })
+    expect(explicit.serve.map(r => r.title)).toEqual(['Friends.1994.S02E03.1080p.WEB-DL'])
+    expect(explicit.uncertain.map(r => [r.title, r.rank.reason])).toEqual([['Friends.1994.EP03.1080p.WEB-DL', 'noSeason']])
+
+    const implicit = rankSearchResults([
+      toResult({ name: 'Friends.1994.S02E03.1080p.WEB-DL', verdict: 'other', categoryId: 5000 }),
+      toResult({ name: 'Friends.1994.S01E03.1080p.WEB-DL', verdict: 'serve', categoryId: 5000 }),
+      toResult({ name: 'Friends.1994.EP03.1080p.WEB-DL', verdict: 'uncertain', categoryId: 5000 }),
+    ], { ...INTENT, title: 'Friends', year: 1994, kind: 'tv', season: 0, episode: 3 })
+    expect(implicit.serve.map(r => r.title)).toEqual(['Friends.1994.S01E03.1080p.WEB-DL'])
+    expect(implicit.uncertain.map(r => [r.title, r.rank.reason])).toEqual([['Friends.1994.EP03.1080p.WEB-DL', 'noSeason']])
+    expect(implicit.other.map(r => [r.title, r.rank.reason])).toEqual([['Friends.1994.S02E03.1080p.WEB-DL', 'season']])
+
+    const mini = rankSearchResults([
+      toResult({ name: 'Chernobyl.EP03.1080p.WEB-DL', verdict: 'uncertain', categoryId: 5000 }),
+    ], { ...INTENT, title: 'Chernobyl', year: 2019, kind: 'tv', season: 0, episode: 3 })
+    expect(mini.uncertain.map(r => [r.title, r.rank.reason])).toEqual([['Chernobyl.EP03.1080p.WEB-DL', 'noSeason']])
+  })
+
+  it('merges audio and resolution attributes per group before deciding the verdict regardless of order', () => {
+    const dual = toResult({ id: 'same-dual', name: 'Dune.2021.1080p.DUAL.RU-EN', verdict: 'uncertain', tracker: 'A' })
+    const plain = toResult({ id: 'same-dual', name: 'Dune.2021.1080p', verdict: 'serve', tracker: 'B' })
+    for (const rows of [[dual, plain], [plain, dual]]) {
+      const out = rankSearchResults(rows, { ...INTENT, title: 'Dune', year: 2021, kind: 'movie', audio: 'dubbed' })
+      expect(out.total).toEqual({ serve: 0, uncertain: 1, other: 0 })
+      expect(out.uncertain[0].rank.reason).toBe('dualDub')
+      expect(out.uncertain[0].audioFlags?.dual).toBe(true)
+    }
+
+    const bare = toResult({ id: 'same-dub', name: 'Dune.2021', verdict: 'serve', tracker: 'A' })
+    const dubbed = toResult({ id: 'same-dub', name: 'Dune.2021.1080p.DUBLADO', verdict: 'serve', tracker: 'B' })
+    const r720 = toResult({ id: 'other-720', name: 'Dune.2021.720p.DUBLADO', verdict: 'serve', tracker: 'C', seeds: 99 })
+    for (const rows of [[bare, dubbed, r720], [dubbed, bare, r720], [r720, bare, dubbed]]) {
+      const out = rankSearchResults(rows, { ...INTENT, title: 'Dune', year: 2021, kind: 'movie', audio: 'dubbed' })
+      expect(out.total.serve).toBe(2)
+      expect(resultIdentity(out.serve[0])).toBe(hashOf('same-dub'))
+      expect(out.serve[0].quality?.resolution).toBe('1080p')
+      expect(out.serve[0].audioFlags?.dub).toBe(true)
+    }
+
+    const dualAndDub = [
+      toResult({ id: 'both', name: 'Dune.2021.1080p.DUAL', verdict: 'uncertain', tracker: 'A' }),
+      toResult({ id: 'both', name: 'Dune.2021.1080p.DUBLADO', verdict: 'serve', tracker: 'B' }),
+    ]
+    for (const rows of [dualAndDub, [...dualAndDub].reverse()]) {
+      const out = rankSearchResults(rows, { ...INTENT, title: 'Dune', year: 2021, kind: 'movie', audio: 'dubbed' })
+      expect(out.total).toEqual({ serve: 1, uncertain: 0, other: 0 })
+      expect(out.serve[0].audioFlags?.dub).toBe(true)
+      expect(out.serve[0].audioFlags?.dual).toBe(true)
+    }
   })
 })

@@ -106,15 +106,19 @@ export function formatSeasonEpisode(season: number, episode: number): string {
   return episode > 0 ? `${s}E${pad2(episode)}` : s
 }
 
+// An episode asked without its season is most often of the first or only one;
+// the card and the ranker share this effective season.
+export function effectiveSeason(intent: Pick<ChatIntent, 'season' | 'episode'>): number {
+  if (intent.season > 0) return intent.season
+  return intent.episode > 0 ? 1 : 0
+}
+
 export function buildSearchQuery(
   intent: Pick<ChatIntent, 'title' | 'year' | 'season' | 'episode'>,
 ): string {
   const base = intent.title.trim()
   if (!base) return ''
-  // An episode asked without its season is most often of the first or only one;
-  // the card shows the query that was used.
-  const season = intent.season || (intent.episode > 0 ? 1 : 0)
-  const tag = formatSeasonEpisode(season, intent.episode)
+  const tag = formatSeasonEpisode(effectiveSeason(intent), intent.episode)
   if (tag) return `${base} ${tag}`
   return intent.year > 0 ? `${base} ${intent.year}` : base
 }

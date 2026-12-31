@@ -3187,6 +3187,10 @@
         "noEpisode": "No episode in the name",
         "episodePack": "Season pack: it should be inside",
         "episodeUnmarked": "Number not marked as an episode: check the name",
+        "tvContent": "Series or episode, not a movie",
+        "tvCategory": "Listed under TV category",
+        "extra": "Trailer, sample or extra",
+        "audioOnly": "Audio or soundtrack, not video",
         "conflict": "The sources disagree about this torrent"
       }
     },

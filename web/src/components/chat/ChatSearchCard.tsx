@@ -38,6 +38,10 @@ const REASON_KEY: Readonly<Record<RankReason, string>> = {
   noEpisode: 'chat.search.reason.noEpisode',
   episodePack: 'chat.search.reason.episodePack',
   episodeUnmarked: 'chat.search.reason.episodeUnmarked',
+  tvContent: 'chat.search.reason.tvContent',
+  tvCategory: 'chat.search.reason.tvCategory',
+  extra: 'chat.search.reason.extra',
+  audioOnly: 'chat.search.reason.audioOnly',
   dualDub: 'chat.search.dualUnknown',
   conflict: 'chat.search.reason.conflict',
 }
