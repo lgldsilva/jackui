@@ -35,6 +35,7 @@ export type PendingPlay = {
   readonly refused: boolean
   // Call synchronously from the tap.
   readonly start: () => void
+  readonly replay: () => void
   // The caller plays by itself from `position` (resume prompt); only wait for it.
   readonly arm: (position: number) => void
   readonly onPlaying: () => void
@@ -98,7 +99,7 @@ export function usePendingPlay({ videoRef, streamURL, ownsSrc, fileKey, failed, 
         // Only a policy refusal needs another tap. AbortError is retried on
         // canplay/return; an unsupported source goes through onError. A refusal
         // while locked is retried on return.
-        if (name !== 'NotAllowedError' || document.hidden) return
+        if (!ownsSrc || name !== 'NotAllowedError' || document.hidden) return
         setWanted(null)
         setRefused(true)
       },
@@ -122,17 +123,26 @@ export function usePendingPlay({ videoRef, streamURL, ownsSrc, fileKey, failed, 
     tryPlay(v)
   }
 
+  // A refreshed URL is already attached. Only iOS needs the pending gesture.
+  const replay = () => {
+    const v = videoRef.current
+    if (!v) return
+    if (ownsSrc) setWanted('tap')
+    tryPlay(v)
+  }
+
   const arm = (position: number) => {
     if (!ownsSrc) return
     setWanted('tap')
     startAt.current = position
   }
 
-  // A file switch while waiting also unloads the old source: its play() is still
-  // live and would start the previous file under the new one's UI.
+  // Removing src alone leaves the old file playing while the next token is pending.
   useEffect(() => () => {
     const v = videoRef.current
-    if (!v || !wanted.current) return
+    if (!v) return
+    const detached = !v.src && v.currentSrc && !v.currentSrc.startsWith('blob:')
+    if (!attachedSrcRef.current && !detached) return
     attachedSrcRef.current = ''
     v.removeAttribute('src')
     v.load()
@@ -229,7 +239,7 @@ export function usePendingPlay({ videoRef, streamURL, ownsSrc, fileKey, failed, 
   }
 
   return {
-    pending, refused, start, arm, onPlaying: () => setWanted(null), onTimeUpdate, onLoadedMetadata,
+    pending, refused, start, replay, arm, onPlaying: () => setWanted(null), onTimeUpdate, onLoadedMetadata,
     onPause, onCanPlay, absorbError,
   }
 }

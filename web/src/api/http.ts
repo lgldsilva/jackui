@@ -115,17 +115,7 @@ export function withToken(url: string, override?: string): string {
   return result
 }
 
-// fetchMediaToken asks the backend for a scope="media" JWT with a long TTL (6h by
-// default). PlayerModal calls it on mount and passes the returned token to the
-// URL builders via withToken's override param — so the <video src> URL
-// stays stable for the whole playback session, surviving
-// refreshes of the regular access token (which would swap the query string and
-// knock playback back to 0).
-//
-// Cached until less than 30 min remain, then refetched when the player effect runs
-// (mount or hash change; same-torrent track switches while mounted do not renew).
-// Never renewed mid-playback of the current result, except warm-hold switches may
-// restart the outgoing track once. Single-flight prevents concurrent renewals.
+// Short reads and music can share a token. A movie may outlast this margin.
 const MEDIA_TOKEN_MIN_REMAINING_MS = 30 * 60 * 1000
 let mediaTokenCache: { token: string; exp: number | null } | null = null
 let mediaTokenInFlight: Promise<string> | null = null
@@ -144,8 +134,8 @@ export function mediaTokenRenewalPending(): boolean {
   return !(mediaTokenCache.exp !== null && mediaTokenCache.exp - Date.now() >= MEDIA_TOKEN_MIN_REMAINING_MS)
 }
 
-export async function fetchMediaToken(): Promise<string> {
-  if (!mediaTokenRenewalPending()) return mediaTokenCache?.token ?? ''
+export async function fetchMediaToken({ fresh = false } = {}): Promise<string> {
+  if (!fresh && !mediaTokenRenewalPending()) return mediaTokenCache?.token ?? ''
   if (mediaTokenInFlight) return mediaTokenInFlight
   const generation = mediaTokenGeneration
   let promise: Promise<string>

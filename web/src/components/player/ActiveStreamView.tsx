@@ -243,6 +243,7 @@ export function ActiveStreamView(props: Readonly<{
           showResumePrompt={showResumePrompt}
           resumePosition={resumePosition}
           isTranscoded={isTranscoded}
+          progressive={videoUrls.burnSubFileId !== null}
           transcodeFallbackAttempted={transcodeFallbackAttempted}
           codecIncompatFallback={codecIncompatFallback}
           slowSourceFallback={slowSourceFallback}

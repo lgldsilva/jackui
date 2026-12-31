@@ -1784,6 +1784,7 @@
       "streamStartFailed": "Failed to start stream",
       "noVideoFile": "No video file found",
       "noVideoDetail": "This torrent has {{count}} file(s) but none is a recognized video (.mp4, .mkv, .avi, etc.)",
+      "tokenErrorHint": "Could not get a playback token. Check your connection and try again.",
       "tryAgain": "Try again",
       "fullLogHint": "Full log: filter by \"[player]\" in the console",
       "subtitleReadError": "Failed to read the subtitle file.",
