@@ -198,6 +198,7 @@ it.each([
   ['Severance - S02E04 - 5.1 WEB-DL 1080p.mkv', 5], ['Severance.2x04-5.1.WEB-DL.mkv', 5],
   ['Severance - S02E09 - 10 bits WEB-DL.mkv', 10], ['Severance - S02E01 - 2 Audios.mkv', 2],
   ['Severance.2x09-10-bit.WEB-DL.mkv', 10], ['Severance.2x09-10bit.mkv', 10], ['Severance.2x01-2 Áudios.WEB-DL.mkv', 2],
+  ['Severance-2x04-5.1AAC-WEB-DL-1080p.mkv', 5], ['Severance-2x04-5.1DD.mkv', 5], ['Severance-2x01-2-Áudios-WEB-DL.mkv', 2],
 ])('does not read %s as the next episode', (name, wanted) => {
   expect(pick([name], { ...episode, episode: wanted }).indices.size).toBe(0)
 })

@@ -224,8 +224,9 @@ export function extractSeasonEpisodes(name: string): Array<{ season: number; epi
     const season = Number(match[1])
     const episode = Number(match[2])
     found.push({ season, episode })
-    // "2x03-04" is a double; any other number there says nothing about episodes.
-    if (Number(match[3]) === episode + 1) found.push({ season, episode: episode + 1 })
+    // "2x03-04" is a double: the next number, written like the first. "2x04-5.1" is not.
+    const alike = match[2].length > 1 && match[3]?.length === match[2].length
+    if (alike && Number(match[3]) === episode + 1) found.push({ season, episode: episode + 1 })
   }
   return found
 }
