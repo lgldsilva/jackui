@@ -1,0 +1,192 @@
+import { stripAccents } from './chatText'
+
+export type LibraryFit = 'yes' | 'maybe' | 'no'
+
+export const DIMENSION_RE = /(?:^|[^a-z0-9])\d{3,4}[x×]\d{3,4}p?(?=$|[^a-z0-9])/gi
+// Separate integer units from decimal sizes so "2021.10bit" or "2021.5GB" never swallows the release year.
+export const INT_UNIT_RE = /(?:^|[^a-z0-9])\d+[._\s-]*(?:kbps|mbps|kbit|mbit|khz|hz|bit|fps|gib|mib|kib|tib|gb|mb|kb|tb|ch)(?=$|[^a-z0-9])/gi
+export const DEC_UNIT_RE = /(?:^|[^a-z0-9])\d{1,3}[.,]\d{1,3}[._\s-]*(?:fps|gib|mib|kib|tib|gb|mb|kb|tb)(?=$|[^a-z0-9])/gi
+const RESOLUTION_RE = /(?:^|[^a-z0-9])(?:\d{3,4}[pi]|4k|8k|hdr10\+?)(?=$|[^a-z0-9])/gi
+const CODEC_RE = /(?:^|[^a-z0-9])(?:[hx][._\s-]?26[45]|mpeg[._\s-]?[24]|(?:e[._\s-]?)?ac[._\s-]?3|dts[._\s-]?(?:x|hd(?:[._\s-]?ma)?)|av1|vp9|hevc|avc|xvid|divx)(?=$|[^a-z0-9])/gi
+const AUDIO_CODEC_CH_RE = /(?:^|[^a-z0-9])(?:aac|ac3|eac3|ddp?|dd\+|dts|truehd|atmos|flac|opus|lpcm|pcm)[._\s-]*[1-9](?:[._\s-]\d)?(?:[._\s-]\d)?(?:ch)?(?=$|[^a-z0-9])/gi
+// Runs before the integer units, which would eat the "0ch" and leave a title number.
+const CH_LAYOUT_RE = /(?:^|[^a-z0-9])(?:[579][._\s]1[._\s][246]|[1-9][._\s]\d)[._\s-]*ch(?=$|[^a-z0-9])/gi
+const AUDIO_CH_RE = /(?:^|[^a-z0-9])[1-9]\.\d(?:\.\d)?(?:ch)?(?=$|[^a-z0-9])/gi
+// The usual layouts written alone ("5.1", "2.0"), told apart from "Temporada.2.5.1".
+const BARE_LAYOUT_RE = /(?:^|[^a-z0-9])[1-9]\.[01](?:\.[246])?(?=$|[^a-z0-9])/gi
+// "6 episódios", "2 OVAs": how many, not which. A number after the word, as in
+// "Temporada 2 Episódios 3 e 4", means the one before it is no count.
+const COUNT_RE = /(?:^|[^a-z0-9])\d{1,3}[._\s]*(?:epis[oó]dios|episodes|eps|especiais|specials|ovas|filmes|movies|discos|discs|dvds|[aá]udios|idiomas|legendas)(?=$|[^a-z0-9])(?![._\s-]*\d)/gi
+const SE_TOKEN_RE = /(?:^|[^a-z0-9])(?:[st]\d{1,3}(?:[._\s-]*e\d{1,3})+(?:-\s*e?\d{1,3})?|s\d{1,3}|\d{1,2}x\d{1,3})(?=$|[^a-z0-9])/gi
+
+// The expressions below read what plainNumbers() returns: single spaces, and a
+// comma alone between the items of a list. Keep them free of optional spaces
+// side by side: names come from strangers, and those freeze the page.
+const SE_CHAIN_RE = /(?:^|[^a-z0-9])[st](\d{1,3})[ -]*(e\d{1,3}(?:[ ,]?e\d{1,3})*)(?:(?:-e?| - ?e)(\d{1,3})(?![a-z0-9]))?(?![a-z0-9])/gi
+const CROSS_RE = /(?:^|[^a-z0-9])(\d{1,2})x(\d{1,3})(?=$|[^a-z0-9])/gi
+// Episodes without SxxEyy, alone or as a range: "Episódio 5", "EP05", else "Naruto - 05".
+const NAMED_EPISODE_RE = /\b(?:e|(?:eps?|episod(?:io|e)s?) ?)(\d{1,3})((?:,(?:e|(?:eps?|episod(?:io|e)s?) ?)?\d{1,3})*)(?: ?(?:-|a|to) ?(\d{1,3}))?(?![a-z0-9])/i
+const DASHED_EPISODE_RE = / - ?(\d{1,3})(?: ?- ?(\d{1,3}))?(?![a-z0-9])/i
+const SEASON_RE = /\bs(\d{1,3})\b|\b(?:season|temporada)[ -]?(\d{1,3})\b/gi
+// "2nd season", "2ª temporada", "2ª temp"; "2 temporada" unless a number follows.
+const ORDINAL_SEASON_RE = /\b(\d{1,2})(?: ?(?:[aªº°]|st|nd|rd|th)[ -](?:season|temporada|temp)\b|[ -](?:season|temporada)\b(?! ?\d))/gi
+// "S01-S10", "season 1-5", "temporadas 1 a 5"
+const SEASON_RANGE_RE = /\b(?:s|(?:season|temporada)s? ?)(\d{1,2})(?:-| (?:to|a) | - (?=s))(?:s|(?:season|temporada)s? ?)?(\d{1,2})\b/gi
+// "1ª, 2ª e 5ª temporadas"
+const ORDINAL_LIST_RE = /\b\d{1,2}(?: ?[aªº°])?(?:,\d{1,2}(?: ?[aªº°])?)+ (?:season|temporada)s?\b/gi
+// "temporadas 1 e 3", "S01 e 03"
+const SEASON_LIST_RE = /\b(?:s|(?:season|temporada)s? )\d{1,2}(?:,s?\d{1,2})+\b/gi
+// "S02 E 03", "Temporada 2 E 03": an episode, unlike the "e" of a list.
+const SPACED_EPISODE_RE = /\b([Ss]\d{1,3}|(?:Season|Temporada|SEASON|TEMPORADA) [1-9]\d?) E (?=0\d|\d{3})|\b([Ss]\d{1,3}) E (?=\d)/g
+// "1ª a 5ª temporada"
+const ORDINAL_RANGE_RE = /\b(\d{1,2})(?: ?[aªº°])?(?:-| (?:to|a) )(\d{1,2})(?: ?[aªº°])? (?:season|temporada)s?\b/gi
+// "10 temporadas"
+const SEASON_COUNT_RE = /\b(\d{1,2}) (?:seasons|temporadas)\b(?! ?\d)/gi
+const MAX_EPISODE_RANGE = 100
+
+export function normalizeSeparators(value: string, keepHyphen = false): string {
+  return value.replace(keepHyphen ? /[._]+/g : /[._-]+/g, ' ')
+}
+
+function expandEpisodeList(epGroup: string, rangeEnd?: string): number[] {
+  const episodes = [...epGroup.matchAll(/e(\d{1,3})/gi)].map(m => Number(m[1]))
+  if (episodes.length === 0 || !rangeEnd) return episodes
+  const last = episodes.at(-1)!
+  const end = Number(rangeEnd)
+  if (end <= last || end - last > MAX_EPISODE_RANGE) return episodes
+  for (let ep = last + 1; ep <= end; ep++) episodes.push(ep)
+  return episodes
+}
+
+// Sizes, codecs and audio channels, whose numbers are not seasons or episodes.
+// Runs while the dots are there: "5.1" would become two numbers.
+function stripMeasures(name: string): string {
+  return [
+    DIMENSION_RE, CH_LAYOUT_RE, BARE_LAYOUT_RE, DEC_UNIT_RE, INT_UNIT_RE, RESOLUTION_RE,
+    CODEC_RE, AUDIO_CODEC_CH_RE,
+  ].reduce((rest, re) => rest.replace(re, ' '), name)
+    // Twice: in "24 Episódios - 4 DVDs" the second count hides the first.
+    .replace(COUNT_RE, ' ').replace(COUNT_RE, ' ')
+}
+
+const oneSpace = (text: string) => text.replace(/\s+/g, ' ')
+
+function plainNumbers(name: string): string {
+  return oneSpace(normalizeSeparators(stripMeasures(name), true))
+    .replace(SPACED_EPISODE_RE, (_, a, b) => `${a ?? b} E`)
+    .replace(/ ?[,&+] ?/g, ',')
+    .replace(/ (?:e|and) (?=[se]?\d|ep)/gi, ',')
+}
+
+function extractSeasonEpisodes(name: string): Array<{ season: number; episode: number }> {
+  // Preserve hyphens so S02E03-04 keeps its range boundary while underscores/dots become spaces.
+  const prepared = plainNumbers(name)
+  const found: Array<{ season: number; episode: number }> = []
+  SE_CHAIN_RE.lastIndex = 0
+  let match: RegExpExecArray | null
+  while ((match = SE_CHAIN_RE.exec(prepared)) !== null) {
+    const season = Number(match[1])
+    for (const episode of expandEpisodeList(match[2], match[3])) {
+      found.push({ season, episode })
+    }
+  }
+  CROSS_RE.lastIndex = 0
+  while ((match = CROSS_RE.exec(prepared)) !== null) {
+    found.push({ season: Number(match[1]), episode: Number(match[2]) })
+  }
+  return found
+}
+
+function numbersIn(list: string): number[] {
+  return (list.match(/\d+/g) ?? []).map(Number)
+}
+
+type Seasons = { all: Set<number>; sure: Set<number>; rest: string }
+
+// The seasons a name states, and the name without them. Each number is read
+// once, the longest form first, so none is left to pass for an episode. `sure`
+// are those marked as a season: "S03", "3ª", or next to the word.
+function takeSeasons(name: string): Seasons {
+  const all = new Set<number>()
+  const sure = new Set<number>()
+  const add = (n: number, marked = true) => {
+    all.add(n)
+    if (marked) sure.add(n)
+    return ' '
+  }
+  const addRange = (first: number, last: number, marked = true) => {
+    for (let n = first; n <= last; n++) add(n, marked || n === first)
+    return ' '
+  }
+  // `beside` is the position of the number next to the word (-1: the last).
+  const addList = (list: string, beside: number) => {
+    const items = [...list.matchAll(/(s?)(\d{1,2})([aªº°]?)(?![a-z0-9])/gi)]
+    items.forEach((m, i) => add(Number(m[2]), Boolean(m[1] || m[3]) || i === (beside + items.length) % items.length))
+    return ' '
+  }
+  const rest = plainNumbers(name)
+    .replace(ORDINAL_LIST_RE, m => addList(m, -1))
+    .replace(SEASON_LIST_RE, m => addList(m, 0))
+    .replace(SEASON_RANGE_RE, (m, a, b) => addRange(Number(a), Number(b), !/^s\d+-\d+$/i.test(m)))
+    .replace(ORDINAL_RANGE_RE, (_, a, b) => addRange(Number(a), Number(b)))
+    .replace(SEASON_COUNT_RE, (_, n) => addRange(1, Number(n)))
+    .replace(ORDINAL_SEASON_RE, (_, n) => add(Number(n)))
+    .replace(SEASON_RE, (_, a, b) => add(Number(a ?? b)))
+  return { all, sure, rest }
+}
+
+function extractSeasons(name: string): Seasons {
+  const found = takeSeasons(name)
+  for (const { season } of extractSeasonEpisodes(name)) {
+    found.all.add(season)
+    found.sure.add(season)
+  }
+  return found
+}
+
+// `sure` are the numbers called episodes; the rest up to `last` is only likely.
+function loneEpisodes(name: string): { first: number; last: number; sure: number[] } | null {
+  const plain = oneSpace(stripAccents(takeSeasons(name).rest))
+  const named = NAMED_EPISODE_RE.exec(plain)
+  if (named) {
+    const sure = [Number(named[1]), ...numbersIn(named[2] ?? '')]
+    return { first: sure[0], last: Number(named[3] ?? sure[0]), sure }
+  }
+  const dashed = DASHED_EPISODE_RE.exec(plain)
+  return dashed && { first: Number(dashed[1]), last: Number(dashed[2] ?? dashed[1]), sure: [] }
+}
+
+function packFit(name: string, season: number): LibraryFit {
+  const { all } = extractSeasons(name)
+  return season <= 0 || all.size === 0 || all.has(season) ? 'maybe' : 'no'
+}
+
+function seasonFit(name: string, season: number): LibraryFit {
+  if (season <= 0 || extractSeasons(name).sure.has(season)) return 'yes'
+  return packFit(name, season)
+}
+
+export function seasonEpisodeFit(name: string, season: number, episode: number): LibraryFit {
+  if (episode <= 0) return seasonFit(name, season)
+  const pairs = extractSeasonEpisodes(name)
+  if (pairs.length > 0) {
+    return pairs.some(p => p.episode === episode && (season <= 0 || p.season === season)) ? 'yes' : 'no'
+  }
+  const lone = loneEpisodes(name)
+  if (lone?.sure.includes(episode)) return seasonFit(name, season)
+  if (lone && (episode < lone.first || episode > lone.last)) return 'no'
+  // Only a number called an episode is one for sure: a bare number after a dash
+  // is likely to be, and a name that states none may be the pack it is in.
+  return packFit(name, season)
+}
+
+// Everything that is not the title: replaced by a blank, or by a mark that
+// tells where the title ended.
+export function stripTechMetadata(name: string, by = ' '): string {
+  // Audio channels never open a name: "9.1.1.2018" is the series 9-1-1.
+  const opening = name.replace(/^\d(?:\.\d)+(?!\d)/, m => m.replaceAll('.', ' '))
+  return [
+    DIMENSION_RE, CH_LAYOUT_RE, DEC_UNIT_RE, INT_UNIT_RE, RESOLUTION_RE,
+    CODEC_RE, AUDIO_CODEC_CH_RE, AUDIO_CH_RE, SE_TOKEN_RE,
+  ].reduce((rest, re) => rest.replace(re, by), opening)
+}

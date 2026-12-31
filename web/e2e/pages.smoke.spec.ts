@@ -17,6 +17,7 @@ const BASE_URL = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:8989'
 const PROTECTED_PAGES = [
   '/',
   '/search',
+  '/chat',
   '/settings',
   '/history',
   '/favorites',
@@ -131,6 +132,26 @@ test.describe('public pages', () => {
       await expect(page).toHaveURL(pageURL(path))
     })
   }
+})
+
+test.describe('chat page (enabled feature)', () => {
+  test.skip(process.env.E2E_CHAT_ENABLED !== '1', 'requires E2E_CHAT_ENABLED=1 with a local fake AI provider')
+
+  test('/chat opens, accepts the notice, and responds without uncaught errors', async ({ authedPage }) => {
+    const errors = collectPageErrors(authedPage)
+    await authedPage.goto('/chat')
+    await expect(authedPage).toHaveURL(pageURL('/chat'))
+    await expect(authedPage.locator('#route-root')).toBeVisible()
+    const accept = authedPage.getByRole('button', { name: /got it|entendi/i })
+    await expect(accept).toBeVisible()
+    await accept.click()
+    const input = authedPage.locator('#chat-message-input')
+    await expect(input).toBeEnabled()
+    await input.fill('oi')
+    await input.press('Enter')
+    await expect(authedPage.getByText(/could not understand|não entendi/i)).toBeVisible()
+    expect(errors, 'uncaught JS errors on /chat').toEqual([])
+  })
 })
 
 test.describe('oauth callback', () => {

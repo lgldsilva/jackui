@@ -44,6 +44,7 @@ type AuthContextValue = {
   readonly user: AuthUser | null
   readonly loading: boolean
   readonly enabled: boolean // server has auth turned on
+  readonly chatEnabled: boolean // server exposes /api/chat/interpret on this node
   readonly isAdmin: boolean
   readonly isGuest: boolean
   readonly isAuthenticated: boolean
@@ -53,6 +54,7 @@ type AuthContextValue = {
   readonly completeOAuthLogin: (bundle: { access: string; refresh: string; user: AuthUser }) => void
   readonly logout: () => Promise<void>
   readonly refresh: () => Promise<void>
+  readonly refreshAuthConfig: () => Promise<void>
 }
 
 type ScopedRequestConfig = InternalAxiosRequestConfig & {
@@ -72,14 +74,17 @@ const Ctx = createContext<AuthContextValue | null>(null)
 const ACCESS_KEY = 'auth.access'
 const REFRESH_KEY = 'auth.refresh'
 
-// readAuthEnabled resolves to the server's explicit flag, or null when the
-// config is unavailable or not a boolean (callers fail closed).
-async function readAuthEnabled(cfg: Promise<{ data: { enabled?: unknown } | null }>): Promise<boolean | null> {
+// readAuthConfig resolves the server's explicit auth flag (null when
+// unavailable or malformed so callers fail closed) and optional chat flag.
+async function readAuthConfig(
+  cfg: Promise<{ data: { enabled?: unknown; chatEnabled?: unknown } | null }>,
+): Promise<{ enabled: boolean | null; chatEnabled: boolean }> {
   try {
     const { data } = await cfg
-    return typeof data?.enabled === 'boolean' ? data.enabled : null
+    const enabled = typeof data?.enabled === 'boolean' ? data.enabled : null
+    return { enabled, chatEnabled: enabled === true && data?.chatEnabled === true }
   } catch {
-    return null
+    return { enabled: null, chatEnabled: false }
   }
 }
 
@@ -94,6 +99,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null)
   const [loading, setLoading] = useState(true)
   const [enabled, setEnabled] = useState(true) // assume enabled until config arrives
+  const [chatEnabled, setChatEnabled] = useState(false)
   const { t } = useTranslation()
   const [configFailed, setConfigFailed] = useState(false)
   const [retryConfig, setRetryConfig] = useState(0)
@@ -213,24 +219,26 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
       // Bind incoming desktop links before waiting for /me: another tab
       // can switch accounts while the restore is in flight.
       setIncomingSession(access ? restoreEpoch : null)
-      const cfgPromise = api.get<{ enabled: boolean }>('/auth/config')
+      const cfgPromise = api.get<{ enabled: boolean; chatEnabled?: boolean }>('/auth/config')
       const mePromise = access ? api.get<AuthUser>('/auth/me').then(
         res => ({ ok: true as const, data: res.data }),
         err => ({ ok: false as const, err }),
       ) : null
 
-      const authEnabled = await readAuthEnabled(cfgPromise)
+      const cfg = await readAuthConfig(cfgPromise)
       if (!current) return
-      if (authEnabled === null) {
+      if (cfg.enabled === null) {
         // Only an explicit boolean from the server may switch auth off; an
         // unreachable or malformed answer keeps everything closed behind a retry.
         setEnabled(true)
+        setChatEnabled(false)
         setConfigFailed(true)
         setLoading(false)
         return
       }
-      setEnabled(authEnabled)
-      if (authEnabled && mePromise) {
+      setEnabled(cfg.enabled)
+      setChatEnabled(cfg.chatEnabled)
+      if (cfg.enabled && mePromise) {
         const restored = await restoreUser(await mePromise, restoreEpoch)
         if (restored && isSessionEpochCurrent(restoreEpoch)) setUser(restored)
       }
@@ -330,10 +338,19 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 
   const refresh = useCallback(async () => { await refreshTokens() }, [])
 
+  const refreshAuthConfig = useCallback(async () => {
+    const epoch = getActiveTabEpoch()
+    const cfg = await readAuthConfig(api.get<{ enabled: boolean; chatEnabled?: boolean }>('/auth/config'))
+    if (cfg.enabled !== null && isSessionEpochCurrent(epoch)) {
+      setChatEnabled(cfg.chatEnabled)
+    }
+  }, [])
+
   const ctx = useMemo(() => ({
     user,
     loading,
     enabled,
+    chatEnabled,
     isAdmin: !enabled || user?.role === 'admin', // when auth disabled, treat as admin
     isGuest: enabled && user?.role === 'guest',
     isAuthenticated: !enabled || user !== null,
@@ -343,7 +360,8 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
     completeOAuthLogin,
     logout,
     refresh,
-  }), [user, loading, enabled, login, loginWithPasskey, loginWithOAuth, completeOAuthLogin, logout, refresh])
+    refreshAuthConfig,
+  }), [user, loading, enabled, chatEnabled, login, loginWithPasskey, loginWithOAuth, completeOAuthLogin, logout, refresh, refreshAuthConfig])
 
   if (configFailed) {
     return (
@@ -534,4 +552,5 @@ export function purgeUserScopedUiKeys() {
   remove('lastRoute')
   remove('library.filter')
   remove('downloads.completedFilter')
+  remove('chat.noticeAccepted')
 }

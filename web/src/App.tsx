@@ -8,6 +8,7 @@ import { isStandalonePWA, shouldRestoreRoute } from './lib/routeRestore'
 import { safeRoute } from './lib/bootRoute'
 // Route-level code-splitting: each page loads on navigation, not up front.
 const SearchPage = lazy(() => import('./pages/SearchPage'))
+const ChatPage = lazy(() => import('./pages/ChatPage'))
 const HomePage = lazy(() => import('./pages/HomePage'))
 const SettingsPage = lazy(() => import('./pages/SettingsPage'))
 const HistoryPage = lazy(() => import('./pages/HistoryPage'))
@@ -60,6 +61,13 @@ function ProtectedRoute({ children }: { readonly children: React.ReactNode }) {
     return <Navigate to="/login" state={{ from: location }} replace />
   }
   return <PermissionScreen>{children}</PermissionScreen>
+}
+
+function ChatRoute() {
+  const { enabled, isGuest, chatEnabled } = useAuth()
+  if (!enabled || !chatEnabled) return <RouteNotice kind="missing" />
+  if (isGuest) return <RouteNotice kind="denied" />
+  return <ChatPage />
 }
 
 // RouteRestorer remembers the last screen the user was on and returns there
@@ -131,6 +139,7 @@ function AppRoutes() {
       <Route path="/incoming" element={<IncomingPage />} />
       <Route path="/" element={<ProtectedRoute><HomePage /></ProtectedRoute>} />
       <Route path="/search" element={<ProtectedRoute><SearchPage /></ProtectedRoute>} />
+      <Route path="/chat" element={<ProtectedRoute><ChatRoute /></ProtectedRoute>} />
       <Route path="/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
       <Route path="/history" element={<ProtectedRoute><HistoryPage /></ProtectedRoute>} />
       <Route path="/favorites" element={<ProtectedRoute><FavoritesPage /></ProtectedRoute>} />

@@ -144,7 +144,8 @@ export const searchTorrents = async (
   q: string,
   indexers: string[],
   category: string,
-  audio?: AudioSearchPrefs
+  audio?: AudioSearchPrefs,
+  signal?: AbortSignal,
 ): Promise<SearchResult[]> => {
   const params = new URLSearchParams({ q })
   if (indexers.length > 0 && indexers[0] !== 'all') {
@@ -154,7 +155,10 @@ export const searchTorrents = async (
     params.set('category', category)
   }
   appendAudioSearchParams(params, audio)
-  const { data } = await api.get<SearchResult[]>(`/search?${params}`)
+  const url = `/search?${params}`
+  const { data } = signal
+    ? await api.get<SearchResult[]>(url, { signal })
+    : await api.get<SearchResult[]>(url)
   return data
 }
 

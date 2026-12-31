@@ -34,6 +34,8 @@ ADMIN_PASSWORD=""
 JWT_SECRET=""
 readonly SERVER_BIN="${PROJECT_ROOT}/web/test-results/jackui-e2e-server"
 server_pid=""
+fake_ai_pid=""
+fake_ai_port=""
 work_dir=""
 
 fail() {
@@ -41,11 +43,20 @@ fail() {
 	exit 1
 }
 
-cleanup() {
-	local rc=$?
+stop_server() {
 	if [[ -n "${server_pid}" ]] && kill -0 "${server_pid}" 2>/dev/null; then
 		kill "${server_pid}" 2>/dev/null || true
 		wait "${server_pid}" 2>/dev/null || true
+	fi
+	server_pid=""
+}
+
+cleanup() {
+	local rc=$?
+	stop_server
+	if [[ -n "${fake_ai_pid}" ]] && kill -0 "${fake_ai_pid}" 2>/dev/null; then
+		kill "${fake_ai_pid}" 2>/dev/null || true
+		wait "${fake_ai_pid}" 2>/dev/null || true
 	fi
 	[[ -z "${work_dir}" ]] || rm -rf -- "${work_dir}"
 	exit "${rc}"
@@ -101,6 +112,47 @@ build_artifacts() {
 	(cd "${PROJECT_ROOT}" && go build -o "${SERVER_BIN}" ./cmd/server)
 }
 
+# Start a local OpenAI-compatible stub so /chat is enabled without calling any
+# external provider during Playwright smoke tests.
+start_fake_ai() {
+	local port_file="${work_dir}/fake-ai.port"
+	node -e '
+		const http = require("node:http");
+		const fs = require("node:fs");
+		const body = JSON.stringify({
+			choices: [{ message: { role: "assistant", content: JSON.stringify({ action: "unknown" }) } }],
+		});
+		const srv = http.createServer((req, res) => {
+			req.resume();
+			req.on("end", () => {
+				res.writeHead(200, { "Content-Type": "application/json" });
+				res.end(body);
+			});
+		});
+		srv.listen(0, "127.0.0.1", () => {
+			fs.writeFileSync(process.argv[1], String(srv.address().port));
+		});
+	' "${port_file}" &
+	fake_ai_pid=$!
+	for _ in {1..30}; do
+		[[ -s "${port_file}" ]] && break
+		sleep 0.1
+	done
+	[[ -s "${port_file}" ]] || fail "fake AI stub did not report a port"
+	fake_ai_port="$(cat "${port_file}")"
+	cat >"${work_dir}/config.yaml" <<EOF
+ai:
+  enabled: true
+  providers:
+    ollama:
+      base_url: http://127.0.0.1:${fake_ai_port}/v1
+  chain:
+    - id: ollama:fake
+      provider: ollama
+      model: fake
+EOF
+}
+
 # The server runs from an empty directory with a scrubbed environment so a
 # developer's config.yaml, .env or exported JACKUI_* never leak into the run.
 start_server() {
@@ -111,6 +163,7 @@ start_server() {
 		JACKUI_PORT="${PORT}" \
 		JACKUI_DATABASE_URL="${E2E_DATABASE_URL}" \
 		JACKUI_AUTH_ENABLED=1 \
+		JACKUI_CHAT_ENABLED=1 \
 		JACKUI_ADMIN_USERNAME="${ADMIN_USER}" \
 		JACKUI_ADMIN_PASSWORD="${ADMIN_PASSWORD}" \
 		JACKUI_JWT_SECRET="${JWT_SECRET}" \
@@ -118,7 +171,7 @@ start_server() {
 		JACKUI_DOWNLOAD_DIR="${work_dir}/downloads" \
 		JACKUI_SHARED_DIR="${work_dir}/library" \
 		JACKETT_URL=http://127.0.0.1:9 \
-		"${SERVER_BIN}" >"${log_file}" 2>&1 &
+		"${SERVER_BIN}" >>"${log_file}" 2>&1 &
 	server_pid=$!
 	popd >/dev/null
 }
@@ -168,14 +221,22 @@ main() {
 	log_file="${artifact_dir}/server.log"
 
 	build_artifacts
+	: >"${log_file}"
 	start_server "${log_file}"
 	wait_for_healthz "${log_file}"
 	require_fresh_database_login
 
 	run_go_suite
+
+	# The Go route specs expect no AI provider; only the page smoke needs one.
+	stop_server
+	start_fake_ai
+	start_server "${log_file}"
+	wait_for_healthz "${log_file}"
+
 	cd "${PROJECT_ROOT}/web"
 	E2E_BASE_URL="${BASE_URL}" E2E_ADMIN_USER="${ADMIN_USER}" E2E_ADMIN_PASSWORD="${ADMIN_PASSWORD}" \
-		npm run e2e -- "$@"
+		E2E_CHAT_ENABLED=1 npm run e2e -- "$@"
 }
 
 # The Go route specs (e2e/*_test.go, build tag e2e) against the same server.

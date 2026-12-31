@@ -435,6 +435,7 @@
   },
   "nav": {
     "search": "Search",
+    "chat": "Chat",
     "discover": "Trending",
     "playlists": "Playlists",
     "continue": "Continue Watching",
@@ -3103,6 +3104,86 @@
       "saved": "Saved.",
       "verify": "Check the TV again",
       "identity": "A new address is read over the network, and the TV found there becomes the approved one. If the TV was replaced, use “Check the TV again”."
+    }
+  },
+  "chat": {
+    "title": "Chat",
+    "subtitle": "Ask in plain words what you already have, what to search, or what to watch.",
+    "clear": "Clear",
+    "conversationLabel": "Chat conversation",
+    "notice": {
+      "title": "Before you start",
+      "body": "What you type here is sent to the AI provider to understand your request. Your files, results, magnets, and paths never leave JackUI.",
+      "bodyIncognito": "In incognito mode, the message you type is still sent to the AI provider to understand your request. Your files and results never leave JackUI.",
+      "accept": "Got it, use chat"
+    },
+    "examples": {
+      "title": "Try asking",
+      "library": "Do I have Dune 2?",
+      "search": "Search Severance season 2 in 1080p dubbed",
+      "suggest": "Suggest an 80s sci-fi movie",
+      "followUpHint": "After a result, you can follow up with something like “and in 4K?”."
+    },
+    "composer": {
+      "label": "Chat message",
+      "placeholder": "E.g.: do I have Dune 2? or search Severance S02 1080p dubbed",
+      "placeholderLocked": "Accept the notice above to send a message",
+      "send": "Send",
+      "stop": "Stop"
+    },
+    "loading": {
+      "interpreting": "Understanding your request…",
+      "library": "Checking the download manager…",
+      "search": "Searching sources…"
+    },
+    "library": {
+      "heading": "Found in manager for “{{title}}” ({{count}})",
+      "empty": "Could not find “{{title}}” in the manager.",
+      "maybe": "One of these may be “{{title}}” ({{count}}). Check the name.",
+      "partial": "Search stopped at the page limit; other files may exist in the manager. Open Downloads to filter the full list.",
+      "searchSources": "Search sources",
+      "openDownloads": "Open in Downloads",
+      "showMore": "Show {{count}} more",
+      "origin": {
+        "local": "Local",
+        "stream": "Streaming",
+        "drive": "Drive"
+      }
+    },
+    "search": {
+      "heading": "Results for “{{query}}”",
+      "empty": "No results found in sources for “{{query}}”. Try another title or open the full search page.",
+      "fullSearch": "Search on full page",
+      "filterRelaxed": "No result matched the requested resolution or audio; showing all grouped results instead.",
+      "download": "Download",
+      "seeders": "{{count}} seeders",
+      "moreAvailable": "Showing {{shown}} of {{total}} groups. Use “Search on full page” to see all.",
+      "audioDubbed": "Dubbed",
+      "audioDual": "Dual audio"
+    },
+    "suggest": {
+      "heading": "Suggestions",
+      "movie": "Movie",
+      "tv": "TV show",
+      "haveIt": "Have it?",
+      "search": "Search"
+    },
+    "unknown": {
+      "body": "I could not understand that request. Try asking in one of these ways:"
+    },
+    "errors": {
+      "forbidden": "You do not have permission for this action. Ask an administrator for access or try an allowed request.",
+      "rateLimited": "Too many messages in a row. Wait a moment and try again.",
+      "rateLimitedWait": "Too many messages in a row. Wait {{seconds}}s and try again.",
+      "disabled": "Chat is currently disabled on this server. Reload the page or check the configuration with your administrator.",
+      "unavailable": "The AI is busy or unavailable right now. Try again in a few seconds.",
+      "libraryUnavailable": "The library is unavailable right now. Try again in a few seconds.",
+      "searchUnavailable": "Search sources are unavailable right now. Try again in a few seconds.",
+      "network": "Could not reach the server to ask the AI. Check your connection and try again.",
+      "libraryNetwork": "Could not reach the server to check your library. Check your connection and try again.",
+      "searchNetwork": "Could not reach the server to query search sources. Check your connection and try again.",
+      "libraryFailed": "Could not query the library right now. Try again in a few seconds.",
+      "searchFailed": "Could not query search sources right now. Try again in a few seconds."
     }
   }
 }

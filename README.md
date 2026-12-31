@@ -226,6 +226,7 @@ Stop the development backend before running `make test`. **Use a separate dispos
 | TV remote navigation | [TV mode](docs/TV_MODE.md) |
 | Download manager | [Transfer management](docs/download-manager-qbittorrent.md) |
 | Watch folders | [Watch-folder intake](docs/WATCH_FOLDER.md) |
+| Assistant chat | [Chat page](docs/CHAT.md) |
 | Drive publication and seeding | [Drive packs](docs/drive-pack-seeding.md) |
 | Remote mounts | [rclone](docs/RCLONE.md) |
 | Sonarr, Radarr and Prowlarr | [Transmission RPC](docs/TRANSMISSION_RPC.md) |
