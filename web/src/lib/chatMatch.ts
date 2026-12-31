@@ -15,24 +15,34 @@ const AUDIO_CODEC_CH_RE = /(?:^|[^a-z0-9])(?:aac|ac3|eac3|ddp?|dd\+|dts|truehd|a
 // Runs before the integer units, which would eat the "0ch" and leave a title number.
 const CH_LAYOUT_RE = /(?:^|[^a-z0-9])(?:[579][._\s]1[._\s][246]|[1-9][._\s]\d)[._\s-]*ch(?=$|[^a-z0-9])/gi
 const AUDIO_CH_RE = /(?:^|[^a-z0-9])[1-9]\.[0-9](?:\.[0-9])?(?:ch)?(?=$|[^a-z0-9])/gi
-const SE_TOKEN_RE = /(?:^|[^a-z0-9])(?:s\d{1,3}(?:[._\s-]*e\d{1,3})+(?:-\s*e?\d{1,3})?|s\d{1,3}|\d{1,2}x\d{1,3})(?=$|[^a-z0-9])/gi
+const SE_TOKEN_RE = /(?:^|[^a-z0-9])(?:[st]\d{1,3}(?:[._\s-]*e\d{1,3})+(?:-\s*e?\d{1,3})?|s\d{1,3}|\d{1,2}x\d{1,3})(?=$|[^a-z0-9])/gi
 
 const YEAR_RE = /(?:^|[^a-z0-9])(18[89]\d|19\d{2}|20\d{2})(?=$|[^a-z0-9])/g
-const SE_CHAIN_RE = /(?:^|[^a-z0-9])s(\d{1,3})[\s-]*(e\d{1,3}(?:\s*e\d{1,3})*)(?:-e?(\d{1,3})(?=$|[^a-z0-9]))?(?=$|[^a-z0-9])/gi
+const SE_CHAIN_RE = /(?:^|[^a-z0-9])[st](\d{1,3})[\s-]*(e\d{1,3}(?:\s*e\d{1,3})*)(?:-e?(\d{1,3})(?=$|[^a-z0-9]))?(?=$|[^a-z0-9])/gi
 const CROSS_RE = /(?:^|[^a-z0-9])(\d{1,2})x(\d{1,3})(?=$|[^a-z0-9])/gi
-// An episode with no season: "Naruto - 05", "EP05", "Episódio 5".
-const LONE_EPISODE_RE = /(?:\s-\s*|\b(?:e|ep|episodio|episode)\s?)(\d{1,3})(?=$|[^a-z0-9])/i
+// Episodes without SxxEyy, alone or as a range: "Episódio 5", "EP05", else "Naruto - 05".
+const NAMED_EPISODE_RE = /\b(?:e|ep|episodios?|episodes?)\s?(\d{1,3})(?:\s*(?:-|a|to)\s*(\d{1,3}))?(?=$|[^a-z0-9])/i
+const DASHED_EPISODE_RE = /\s-\s*(\d{1,3})(?:\s*-\s*(\d{1,3}))?(?=$|[^a-z0-9])/i
 const SEASON_RE = /\bs(\d{1,3})\b|\b(?:season|temporada)\s*(\d{1,3})\b/gi
 // "2nd season", "2ª temporada"
 const ORDINAL_SEASON_RE = /\b(\d{1,2})\s*(?:[aªº°]|st|nd|rd|th)?\s+(?:season|temporada)\b/gi
 // "S01-S10", "season 1-5", "temporadas 1 a 5"
-const SEASON_RANGE_RE = /\b(?:s|seasons?\s*|temporadas?\s*)(\d{1,2})\s*(?:-|to|a)\s*(?:s|seasons?\s*|temporadas?\s*)?(\d{1,2})\b/gi
+const SEASON_RANGE_RE = /\b(?:s|seasons?\s*|temporadas?\s*)(\d{1,2})(?:-|\s+(?:to|a)\s+|\s+-\s+(?=s))(?:s|seasons?\s*|temporadas?\s*)?(\d{1,2})\b/gi
 const MAX_EPISODE_RANGE = 100
 
 function isIgnorableKeywordToken(raw: string): boolean {
   const norm = stripAccents(raw).toLowerCase()
   if (!norm || /^\d+$/.test(norm)) return true
   return norm in NUMBER_WORDS || STOP_WORDS.has(norm) || MARKER_RE.test(norm)
+}
+
+// The second longest word, for when the server's literal search misses the
+// first ("Leao" in "O Rei Leão"). Empty when there is none.
+function pickSpareWord(phrase: string): string {
+  const first = pickSearchWord(phrase)
+  const rest = phrase.split(/[^\p{L}\p{N}]+/u).filter(word => word.toLowerCase() !== first)
+  const spare = rest.length > 0 ? pickSearchWord(rest.join(' ')) : ''
+  return spare.includes(' ') || isIgnorableKeywordToken(spare) ? '' : spare
 }
 
 export function pickSearchWord(phrase: string): string {
@@ -58,13 +68,20 @@ function addKeywordWithAscii(out: string[], seen: Set<string>, word: string): vo
   }
 }
 
-export function buildLibraryKeywords(title: string, aliases: readonly string[] = []): string[] {
+function collectKeywords(phrases: readonly string[], pick: (phrase: string) => string): string[] {
   const out: string[] = []
   const seen = new Set<string>()
-  for (const phrase of [title, ...aliases]) {
-    addKeywordWithAscii(out, seen, pickSearchWord(phrase))
-  }
+  for (const phrase of phrases) addKeywordWithAscii(out, seen, pick(phrase))
   return out
+}
+
+export function buildLibraryKeywords(title: string, aliases: readonly string[] = []): string[] {
+  return collectKeywords([title, ...aliases], pickSearchWord)
+}
+
+export function buildSpareKeywords(title: string, aliases: readonly string[] = []): string[] {
+  const used = new Set(buildLibraryKeywords(title, aliases))
+  return collectKeywords([title, ...aliases], pickSpareWord).filter(word => !used.has(word))
 }
 
 function normalizeSeparators(value: string, keepHyphen = false): string {
@@ -156,6 +173,13 @@ function extractSeasons(name: string): number[] {
   return [...seasons]
 }
 
+function loneEpisodes(name: string): { first: number; last: number } | null {
+  const plain = stripAccents(normalizeSeparators(stripTechMetadata(name), true))
+    .replace(SEASON_RANGE_RE, ' ').replace(ORDINAL_SEASON_RE, ' ').replace(SEASON_RE, ' ')
+  const m = NAMED_EPISODE_RE.exec(plain) ?? DASHED_EPISODE_RE.exec(plain)
+  return m && { first: Number(m[1]), last: Number(m[2] ?? m[1]) }
+}
+
 function packFit(name: string, season: number): LibraryFit {
   const seasons = extractSeasons(name)
   return season <= 0 || seasons.length === 0 || seasons.includes(season) ? 'maybe' : 'no'
@@ -174,10 +198,10 @@ function seasonEpisodeFit(name: string, season: number, episode: number): Librar
   if (pairs.length > 0) {
     return pairs.some(p => p.episode === episode && (season <= 0 || p.season === season)) ? 'yes' : 'no'
   }
-  const lone = LONE_EPISODE_RE.exec(stripAccents(normalizeSeparators(name, true)))
-  if (lone && Number(lone[1]) !== episode) return 'no'
+  const lone = loneEpisodes(name)
+  if (lone && (episode < lone.first || episode > lone.last)) return 'no'
   // A name that states no episode may be the pack it is in.
-  return lone && season <= 0 ? 'yes' : packFit(name, season)
+  return lone ? seasonFit(name, season) : packFit(name, season)
 }
 
 // Everything that is not the title: replaced by a blank, or by a mark that

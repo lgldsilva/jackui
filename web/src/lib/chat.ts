@@ -2,7 +2,7 @@ import type { ChatAudio, ChatIntent, ChatPrevious, ChatResolution } from '../api
 import type { SearchResult } from '../api/client'
 import type { ManagerFile, ManagerFilesResponse } from '../components/downloads/manager/filesApi'
 import { groupByInfoHash } from './group'
-import { buildLibraryKeywords, libraryFit } from './chatMatch'
+import { buildLibraryKeywords, buildSpareKeywords, libraryFit } from './chatMatch'
 
 export {
   buildLibraryKeywords,
@@ -98,6 +98,7 @@ export async function searchLibraryRoundRobin(
   const found = { yes: [] as ManagerFile[], maybe: [] as ManagerFile[] }
   let pagesFetched = 0
 
+  let spare = buildSpareKeywords(intent.title, intent.aliases)
   while (queue.length > 0 && pagesFetched < maxPages) {
     if (signal?.aborted) throw makeAbortError()
     const next = queue.shift()!
@@ -106,6 +107,10 @@ export async function searchLibraryRoundRobin(
     collectMatchedPage(page.items, intent, seen, found)
     if (page.nextCursor && page.nextCursor !== next.cursor) {
       queue.push({ search: next.search, cursor: page.nextCursor })
+    }
+    if (queue.length === 0 && seen.size === 0) {
+      queue.push(...spare.map(search => ({ search, cursor: undefined })))
+      spare = []
     }
   }
   return { items: found.yes, maybe: found.maybe, pagesFetched, partial: queue.length > 0 }

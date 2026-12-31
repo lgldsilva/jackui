@@ -86,6 +86,17 @@ describe('searchLibraryRoundRobin', () => {
     expect(out.items.map(i => i.id)).toEqual(['1', '2', '3'])
   })
 
+  it('tries another word of the title when the first finds nothing', async () => {
+    const all = ['O Rei Leão (1994).mkv']
+    const fetchPage = vi.fn(async ({ search }: { search: string }) => {
+      const items = all.filter(n => n.toLowerCase().includes(search)).map(n => makeFile(n, n))
+      return { items, total: items.length }
+    })
+    const out = await searchLibraryRoundRobin(baseIntent({ title: 'O Rei Leao', year: 1994 }), fetchPage)
+    expect(fetchPage.mock.calls.map(c => c[0].search)).toEqual(['leao', 'rei'])
+    expect(out.items).toHaveLength(1)
+  })
+
   it('stops cleanly when aborted', async () => {
     const ac = new AbortController()
     ac.abort()

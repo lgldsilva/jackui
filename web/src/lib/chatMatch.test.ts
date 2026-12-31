@@ -306,3 +306,31 @@ describe('an episode against packs and other seasons', () => {
     expect(libraryFit(name, { title: 'Chernobyl', aliases: [], year: 2019, season, episode })).toBe(fit)
   })
 })
+
+describe('episodes named without SxxEyy', () => {
+  it.each([
+    ['Friends (1994) - 2ª Temporada - Episódio 03.mkv', 0, 2, 'no'],
+    ['Friends (1994) - 2ª Temporada - Episódio 03.mkv', 0, 3, 'yes'],
+    ['Friends (1994) - 2ª Temporada - Episódio 03.mkv', 2, 3, 'yes'],
+    ['Friends (1994) - 2ª Temporada - Episódio 03.mkv', 1, 3, 'no'],
+    ['Friends (1994) - 2ª Temporada Completa', 0, 2, 'maybe'],
+    ['Friends (1994) - 2ª Temporada Completa', 2, 3, 'maybe'],
+    ['Friends (1994) - Temporada 2 - 03.mkv', 2, 3, 'yes'],
+    ['Friends (1994) - Season 2 [1080p]', 0, 2, 'maybe'],
+    ['Friends (1994) - 01-12 [1080p]', 0, 3, 'yes'],
+    ['Friends (1994) - 01-12 [1080p]', 0, 13, 'no'],
+    ['Friends (1994) - 5.1CH - 1080p', 0, 5, 'maybe'],
+    ['Friends.1994.T02E03.mkv', 2, 3, 'yes'],
+    ['Friends.1994.T02E03.mkv', 2, 4, 'no'],
+  ])('%s, season %i episode %i: %s', (name, season, episode, fit) => {
+    expect(libraryFit(name, { title: 'Friends', aliases: [], year: 1994, season, episode })).toBe(fit)
+  })
+
+  it.each([
+    ["We're the Millers", 2013, 'We.re.the.Millers.2013.1080p.mkv'],
+    ["We're the Millers", 2013, 'Were.the.Millers.2013.1080p.mkv'],
+    ["You've Got Mail", 1998, 'You.ve.Got.Mail.1998.1080p.mkv'],
+  ])('%s (%i) in %s', (title, year, name) => {
+    expect(libraryFit(name, { title, aliases: [], year, season: 0, episode: 0 })).toBe('yes')
+  })
+})

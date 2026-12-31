@@ -154,6 +154,7 @@ describe('ChatPage', () => {
     m.incognito = false
     m.reveal = false
     m.tmdb.mockResolvedValue(null)
+    m.fetchPage.mockResolvedValue({ items: [], total: 0 })
   })
 
   afterEach(cleanup)
@@ -262,8 +263,9 @@ describe('ChatPage', () => {
 
     m.incognito = true
     view.rerender(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>)
-    searchWait.resolve([result({ title: 'Duna.2021.1080p' })])
-    await waitFor(() => expect(screen.queryByText('Duna.2021.1080p')).not.toBeInTheDocument())
+    expect((m.search.mock.calls[0][4] as AbortSignal).aborted).toBe(true)
+    await act(async () => { searchWait.resolve([result({ title: 'Duna.2021.1080p' })]) })
+    expect(screen.queryByText('Duna.2021.1080p')).not.toBeInTheDocument()
     expect(screen.getByText(/in incognito mode/i)).toBeInTheDocument()
   })
 
@@ -358,8 +360,8 @@ describe('ChatPage', () => {
     m.user = { id: 2, username: 'bia', role: 'user', createdAt: '2026-01-01' }
     view.rerender(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>)
 
-    step1.resolve(intent({ action: 'library', title: 'Duna' }))
-    await waitFor(() => expect(m.fetchPage).not.toHaveBeenCalled())
+    await act(async () => { step1.resolve(intent({ action: 'library', title: 'Duna' })) })
+    expect(m.fetchPage).not.toHaveBeenCalled()
     expect(screen.queryByText('tenho Duna?')).not.toBeInTheDocument()
 
     // Curtain change while search is in flight.
@@ -371,8 +373,8 @@ describe('ChatPage', () => {
 
     m.reveal = true
     view.rerender(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>)
-    libWait.resolve({ items: [file('m1', 'Matrix.1999.mkv')], total: 1 })
-    await waitFor(() => expect(screen.queryByText('Matrix.1999.mkv')).not.toBeInTheDocument())
+    await act(async () => { libWait.resolve({ items: [file('m1', 'Matrix.1999.mkv')], total: 1 }) })
+    expect(screen.queryByText('Matrix.1999.mkv')).not.toBeInTheDocument()
   })
 
   it('discards late TMDB poster after conversation clear without throwing', async () => {
@@ -389,8 +391,8 @@ describe('ChatPage', () => {
     expect(await screen.findByText('Akira')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /clear/i }))
-    posterWait.resolve({ tmdbId: 149, title: 'Akira', year: 1988, posterUrl: 'https://img/akira.jpg', overview: '', voteAverage: 8, kind: 'movie' })
-    await waitFor(() => expect(screen.queryByText('Akira')).not.toBeInTheDocument())
+    await act(async () => { posterWait.resolve({ tmdbId: 149, title: 'Akira', year: 1988, posterUrl: 'https://img/akira.jpg', overview: '', voteAverage: 8, kind: 'movie' }) })
+    expect(screen.queryByText('Akira')).not.toBeInTheDocument()
   })
 
   it('cancels previous turn when pressing Stop button before sending again', async () => {
