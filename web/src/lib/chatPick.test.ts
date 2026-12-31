@@ -14,12 +14,10 @@ import {
   isNoticeAccepted,
   isValidImdbId,
   knownCategoryFromId,
-  makeYearOrigin,
   mapWithConcurrency,
   partitionByChosenMovieYear,
   pickExactCandidate,
   rankWithChosenIdentity,
-  resolveUserYear,
   toRankCandidates,
   toTitlesRequest,
 } from './chatPick'
@@ -1198,26 +1196,7 @@ describe('chatPick', () => {
     )
   })
 
-  describe('year origin helpers and direct identifyChosenTitle checks', () => {
-    it('distinguishes catalog-supplied year from user-supplied year on follow-ups', () => {
-      const bb = makeMatch({ tmdbId: 1396, title: 'Breaking Bad', originalTitle: 'Breaking Bad', year: 2008, kind: 'tv' })
-      const fromCatalog = makeYearOrigin(bb, 0)
-      expect(resolveUserYear({ title: 'Breaking Bad', year: 2008, kind: 'tv' }, fromCatalog)).toBe(0)
-      expect(resolveUserYear({ title: 'Breaking Bad', year: 2015, kind: 'tv' }, fromCatalog)).toBe(2015)
-      expect(resolveUserYear({ title: 'Other Show', year: 2008, kind: 'tv' }, fromCatalog)).toBe(2008)
-      expect(resolveUserYear({ title: 'Breaking Bad', year: 2008, kind: 'movie' }, fromCatalog)).toBe(2008)
-
-      const fromUser = makeYearOrigin(bb, 2008)
-      expect(resolveUserYear({ title: 'Breaking Bad', year: 2008, kind: 'tv' }, fromUser)).toBe(2008)
-      expect(resolveUserYear({ title: 'Breaking Bad', year: 2008, kind: 'tv' }, null)).toBe(2008)
-
-      const ruptura = makeMatch({ tmdbId: 95396, title: 'Ruptura', originalTitle: 'Severance', year: 2022, kind: 'tv' })
-      expect(resolveUserYear({ title: 'Severance', year: 2022, kind: 'tv' }, makeYearOrigin(ruptura, 0))).toBe(0)
-      expect(resolveUserYear({ title: 'Breaking Bad', year: 2008, kind: 'tv' }, fromCatalog, 'procure Breaking Bad 2008')).toBe(2008)
-      expect(resolveUserYear({ title: 'Breaking Bad', year: 2008, kind: 'tv' }, fromCatalog, 'e em 4K?')).toBe(0)
-      expect(resolveUserYear({ title: 'Severance', year: 2022, kind: 'tv' }, makeYearOrigin(ruptura, 0), 'Severance 2022')).toBe(2022)
-    })
-
+  describe('direct identifyChosenTitle checks', () => {
     it('keeps season packs that include season 1 uncertain on another year while preserving later-season episodes', () => {
       const officeUk = makeMatch({ tmdbId: 2996, title: 'The Office', originalTitle: 'The Office', year: 2001, kind: 'tv' })
       const officeReq = { title: 'The Office', aliases: [] }

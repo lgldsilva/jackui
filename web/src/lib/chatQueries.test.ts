@@ -12,7 +12,6 @@ import {
   hasKnownHomonym,
   makeSavedTurnContext,
   nextCatalogSearchQuery,
-  yearOriginFromContext,
 } from './chatQueries'
 
 const NO_AUDIO = { dual: false, dub: false, ptbr: false, multi: false, legendado: false, latino: false }
@@ -242,15 +241,12 @@ describe('chatQueries', () => {
         { chosen: ruptura, candidates: [ruptura], catalogUnchecked: false },
         0,
       )
-      expect(canReuseTurnContext({ title: 'Ruptura', kind: 'tv' }, 0, saved)).toBe(true)
-      expect(canReuseTurnContext({ title: 'Severance', kind: 'unknown' }, 0, saved)).toBe(true)
-      expect(canReuseTurnContext({ title: 'Ruptura', kind: 'tv' }, 2022, saved)).toBe(true)
-      expect(canReuseTurnContext({ title: 'Ruptura', kind: 'movie' }, 0, saved)).toBe(false)
-      expect(canReuseTurnContext({ title: 'Ruptura', kind: 'tv' }, 2025, saved)).toBe(false)
-      expect(canReuseTurnContext({ title: 'Other', kind: 'tv' }, 0, saved)).toBe(false)
-      expect(yearOriginFromContext(saved)).toEqual({
-        title: 'Ruptura', originalTitle: 'Severance', kind: 'tv', catalogYear: 2022, source: 'catalog',
-      })
+      expect(canReuseTurnContext({ title: 'Ruptura', kind: 'tv', year: 0 }, saved)).toBe(true)
+      expect(canReuseTurnContext({ title: 'Severance', kind: 'unknown', year: 0 }, saved)).toBe(true)
+      expect(canReuseTurnContext({ title: 'Ruptura', kind: 'tv', year: 2022 }, saved)).toBe(true)
+      expect(canReuseTurnContext({ title: 'Ruptura', kind: 'movie', year: 0 }, saved)).toBe(false)
+      expect(canReuseTurnContext({ title: 'Ruptura', kind: 'tv', year: 2025 }, saved)).toBe(false)
+      expect(canReuseTurnContext({ title: 'Other', kind: 'tv', year: 0 }, saved)).toBe(false)
     })
 
     it('remembers none-of-these (chosen undefined) and returns null for unchecked lookups', () => {
@@ -266,10 +262,9 @@ describe('chatQueries', () => {
         { chosen: undefined, candidates: [abbeyTv, abbeyMovie], catalogUnchecked: false },
         0,
       )
-      expect(canReuseTurnContext({ title: 'Downton Abbey', kind: 'unknown' }, 0, noneChosen)).toBe(true)
-      expect(canReuseTurnContext({ title: 'Downton Abbey', kind: 'tv' }, 0, noneChosen)).toBe(true)
-      expect(canReuseTurnContext({ title: 'Downton Abbey', kind: 'movie' }, 2019, noneChosen)).toBe(false)
-      expect(yearOriginFromContext(noneChosen)).toBeNull()
+      expect(canReuseTurnContext({ title: 'Downton Abbey', kind: 'unknown', year: 0 }, noneChosen)).toBe(true)
+      expect(canReuseTurnContext({ title: 'Downton Abbey', kind: 'tv', year: 0 }, noneChosen)).toBe(true)
+      expect(canReuseTurnContext({ title: 'Downton Abbey', kind: 'movie', year: 2019 }, noneChosen)).toBe(false)
     })
 
     it('detects known homonyms sharing a normalized title', () => {
@@ -278,134 +273,19 @@ describe('chatQueries', () => {
       expect(hasKnownHomonym(undefined, [abbeyTv, abbeyMovie])).toBe(false)
     })
 
-    it('restores original requestTitle and userYear for filter-only continuations while keeping explicit overrides', () => {
+    it('restores the requested title unless another was typed, and trusts the year the server answers', () => {
       const dune2 = makeMatch({ tmdbId: 693134, title: 'Duna: Parte Dois', originalTitle: 'Dune: Part Two', year: 2024, kind: 'movie' })
-      const duneSaved = makeSavedTurnContext(
+      const saved = makeSavedTurnContext(
         { title: 'Duna 2', kind: 'unknown' },
         { chosen: dune2, candidates: [dune2], catalogUnchecked: false },
         0,
       )!
-      const duneFollow = makeIntent({ title: 'Duna: Parte Dois', year: 2024, kind: 'movie', resolution: '2160p' })
-      expect(applySavedTurnQuery(duneFollow, 0, duneSaved, 'e em 4K?')).toEqual({
-        intent: { ...duneFollow, title: 'Duna 2', year: 0 },
-        userYear: 0,
-      })
-      const typedAlt = makeIntent({ title: 'Dune: Part Two', year: 2024, kind: 'movie', resolution: '2160p' })
-      expect(applySavedTurnQuery(typedAlt, 0, duneSaved, 'Dune: Part Two em 4K?')).toEqual({
-        intent: { ...typedAlt, title: 'Dune: Part Two', year: 0 },
-        userYear: 0,
-      })
-
-      const ruptura = makeMatch({ tmdbId: 95396, title: 'Ruptura', originalTitle: 'Severance', year: 2022, kind: 'tv' })
-      const rupturaSaved = makeSavedTurnContext(
-        { title: 'Ruptura', kind: 'tv' },
-        { chosen: ruptura, candidates: [ruptura], catalogUnchecked: false },
-        2025,
-      )!
-      const rupturaEcho = makeIntent({ title: 'Ruptura', year: 2022, kind: 'tv', resolution: '2160p' })
-      expect(applySavedTurnQuery(rupturaEcho, 2022, rupturaSaved, 'e em 4K?')).toEqual({
-        intent: { ...rupturaEcho, year: 2025 },
-        userYear: 2025,
-      })
-      expect(applySavedTurnQuery({ ...rupturaEcho, year: 0 }, 0, rupturaSaved, 'e em 4K?')).toEqual({
-        intent: { ...rupturaEcho, year: 0 },
-        userYear: 0,
-      })
-      expect(applySavedTurnQuery(rupturaEcho, 2022, rupturaSaved, 'Ruptura 2022 em 4K?')).toEqual({
-        intent: { ...rupturaEcho, year: 2022 },
-        userYear: 2022,
-      })
+      const follow = makeIntent({ title: 'Duna: Parte Dois', year: 0, kind: 'movie', resolution: '2160p' })
+      expect(applySavedTurnQuery(follow, saved, 'e em 4K?')).toEqual({ ...follow, title: 'Duna 2' })
+      expect(applySavedTurnQuery({ ...follow, year: 2024 }, saved, "last year's in 4K")).toEqual({ ...follow, title: 'Duna 2', year: 2024 })
+      const typed = { ...follow, title: 'Dune: Part Two' }
+      expect(applySavedTurnQuery(typed, saved, 'Dune: Part Two em 4K?')).toEqual(typed)
     })
-
-    it.each([
-      { msg: 'e em 4K?', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 0, expectedYear: 0 },
-      { msg: 'e em 4K?', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'e em 4K?', requestTitle: 'Ruptura', chosenTitle: 'Ruptura', originalTitle: 'Severance', aliases: [], savedUserYear: 2025, catalogYear: 2022, returnedYear: 0, expectedYear: 0 },
-      { msg: 'e em 4K?', requestTitle: 'Ruptura', chosenTitle: 'Ruptura', originalTitle: 'Severance', aliases: [], savedUserYear: 2025, catalogYear: 2022, returnedYear: 2025, expectedYear: 2025 },
-      { msg: 'e em 4K?', requestTitle: 'Ruptura', chosenTitle: 'Ruptura', originalTitle: 'Severance', aliases: [], savedUserYear: 2025, catalogYear: 2022, returnedYear: 2022, expectedYear: 2025 },
-      { msg: 'e em 4K?', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 0, catalogYear: 2021, returnedYear: 2021, expectedYear: 0 },
-      { msg: 'e em 4K?', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 0, catalogYear: 2021, returnedYear: 0, expectedYear: 0 },
-      { msg: 'procura só Duna, sem ano', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 0, expectedYear: 0 },
-      { msg: 'procura só Duna, sem ano', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'procure Dune sem o ano', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'procure Dune sem o ano', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 0, expectedYear: 0 },
-      { msg: 'qualquer ano', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'sem ano', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'sem o ano', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'without the year', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'any year', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'procura só Duna', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 0, expectedYear: 0 },
-      { msg: 'procura só Duna', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'Duna 2 em 4K?', requestTitle: 'Duna 2', chosenTitle: 'Duna: Parte Dois', originalTitle: 'Dune: Part Two', aliases: [], savedUserYear: 2024, catalogYear: 2024, returnedYear: 2024, expectedYear: 2024 },
-      { msg: 'Duna: Parte Dois em 4K?', requestTitle: 'Duna 2', chosenTitle: 'Duna: Parte Dois', originalTitle: 'Dune: Part Two', aliases: [], savedUserYear: 2024, catalogYear: 2024, returnedYear: 2024, expectedYear: 2024 },
-      { msg: 'Dune: Part Two em 4K?', requestTitle: 'Duna 2', chosenTitle: 'Duna: Parte Dois', originalTitle: 'Dune: Part Two', aliases: [], savedUserYear: 2024, catalogYear: 2024, returnedYear: 2024, expectedYear: 2024 },
-      { msg: 'Arrakis em 4K?', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: ['Arrakis'], savedUserYear: 2021, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'Ruptura em 4K?', requestTitle: 'Ruptura', chosenTitle: 'Ruptura', originalTitle: 'Severance', aliases: [], savedUserYear: 2025, catalogYear: 2022, returnedYear: 2025, expectedYear: 2025 },
-      { msg: 'Ruptura em 4K?', requestTitle: 'Ruptura', chosenTitle: 'Ruptura', originalTitle: 'Severance', aliases: [], savedUserYear: 2025, catalogYear: 2022, returnedYear: 2022, expectedYear: 2025 },
-      { msg: 'Ruptura 2022 em 4K?', requestTitle: 'Ruptura', chosenTitle: 'Ruptura', originalTitle: 'Severance', aliases: [], savedUserYear: 2025, catalogYear: 2022, returnedYear: 2022, expectedYear: 2022 },
-      { msg: 'Duna 2021 em 4K?', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'Duna 1984', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 1984, expectedYear: 1984 },
-      { msg: 'Duna 2021 sem ano', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'e em 4K?', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 1984, expectedYear: 1984 },
-      // "Search for what I typed" (chosen undefined, catalogYear 0)
-      { msg: 'e em 4K?', requestTitle: 'Duna', chosenTitle: undefined, originalTitle: undefined, aliases: [], savedUserYear: 2021, catalogYear: 0, returnedYear: 0, expectedYear: 0 },
-      { msg: 'e em 4K?', requestTitle: 'Duna', chosenTitle: undefined, originalTitle: undefined, aliases: [], savedUserYear: 2021, catalogYear: 0, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'procura só Duna, sem ano', requestTitle: 'Duna', chosenTitle: undefined, originalTitle: undefined, aliases: [], savedUserYear: 2021, catalogYear: 0, returnedYear: 0, expectedYear: 0 },
-      { msg: 'procura só Duna, sem ano', requestTitle: 'Duna', chosenTitle: undefined, originalTitle: undefined, aliases: [], savedUserYear: 2021, catalogYear: 0, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'procure Duna sem o ano', requestTitle: 'Duna', chosenTitle: undefined, originalTitle: undefined, aliases: [], savedUserYear: 2021, catalogYear: 0, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'Duna em 4K?', requestTitle: 'Duna', chosenTitle: undefined, originalTitle: undefined, aliases: [], savedUserYear: 2021, catalogYear: 0, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'Duna 1984 em 4K?', requestTitle: 'Duna', chosenTitle: undefined, originalTitle: undefined, aliases: [], savedUserYear: 2021, catalogYear: 0, returnedYear: 1984, expectedYear: 1984 },
-      { msg: 'tira o ano', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 0, expectedYear: 0 },
-      { msg: 'tenta sem 2021', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 0, expectedYear: 0 },
-      { msg: 'sem a data', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 0, expectedYear: 0 },
-      { msg: 'procura só pelo título', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 0, expectedYear: 0 },
-      { msg: 'tira o ano', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'remove o ano', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 0, expectedYear: 0 },
-      { msg: 'remove o ano', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'tenta de novo sem filtrar pelo ano', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 0, expectedYear: 0 },
-      { msg: 'tenta de novo sem filtrar pelo ano', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'sem filtro de ano', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 0, expectedYear: 0 },
-      { msg: 'sem filtro de ano', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'ignora esse ano', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 0, expectedYear: 0 },
-      { msg: 'ignora esse ano', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'pode ser de qualquer ano', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 0, expectedYear: 0 },
-      { msg: 'pode ser de qualquer ano', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'sem restringir o ano', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 0, expectedYear: 0 },
-      { msg: 'sem restringir o ano', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'drop the year', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 0, expectedYear: 0 },
-      { msg: 'drop the year', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'remove the year filter', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 0, expectedYear: 0 },
-      { msg: 'remove the year filter', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'e Duna do mesmo ano em 4K?', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'mantém o ano e procura Dune em 4K', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'não tira o ano, só quero 4K', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'e em 4K sem tirar o ano?', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'não é pra tirar o ano, só quero 4K', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'Dune in 4K, same year', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 2021, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-      { msg: 'e Duna do mesmo ano em 4K?', requestTitle: 'Duna', chosenTitle: 'Duna', originalTitle: 'Dune', aliases: [], savedUserYear: 0, catalogYear: 2021, returnedYear: 2021, expectedYear: 2021 },
-    ])(
-      'resolves year for "$msg" (saved=$savedUserYear, catalog=$catalogYear, returned=$returnedYear -> $expectedYear)',
-      ({ msg, requestTitle, chosenTitle, originalTitle, aliases, savedUserYear, catalogYear, returnedYear, expectedYear }) => {
-        const chosen = chosenTitle
-          ? makeMatch({ tmdbId: 1, title: chosenTitle, originalTitle: originalTitle ?? '', year: catalogYear, kind: 'movie' })
-          : undefined
-        const saved = makeSavedTurnContext(
-          { title: requestTitle, kind: 'movie' },
-          { chosen, candidates: chosen ? [chosen] : [], catalogUnchecked: false },
-          savedUserYear,
-        )!
-        const follow = makeIntent({
-          title: chosenTitle ?? requestTitle,
-          aliases: [...aliases],
-          year: returnedYear,
-          kind: 'movie',
-          resolution: '2160p',
-        })
-        const out = applySavedTurnQuery(follow, returnedYear, saved, msg)
-        expect(out.userYear).toBe(expectedYear)
-        expect(out.intent.year).toBe(expectedYear)
-      },
-    )
   })
 
   describe('nextCatalogSearchQuery', () => {

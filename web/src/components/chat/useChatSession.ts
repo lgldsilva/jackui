@@ -19,14 +19,12 @@ import {
   isNoticeAccepted,
   partitionByChosenMovieYear,
   pickExactCandidate,
-  resolveUserYear,
 } from '../../lib/chatPick'
 import {
   applySavedTurnQuery,
   canReuseTurnContext,
   executeSearchQueries,
   makeSavedTurnContext,
-  yearOriginFromContext,
   type SavedTurnContext,
 } from '../../lib/chatQueries'
 import { load, save } from '../../lib/storage'
@@ -180,10 +178,12 @@ export function useChatSession({
     })
   }, [refreshAuthConfig, replaceLoading])
 
-  const updatePreviousMemory = useCallback((intent: ChatIntent, keepSaved: boolean) => {
+  // The next message carries only a year the user gave, never the catalog's: the
+  // server would take it for a request and repeat it.
+  const updatePreviousMemory = useCallback((intent: ChatIntent, keepSaved: boolean, userYear: number) => {
     if (!isTrackableIntent(intent)) return
     turnMemoryRef.current = {
-      previous: toPreviousIntent(intent),
+      previous: { ...toPreviousIntent(intent), year: userYear },
       saved: keepSaved ? turnMemoryRef.current.saved : null,
     }
   }, [])
@@ -193,7 +193,7 @@ export function useChatSession({
     let previous = turnMemoryRef.current.previous
     if (resolved.chosen) {
       const identity = applyChosenTitle(intent, resolved.chosen).intent
-      if (isTrackableIntent(identity)) previous = toPreviousIntent(identity)
+      if (isTrackableIntent(identity)) previous = { ...toPreviousIntent(identity), year: userYear }
     }
     turnMemoryRef.current = { previous, saved }
   }, [])
@@ -300,7 +300,7 @@ export function useChatSession({
     ctx: RunContext,
     opts: ExecuteOpts = {},
   ) => {
-    updatePreviousMemory(intent, Boolean(opts.keepSaved))
+    updatePreviousMemory(intent, Boolean(opts.keepSaved), opts.userYear ?? intent.year)
     if (intent.action === 'library' || intent.action === 'search') {
       await runWithCatalog(intent, ctx, opts)
       return
@@ -327,21 +327,17 @@ export function useChatSession({
       const intent = await interpretChat(text, previous, ctx.controller.signal)
       if (!ctx.stillValid()) return
       const saved = turnMemoryRef.current.saved
-      const userYear = resolveUserYear(intent, yearOriginFromContext(saved), text)
       const reusable = (intent.action === 'library' || intent.action === 'search')
-        && canReuseTurnContext(intent, userYear, saved)
+        && canReuseTurnContext(intent, saved)
         ? saved.resolved
         : undefined
-      const reused = reusable && saved
-        ? applySavedTurnQuery(intent, userYear, saved, text)
-        : { intent, userYear }
-      if (reused.intent.action === 'library' || reused.intent.action === 'search') {
-        stage = reused.intent.action
-        retry = { retryIntent: reused.intent, retryUserYear: reused.userYear, retryResolved: reusable }
+      const request = reusable && saved ? applySavedTurnQuery(intent, saved, text) : intent
+      if (request.action === 'library' || request.action === 'search') {
+        stage = request.action
+        retry = { retryIntent: request, retryResolved: reusable }
       }
-      await executeIntent(reused.intent, ctx, {
+      await executeIntent(request, ctx, {
         resolved: reusable,
-        userYear: reused.userYear,
         keepSaved: Boolean(reusable),
         onResolved: (resolved) => { retry = { ...retry, retryResolved: resolved } },
       })

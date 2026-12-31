@@ -13,7 +13,7 @@ import {
   type IdentityDecision,
   type KnownMediaCategory,
 } from './chatIdentity'
-import { normalizeText, extractYears } from './chatMatch'
+import { normalizeText } from './chatMatch'
 import {
   RANK_SECTION_LIMIT,
   rankSearchResults,
@@ -117,40 +117,6 @@ export function applyChosenTitle(intent: ChatIntent, chosen: TmdbMatch): Applied
     },
     extraAliases,
   }
-}
-
-/** Tracks whether the year sent in previousRef came from the user or the catalog. */
-export type YearOrigin = {
-  readonly title: string
-  readonly originalTitle?: string
-  readonly kind: ChatIntent['kind']
-  readonly catalogYear: number
-  readonly source: 'user' | 'catalog'
-}
-
-export function makeYearOrigin(chosen: TmdbMatch, userYear: number): YearOrigin {
-  return {
-    title: chosen.title,
-    ...(chosen.originalTitle ? { originalTitle: chosen.originalTitle } : {}),
-    kind: chosen.kind,
-    catalogYear: chosen.year,
-    source: userYear > 0 ? 'user' : 'catalog',
-  }
-}
-
-/** Ignores a year echoed by the AI when it came from the catalog rather than the user.
- * A year explicitly written in the current user message is always preserved. */
-export function resolveUserYear(
-  intent: Pick<ChatIntent, 'title' | 'year' | 'kind'>,
-  origin: YearOrigin | null,
-  userMessage?: string,
-): number {
-  if (intent.year <= 0 || !origin || origin.source !== 'catalog') return intent.year
-  if (origin.catalogYear <= 0 || intent.year !== origin.catalogYear) return intent.year
-  if (userMessage && extractYears(userMessage).includes(intent.year)) return intent.year
-  if (!titleMatchesCandidate(intent.title, origin)) return intent.year
-  const kindMatches = intent.kind === 'unknown' || origin.kind === 'unknown' || intent.kind === origin.kind
-  return kindMatches ? 0 : intent.year
 }
 
 /** Applies a chosen catalog title for library lookup: keep the user's year except

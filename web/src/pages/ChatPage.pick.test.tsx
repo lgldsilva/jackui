@@ -20,7 +20,15 @@ const m = vi.hoisted(() => ({
   lastDownload: null as SearchResult | null,
 }))
 
-vi.mock('../api/chat', () => ({ interpretChat: (...a: unknown[]) => m.interpret(...a) }))
+// As the server does (statedYear), a year nobody gave is dropped from the answer,
+// so a model that repeats the catalog's year is covered too.
+vi.mock('../api/chat', () => ({
+  interpretChat: async (text: string, previous?: { year: number }, ...rest: unknown[]) => {
+    const answer = await m.interpret(text, previous, ...rest)
+    const stated = previous?.year === answer?.year || /\d\d|\bano|year|d[eé]cad/i.test(text)
+    return stated ? answer : { ...answer, year: 0 }
+  },
+}))
 vi.mock('../components/downloads/manager/filesApi', () => ({ fetchManagerFilesPage: (...a: unknown[]) => m.fetchPage(...a) }))
 vi.mock('../api/client', async () => {
   const actual = await vi.importActual<typeof import('../api/client')>('../api/client')
@@ -392,12 +400,12 @@ describe('ChatPage title picking (PR 3)', () => {
     send('e em 4K?')
     await waitFor(() => expect(m.interpret).toHaveBeenCalledTimes(2))
     expect(m.interpret.mock.calls[1][1]).toEqual({
-      action: 'library', title: 'Duna', year: 2021, kind: 'movie',
+      action: 'library', title: 'Duna', year: 0, kind: 'movie',
       season: 0, episode: 0, resolution: '', audio: '',
     })
   })
 
-  it('keeps the user year in library lookup for Ruptura 2025 while sending chosen 2022 identity in previousRef', async () => {
+  it('keeps the user year in library lookup for Ruptura 2025 and sends it, not the premiere year, in previousRef', async () => {
     const ruptura = match({ tmdbId: 95396, title: 'Ruptura', originalTitle: 'Severance', year: 2022, kind: 'tv' })
     m.interpret
       .mockResolvedValueOnce(intent({ action: 'library', title: 'Ruptura', year: 2025, kind: 'tv', season: 2, episode: 3 }))
@@ -442,7 +450,7 @@ describe('ChatPage title picking (PR 3)', () => {
     send('e em 4K?')
     await waitFor(() => expect(m.interpret).toHaveBeenCalledTimes(2))
     expect(m.interpret.mock.calls[1][1]).toEqual({
-      action: 'library', title: 'Ruptura', year: 2022, kind: 'tv',
+      action: 'library', title: 'Ruptura', year: 2025, kind: 'tv',
       season: 2, episode: 3, resolution: '', audio: '',
     })
   })
@@ -533,7 +541,7 @@ describe('ChatPage title picking (PR 3)', () => {
     send('e em 4K?')
     await waitFor(() => expect(m.interpret).toHaveBeenCalledTimes(2))
     expect(m.interpret.mock.calls[1][1]).toMatchObject({
-      action: 'library', title: 'Ruptura', year: 2022, kind: 'tv',
+      action: 'library', title: 'Ruptura', year: 0, kind: 'tv',
     })
   })
 
@@ -1047,7 +1055,7 @@ describe('ChatPage title picking (PR 3)', () => {
     send('e o episodio 4?')
     await waitFor(() => expect(m.interpret).toHaveBeenCalledTimes(2))
     expect(m.interpret.mock.calls[1][1]).toMatchObject({
-      action: 'library', title: 'Ruptura', year: 2022, kind: 'tv', season: 2, episode: 3,
+      action: 'library', title: 'Ruptura', year: 0, kind: 'tv', season: 2, episode: 3,
     })
     expect(await screen.findByText('Ruptura.S02E04.2025.mkv')).toBeInTheDocument()
   })
@@ -1741,7 +1749,7 @@ describe('ChatPage title picking (PR 3)', () => {
   it.each([
     'procura Fight Club de 99', "procura Fight Club '99", 'procura Fight Club de 5 anos atrás', 'procura Fight Club da mesma década',
     'procura Fight Club dos anos 90', 'procura Fight Club dos anos noventa', 'procura Fight Club 90s', "procura Fight Club 90's",
-    'procura Fight Club do ano passado', 'procura Fight Club from the nineties decade', 'procura Fight Club from 20 years ago',
+    'procura Fight Club do ano passado', "Find last year's Fight Club", 'Find last year’s Fight Club', 'procura Fight Club from the nineties decade', 'procura Fight Club from 20 years ago',
   ])('keeps a year written another way in the follow-up: %s', async (followUp) => {
     const film = match({ tmdbId: 550, title: 'Clube da Luta', originalTitle: 'Fight Club', year: 1999, kind: 'movie' })
     m.interpret
@@ -2030,11 +2038,11 @@ describe('ChatPage title picking (PR 3)', () => {
     expect(m.search.mock.calls[0][0]).toBe('Duna Parte Dois')
   })
 
-  it('keeps user year 2025 for Ruptura 2025 follow-ups when interpreter echoes catalog year 2022', async () => {
+  it('keeps user year 2025 for Ruptura 2025 follow-ups until another year is typed', async () => {
     const ruptura = match({ tmdbId: 95396, title: 'Ruptura', originalTitle: 'Severance', year: 2022, kind: 'tv' })
     m.interpret
       .mockResolvedValueOnce(intent({ action: 'search', title: 'Ruptura', year: 2025, kind: 'tv' }))
-      .mockResolvedValueOnce(intent({ action: 'search', title: 'Ruptura', year: 2022, kind: 'tv', resolution: '2160p' }))
+      .mockResolvedValueOnce(intent({ action: 'search', title: 'Ruptura', year: 2025, kind: 'tv', resolution: '2160p' }))
       .mockResolvedValueOnce(intent({ action: 'search', title: 'Ruptura', year: 2022, kind: 'tv', resolution: '2160p' }))
     m.tmdbTitles.mockResolvedValueOnce([ruptura])
     m.search.mockImplementation(async (query: string) => (
@@ -2084,7 +2092,7 @@ describe('ChatPage title picking (PR 3)', () => {
     const ruptura = match({ tmdbId: 95396, title: 'Ruptura', originalTitle: 'Severance', year: 2022, kind: 'tv' })
     m.interpret
       .mockResolvedValueOnce(intent({ action: 'library', title: 'Ruptura', year: 2025, kind: 'tv', season: 2, episode: 3 }))
-      .mockResolvedValueOnce(intent({ action: 'library', title: 'Ruptura', year: 2022, kind: 'tv', season: 2, episode: 3, resolution: '2160p' }))
+      .mockResolvedValueOnce(intent({ action: 'library', title: 'Ruptura', year: 2025, kind: 'tv', season: 2, episode: 3, resolution: '2160p' }))
     m.tmdbTitles.mockResolvedValueOnce([ruptura])
     m.fetchPage.mockResolvedValue({
       items: [file('r2025', 'Ruptura.S02E03.2025.2160p.mkv'), file('r2022', 'Ruptura.S02E03.2022.2160p.mkv')],
@@ -2319,7 +2327,7 @@ describe('ChatPage title picking (PR 3)', () => {
     m.search.mockClear()
     send('e em 4K?')
     await waitFor(() => expect(m.tmdbTitles).toHaveBeenCalledTimes(1))
-    expect(m.search.mock.calls[0][0]).toBe('Interestelar 2014')
+    expect(m.search.mock.calls[0][0]).toBe('Interestelar')
 
     // clear resets both previousRef and savedContextRef
     fireEvent.click(screen.getByRole('button', { name: /clear/i }))

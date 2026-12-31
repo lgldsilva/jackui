@@ -3,14 +3,12 @@ import type { SearchResult } from '../api/client'
 import type { TmdbMatch } from '../api/tmdb'
 import { buildSearchQuery, classifyChatError, effectiveSeason, isAbortError } from './chat'
 import { titleMatchesCandidate } from './chatIdentity'
-import { normalizeText, extractYears } from './chatMatch'
+import { normalizeText } from './chatMatch'
 import {
   isStrongLiveServe,
-  makeYearOrigin,
   meetsSearchRequest,
   rankWithChosenIdentity,
   toRankCandidates,
-  type YearOrigin,
 } from './chatPick'
 import type { RankedSearch } from './chatRank'
 
@@ -91,11 +89,6 @@ export function makeSavedTurnContext(
   }
 }
 
-export function yearOriginFromContext(saved: SavedTurnContext | null): YearOrigin | null {
-  if (!saved?.resolved.chosen) return null
-  return makeYearOrigin(saved.resolved.chosen, saved.userYear)
-}
-
 function isCompatibleYear(userYear: number, saved: SavedTurnContext): boolean {
   if (userYear <= 0) return true
   if (saved.userYear > 0 && userYear === saved.userYear) return true
@@ -103,8 +96,7 @@ function isCompatibleYear(userYear: number, saved: SavedTurnContext): boolean {
 }
 
 export function canReuseTurnContext(
-  intent: Pick<ChatIntent, 'title' | 'kind'>,
-  userYear: number,
+  intent: Pick<ChatIntent, 'title' | 'kind' | 'year'>,
   saved: SavedTurnContext | null,
 ): saved is SavedTurnContext {
   if (!saved) return false
@@ -113,25 +105,7 @@ export function canReuseTurnContext(
   if (!titleMatchesCandidate(intent.title, saved) && !sameRequest) return false
   const kindOk = intent.kind === 'unknown' || saved.kind === 'unknown' || intent.kind === saved.kind
   if (!kindOk) return false
-  return isCompatibleYear(userYear, saved)
-}
-
-// Years given without the four digits, as in statedYear (internal/ai).
-const RELATIVE_YEAR_RES = [
-  /\b(?:ano|year|decadas?|decades?|years ago)\b/,
-  /\banos (?:atras|\d0|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa)\b/,
-  /\b\d0 ?s\b/,
-]
-
-function hasRelativeYear(message: string): boolean {
-  const text = normalizeText(message)
-  return RELATIVE_YEAR_RES.some((re) => re.test(text))
-}
-
-function writesYear(message: string, year: number): boolean {
-  if (extractYears(message).includes(year)) return true
-  const short = String(year).slice(2)
-  return new RegExp(String.raw`(?:\b(?:de|do|from|of|anos)\s+['’]?|['’])${short}\b`, 'i').test(message)
+  return isCompatibleYear(intent.year, saved)
 }
 
 function mentionsNormalizedTitle(message: string | undefined, title: string): boolean {
@@ -141,36 +115,16 @@ function mentionsNormalizedTitle(message: string | undefined, title: string): bo
   return ` ${normalizeText(message)} `.includes(` ${target} `)
 }
 
-// The interpreter decides: it answers 0 when told to drop the year. A year it
-// only repeats is the one asked for before, not the catalog's own.
-function resolveReusedYear(
-  intentYear: number,
-  userYear: number,
-  saved: SavedTurnContext,
-  userMessage = '',
-): number {
-  if (intentYear <= 0) return 0
-  if (writesYear(userMessage, intentYear)) return intentYear
-  const repeated = intentYear === saved.userYear || intentYear === saved.catalogYear
-  if (!repeated) return userYear
-  return saved.userYear || (hasRelativeYear(userMessage) ? intentYear : 0)
-}
-
-/** Restores the original requestTitle and userYear for filter-only continuations,
- * while preserving a title or year explicitly typed in the current message. */
+/** Restores the original requestTitle for filter-only continuations, while
+ * preserving a title explicitly typed in the current message. The year needs no
+ * such care: the server only answers one the user gave (statedYear). */
 export function applySavedTurnQuery(
   intent: ChatIntent,
-  userYear: number,
   saved: SavedTurnContext,
   userMessage?: string,
-): { intent: ChatIntent; userYear: number } {
-  const nextYear = resolveReusedYear(intent.year, userYear, saved, userMessage)
+): ChatIntent {
   const keepTypedTitle = Boolean(saved.requestTitle) && mentionsNormalizedTitle(userMessage, intent.title)
-  const nextTitle = saved.requestTitle && !keepTypedTitle ? saved.requestTitle : intent.title
-  return {
-    intent: { ...intent, title: nextTitle, year: nextYear },
-    userYear: nextYear,
-  }
+  return saved.requestTitle && !keepTypedTitle ? { ...intent, title: saved.requestTitle } : intent
 }
 
 export function hasKnownHomonym(
