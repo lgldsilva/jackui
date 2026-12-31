@@ -1323,6 +1323,52 @@ describe('what one name proves is not lost beside another', () => {
     ]), 'Friends.S02E03.1080p')
   })
 
+  it('every way of naming a part, in every season form, is a part', () => {
+    const parts = [
+      'Part 1', 'Part.2', 'Part2', 'Part 2 of 2', 'Part.2.of.2', 'Parte 2 de 2', 'Part 2/2', 'Parte 1', 'Pt.1', 'Pt1', 'Part II', 'Part.II', 'Vol.II', 'Vol II', 'Volume Two', 'Parte Dois',
+      'Vol 1', 'Vol.2', 'Vol1', 'Volume 2', 'Disc 1', 'Disco 2', 'CD1', '1ª Parte', '2nd Part', 'Primeira Parte', 'Final Part', 'Segunda Metade',
+    ]
+    for (const season of ['S04', 'Season 4', '4ª Temporada', 'Temporada 4']) for (const part of parts) for (const shape of [`${season} ${part}`, `${season} - ${part}`, `${season} [${part}]`, `${season} ${part} COMPLETE`]) {
+      const name = `Stranger Things ${shape} 1080p NF WEB-DL`
+      const out = run({ about: '', intent: { title: 'Stranger Things', kind: 'tv', season: 4 }, first: '', releases: [
+        tv(name, 40, { size: 8 * GB }), tv('Stranger.Things.S04.COMPLETE.1080p.NF.WEB-DL', 50, { size: 16 * GB }),
+      ] })
+      expect(out.serve.map(r => r.title), name).toEqual(['Stranger.Things.S04.COMPLETE.1080p.NF.WEB-DL'])
+    }
+  })
+
+  it.each([
+    'Stranger.Things.S04.1080p.WEB-DL.PT-BR.5.1', 'Stranger Things S04 PT 5.1 1080p', 'Stranger Things S04 DVD9', 'Stranger Things S04 2 CDs', 'Stranger Things 4ª Temporada - 9 Episódios',
+    'Stranger Things Temporada 4 - 9 Episódios', 'Stranger.Things.S04.DVDRip.x264',
+  ])('is not taken for a part: %s', name => {
+    expect(run({ about: '', intent: { title: 'Stranger Things', kind: 'tv', season: 4 }, first: '', releases: [tv(name, 40)] }).serve).toHaveLength(1)
+  })
+
+  it('a dotted title excuses only itself, whatever the range', () => {
+    for (const title of ['9.1.1', '9-1-1', '9 1 1']) for (const range of ['[1-9]', '[01-09]', '[1]', '[9]', '1-9', '1 a 9', 'Part 1']) {
+      const name = `${title}.S02.${range}.1080p.WEB-DL`
+      const out = run({ about: '', intent: { title: '9-1-1', kind: 'tv', season: 2 }, first: '', releases: [
+        tv(name, 40, { size: 8 * GB }), tv('9-1-1.S02.COMPLETE.1080p.WEB-DL', 50, { size: 16 * GB }),
+      ] })
+      expect(out.serve.map(r => r.title), name).toEqual(['9-1-1.S02.COMPLETE.1080p.WEB-DL'])
+    }
+  })
+
+  it('the country counts in any brackets', () => {
+    for (const country of ['US', '[US]', '(US)', '{US}', '- US -', 'us']) for (const ep of ['S02E03', '[S02E03]', '(S02E03)', '- S02E03', '1080p S02E03']) {
+      const name = `The Office ${country} ${ep} WEB-DL`
+      allAre(firsts({ title: 'The Office', year: 2001, season: 2, episode: 3 }, [tv(name, 40), tv('The.Office.UK.2001.S02E03.WEB-DL', 5)]), 'The.Office.UK.2001.S02E03.WEB-DL')
+    }
+  })
+
+  it.each([
+    ['Stranger Things Volume 2 S04 1080p', 'Stranger.Things.S04.1080p.WEB-DL'], ['Stranger.Things.S04.Vol1.1080p', 'Stranger.Things.S04.COMPLETE.1080p'],
+  ])('a torrent one name calls a volume is never the season: %s', (part, other) => {
+    allAre(firsts({ title: 'Stranger Things', season: 4 }, [
+      tv(part, 40, { id: 'b', size: 8 * GB }), tv(other, 40, { id: 'b', size: 8 * GB }), tv('Stranger.Things.S04.COMPLETE.1080p.NF.WEB-DL', 50, { size: 16 * GB }),
+    ]), 'Stranger.Things.S04.COMPLETE.1080p.NF.WEB-DL')
+  })
+
   it.each([1, 2, 5])('the country of a remake counts in season %i', season => {
     const ep = `S0${season}E03`
     allAre(firsts({ title: 'The Office', year: 2001, season, episode: 3 }, [tv(`The.Office.US.${ep}.1080p`, 40), tv(`The.Office.UK.2001.${ep}.1080p`, 5)]), `The.Office.UK.2001.${ep}.1080p`)
