@@ -10,6 +10,8 @@ const m = vi.hoisted(() => ({
   fetchPage: vi.fn(),
   search: vi.fn(),
   tmdb: vi.fn(),
+  tmdbTitles: vi.fn(),
+  tmdbImdb: vi.fn(),
   refreshAuthConfig: vi.fn(() => Promise.resolve()),
   can: vi.fn((_key: string) => true),
   user: { id: 1, username: 'ana', role: 'user' as const, createdAt: '2026-01-01' },
@@ -33,6 +35,8 @@ vi.mock('../api/client', async () => {
 })
 vi.mock('../api/tmdb', () => ({
   tmdbMatch: (...a: unknown[]) => m.tmdb(...a),
+  tmdbTitles: (...a: unknown[]) => m.tmdbTitles(...a),
+  tmdbTitleImdbId: (...a: unknown[]) => m.tmdbImdb(...a),
 }))
 vi.mock('../auth/AuthContext', () => ({
   useAuth: () => ({
@@ -148,6 +152,8 @@ describe('ChatPage', () => {
     m.fetchPage.mockReset()
     m.search.mockReset()
     m.tmdb.mockReset()
+    m.tmdbTitles.mockReset().mockResolvedValue([])
+    m.tmdbImdb.mockReset().mockResolvedValue('')
     m.refreshAuthConfig.mockReset()
     m.can.mockReset().mockReturnValue(true)
     m.user = { id: 1, username: 'ana', role: 'user', createdAt: '2026-01-01' }
@@ -269,6 +275,7 @@ describe('ChatPage', () => {
       .mockResolvedValueOnce(intent({ action: 'suggest', suggestions: [{ title: 'Alien', year: 1979, kind: 'movie' }] }))
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValueOnce(intent({ action: 'search', title: 'Raro' }))
+    m.tmdbTitles.mockRejectedValue({ response: { status: 503 } })
     m.search
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
@@ -310,7 +317,9 @@ describe('ChatPage', () => {
       action: 'suggest',
       suggestions: [{ title: 'Blade Runner', year: 1982, kind: 'movie' }],
     }))
-    m.tmdb.mockResolvedValueOnce({ tmdbId: 78, title: 'Blade Runner', year: 1982, posterUrl: 'https://img/br.jpg', overview: '', voteAverage: 8, kind: 'movie' })
+    m.tmdbTitles.mockResolvedValueOnce([
+      { tmdbId: 78, title: 'Blade Runner', originalTitle: 'Blade Runner', year: 1982, posterUrl: 'https://img/br.jpg', overview: 'Replicants.', voteAverage: 8, kind: 'movie' },
+    ])
     m.fetchPage.mockResolvedValueOnce({ items: [], total: 0 })
 
     renderChat()
@@ -324,8 +333,8 @@ describe('ChatPage', () => {
     expect(await screen.findByText(/could not find/i)).toBeInTheDocument()
   })
 
-  it('hides Have it?/Download without downloads permission and skips TMDB without play permission', async () => {
-    m.can.mockImplementation((key: string) => key === 'search')
+  it('hides Have it?/Download without downloads permission and skips TMDB without search permission', async () => {
+    m.can.mockImplementation((key: string) => key === 'play')
     m.interpret
       .mockResolvedValueOnce(intent({ action: 'suggest', suggestions: [{ title: 'Alien', year: 1979, kind: 'movie' }] }))
       .mockResolvedValueOnce(intent({ action: 'search', title: 'Alien' }))
@@ -337,7 +346,7 @@ describe('ChatPage', () => {
     send('sugere sci-fi')
     expect(await screen.findByText('Alien')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /have it/i })).not.toBeInTheDocument()
-    expect(m.tmdb).not.toHaveBeenCalled()
+    expect(m.tmdbTitles).not.toHaveBeenCalled()
 
     send('procura Alien')
     expect(await screen.findByText('Alien.1979.1080p')).toBeInTheDocument()
@@ -414,21 +423,21 @@ describe('ChatPage', () => {
   })
 
   it('discards late TMDB poster after conversation clear without throwing', async () => {
-    const posterWait = deferred<{ tmdbId: number; title: string; year: number; posterUrl: string; overview: string; voteAverage: number; kind: 'movie' } | null>()
+    const posterWait = deferred<Array<{ tmdbId: number; title: string; year: number; posterUrl: string; overview: string; voteAverage: number; kind: 'movie' }>>()
     m.interpret.mockResolvedValueOnce(intent({
       action: 'suggest',
       suggestions: [{ title: 'Akira', year: 1988, kind: 'movie' }],
     }))
-    m.tmdb.mockReturnValueOnce(posterWait.promise)
+    m.tmdbTitles.mockReturnValueOnce(posterWait.promise)
 
     renderChat()
     await acceptNotice()
     send('sugere anime')
     expect(await screen.findByText('Akira')).toBeInTheDocument()
-    await waitFor(() => expect(m.tmdb).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(m.tmdbTitles).toHaveBeenCalledTimes(1))
 
     fireEvent.click(screen.getByRole('button', { name: /clear/i }))
-    await act(async () => { posterWait.resolve({ tmdbId: 149, title: 'Akira', year: 1988, posterUrl: 'https://img/akira.jpg', overview: '', voteAverage: 8, kind: 'movie' }) })
+    await act(async () => { posterWait.resolve([{ tmdbId: 149, title: 'Akira', year: 1988, posterUrl: 'https://img/akira.jpg', overview: '', voteAverage: 8, kind: 'movie' }]) })
     expect(screen.queryByText('Akira')).not.toBeInTheDocument()
   })
 
@@ -461,6 +470,7 @@ describe('ChatPage', () => {
         { title: 'Alien', year: 1979, kind: 'movie' },
       ],
     }))
+    m.tmdbTitles.mockRejectedValue({ response: { status: 503 } })
     m.search
       .mockImplementationOnce((_q: string, _c: string[], _s: string, _o: unknown, sig?: AbortSignal) => {
         firstSignal = sig
@@ -479,7 +489,7 @@ describe('ChatPage', () => {
 
     fireEvent.click(searchButtons[1])
     expect(firstSignal?.aborted).toBe(true)
-    expect(screen.getAllByText(/searching sources/i)).toHaveLength(1)
+    await waitFor(() => expect(screen.getAllByText(/searching sources/i)).toHaveLength(1))
 
     secondSearch.resolve([result({ title: 'Alien.1979.1080p' })])
     expect(await screen.findByText('Alien.1979.1080p')).toBeInTheDocument()
@@ -615,6 +625,7 @@ describe('ChatPage', () => {
   }))
 
   const suggestAndCheck = async (title: string, year: number) => {
+    m.tmdbTitles.mockRejectedValue({ response: { status: 503 } })
     m.interpret.mockResolvedValueOnce(intent({ action: 'suggest', suggestions: [{ title, year, kind: 'movie' }] }))
     renderChat()
     await acceptNotice()
@@ -650,9 +661,18 @@ describe('ChatPage', () => {
       action: 'suggest',
       suggestions: [{ title: 'Duna', year: 1984, kind: 'movie' }, { title: 'Duna', year: 2021, kind: 'movie' }],
     }))
-    m.tmdb.mockImplementation(async (q: string) => ({
-      tmdbId: 1, title: 'Duna', year: 0, posterUrl: `https://img/${q.replace(' ', '-')}.jpg`, overview: '', voteAverage: 8, kind: 'movie',
-    }))
+    m.tmdbTitles.mockImplementation(async (req: { query: string; year?: number }) => ([
+      {
+        tmdbId: req.year === 1984 ? 841 : 438631,
+        title: 'Duna',
+        originalTitle: 'Dune',
+        year: req.year ?? 0,
+        posterUrl: `https://img/${req.query}-${req.year}.jpg`,
+        overview: '',
+        voteAverage: 8,
+        kind: 'movie',
+      },
+    ]))
     renderChat()
     await acceptNotice()
     send('sugere')

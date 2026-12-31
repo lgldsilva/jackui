@@ -209,3 +209,31 @@ export async function searchSeries(name: string, signal: AbortSignal): Promise<T
   const { data } = await api.get<TmdbMatch[]>('/tmdb/search/tv', { params: { q: name }, signal })
   return data
 }
+
+export type TmdbTitlesRequest = {
+  query: string
+  year?: number
+  kind?: string
+}
+
+/** Catalog lookup for chat title picking. POST keeps the title out of URL logs.
+ * Sends kind only when movie or tv, and omits non-positive year. */
+export async function tmdbTitles(req: TmdbTitlesRequest, signal?: AbortSignal): Promise<TmdbMatch[]> {
+  const body: { query: string; year?: number; kind?: 'movie' | 'tv' } = {
+    query: req.query.trim(),
+  }
+  if (req.year && req.year > 0) body.year = req.year
+  if (req.kind === 'movie' || req.kind === 'tv') body.kind = req.kind
+  const { data } = await api.post<TmdbMatch[]>('/tmdb/titles', body, { signal })
+  return Array.isArray(data) ? data : []
+}
+
+/** IMDb id for one chosen catalog title; empty string when TMDB has none. */
+export async function tmdbTitleImdbId(
+  kind: 'movie' | 'tv',
+  id: number,
+  signal?: AbortSignal,
+): Promise<string> {
+  const { data } = await api.get<{ imdbId?: string }>(`/tmdb/titles/${kind}/${id}/imdb`, { signal })
+  return typeof data?.imdbId === 'string' ? data.imdbId : ''
+}

@@ -1,3 +1,4 @@
+import type { RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Send, Square } from 'lucide-react'
 import { MAX_CHAT_MESSAGE_LEN } from '../../lib/chat'
@@ -9,6 +10,7 @@ type ChatComposerProps = {
   readonly onStop: () => void
   readonly busy: boolean
   readonly disabled: boolean
+  readonly inputRef?: RefObject<HTMLInputElement>
 }
 
 export default function ChatComposer({
@@ -18,15 +20,31 @@ export default function ChatComposer({
   onStop,
   busy,
   disabled,
+  inputRef,
 }: ChatComposerProps) {
   const { t } = useTranslation()
   const trimmedLen = value.trim().length
   const canSend = !disabled && !busy && trimmedLen >= 1 && trimmedLen <= MAX_CHAT_MESSAGE_LEN
+  const buttonLabel = busy ? t('chat.composer.stop') : t('chat.composer.send')
+  const buttonInactive = !busy && !canSend
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     if (canSend) onSubmit()
   }
+
+  // One stable button keeps keyboard/TV focus when switching between Send and Stop.
+  const handleActionClick = () => {
+    if (busy) {
+      onStop()
+      return
+    }
+    if (canSend) onSubmit()
+  }
+
+  const buttonClass = busy
+    ? 'min-h-[44px] min-w-[44px] px-4 rounded-lg font-medium flex items-center justify-center gap-2 bg-red-600 text-white hover:bg-red-500 transition-colors'
+    : 'btn-primary min-h-[44px] min-w-[44px] flex items-center justify-center gap-2 aria-disabled:opacity-50 aria-disabled:cursor-not-allowed'
 
   return (
     <form
@@ -39,6 +57,7 @@ export default function ChatComposer({
             {t('chat.composer.label')}
           </label>
           <input
+            ref={inputRef}
             id="chat-message-input"
             type="text"
             value={value}
@@ -49,27 +68,20 @@ export default function ChatComposer({
             autoComplete="off"
             className="input-field min-h-[44px] flex-1 min-w-0 disabled:opacity-60"
           />
-          {busy ? (
-            <button
-              type="button"
-              onClick={onStop}
-              className="min-h-[44px] min-w-[44px] px-4 rounded-lg font-medium flex items-center justify-center gap-2 bg-red-600 text-white hover:bg-red-500 transition-colors"
-              aria-label={t('chat.composer.stop')}
-            >
+          <button
+            type="button"
+            onClick={handleActionClick}
+            aria-disabled={buttonInactive}
+            aria-label={buttonLabel}
+            className={buttonClass}
+          >
+            {busy ? (
               <Square className="w-4 h-4" aria-hidden />
-              <span className="hidden sm:inline">{t('chat.composer.stop')}</span>
-            </button>
-          ) : (
-            <button
-              type="submit"
-              disabled={!canSend}
-              className="btn-primary min-h-[44px] min-w-[44px] flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
-              aria-label={t('chat.composer.send')}
-            >
+            ) : (
               <Send className="w-4 h-4" aria-hidden />
-              <span className="hidden sm:inline">{t('chat.composer.send')}</span>
-            </button>
-          )}
+            )}
+            <span className="hidden sm:inline">{buttonLabel}</span>
+          </button>
         </div>
         {value.length >= MAX_CHAT_MESSAGE_LEN - 80 && (
           <p className="text-xs text-text-muted text-right">
