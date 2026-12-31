@@ -2522,6 +2522,7 @@
   },
   "login": {
     "invalid_code": "Código inválido, tente de novo.",
+    "too_many_attempts": "Muitas tentativas. Aguarde antes de entrar novamente.",
     "unavailable": "Login temporariamente indisponível. Tente novamente em instantes.",
     "login_failed": "Falha no login",
     "passkey_need_user": "Informe o usuário para entrar com passkey.",

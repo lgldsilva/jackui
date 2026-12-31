@@ -3,6 +3,7 @@ package transmissionrpc
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -69,6 +70,46 @@ func TestRPC_BasicAuthLockout(t *testing.T) {
 	}
 	if code := postBasic(t, router, "dave", "davepass1"); code != http.StatusConflict {
 		t.Fatalf("unrelated user should still handshake (409), got %d", code)
+	}
+}
+
+func TestRPC_AuthUnavailablePreservesSharedLockout(t *testing.T) {
+	// Closing before the first query simulates an outage without a live database.
+	pool, err := sql.Open("pgx", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := auth.New(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.Close(); err != nil {
+		t.Fatal(err)
+	}
+	shared := auth.NewLockout(2, time.Minute)
+	shared.Fail("carol")
+	h := NewHandler(nil, nil, store, "/data", "/data", "", nil)
+	h.SetLockout(shared)
+	router := gin.New()
+	h.RegisterRoutes(router)
+
+	req := httptest.NewRequest(http.MethodGet, "/transmission/rpc", nil)
+	req.SetBasicAuth("carol", "carolpass1")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get(headerTransmissionSessionID) != "" {
+		t.Errorf("want 503 without a session ID, got %d: %s", w.Code, w.Body)
+	}
+	var resp rpcResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || resp.Result != "authentication temporarily unavailable" {
+		t.Errorf("unexpected RPC error: %s", w.Body)
+	}
+	if locked, _ := shared.Locked("carol"); locked {
+		t.Fatal("store failure counted as a bad password")
+	}
+	shared.Fail("carol")
+	if locked, _ := shared.Locked("carol"); !locked {
+		t.Fatal("store failure cleared the previous attempt")
 	}
 }
 

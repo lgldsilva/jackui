@@ -2522,6 +2522,7 @@
   },
   "login": {
     "invalid_code": "Invalid code, try again.",
+    "too_many_attempts": "Too many attempts. Wait before signing in again.",
     "unavailable": "Sign-in is temporarily unavailable. Please try again shortly.",
     "login_failed": "Login failed",
     "passkey_need_user": "Enter your username to sign in with a passkey.",

@@ -138,11 +138,19 @@ describe('stale session bootstrap (no refresh-token recursion)', () => {
       localStorage.setItem('jackui:auth.access', JSON.stringify('expired'))
       localStorage.setItem('jackui:auth.refresh', JSON.stringify('legacy'))
       let recovered = false
-      mocks.setRoute(url => {
+      let issued = false
+      mocks.setRoute((url, config) => {
         if (url === '/auth/config') return { status: 200, data: { enabled: true } }
-        if (url === '/auth/refresh') return { status: refreshStatus, data: {} }
-        if (recovered) return { status: 200, data: { id: 1, username: 'ana', role: 'user' } }
-        return { status: meStatus, data: {} }
+        if (url === '/auth/refresh') {
+          if (!recovered) return { status: refreshStatus, data: {} }
+          issued = true
+          return { status: 200, data: { access: 'rotated' } }
+        }
+        if (url !== '/auth/me') return { status: 404, data: {} }
+        if (!recovered) return { status: meStatus, data: {} }
+        const headers = config.headers as { Authorization?: string }
+        if (!issued || headers.Authorization !== 'Bearer rotated') return { status: 401, data: {} }
+        return { status: 200, data: { id: 1, username: 'ana', role: 'user' } }
       })
       render(<AuthProvider><Probe /></AuthProvider>)
       await screen.findByRole('alert')
@@ -153,6 +161,11 @@ describe('stale session bootstrap (no refresh-token recursion)', () => {
       recovered = true
       fireEvent.click(screen.getByRole('button', { name: /try again/i }))
       expect(await screen.findByText('ana')).toBeInTheDocument()
+      expect(mocks.calls.get('/auth/refresh')).toBe(5)
+      expect(mocks.calls.get('/auth/me')).toBe(3)
+      expect(localStorage.getItem('jackui:auth.access')).toBe(JSON.stringify('rotated'))
+      expect(localStorage.getItem('jackui:auth.refresh')).toBeNull()
+      expect(mocks.calls.get('/auth/logout')).toBeUndefined()
     },
   )
 

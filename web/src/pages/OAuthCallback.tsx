@@ -117,7 +117,13 @@ export default function OAuthCallbackPage() {
       await loginWithOAuth(code, totp)
       nav(takeReturnPath('/'), { replace: true })
     } catch (err: any) {
-      setError(err?.response?.data?.error || t('login.invalid_code'))
+      const { status, data } = err?.response ?? {}
+      if (status === 429 || (status === 401 && !data?.mfaRequired)) {
+        setMfaStep(false)
+        setError(data?.error || t(status === 429 ? 'login.too_many_attempts' : 'login.oauth_error_state'))
+      } else {
+        setError(data?.error || t(status === 503 ? 'login.unavailable' : 'login.invalid_code'))
+      }
     } finally {
       setBusy(false)
     }
