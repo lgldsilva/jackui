@@ -102,3 +102,35 @@ func TestRedactingLogFormatterKeepsOriginalPath(t *testing.T) {
 		t.Fatalf("text access log should keep the original escaped path and redact the query: %s", line)
 	}
 }
+
+// Marking a request as private in the log would tell which files were played
+// privately, and by whom.
+func TestAccessLogsNeverMarkPrivatePlayback(t *testing.T) {
+	for in, want := range map[string]string{
+		"/api/stream/abc/0?token=SECRET&incognito=1":     "/api/stream/abc/0?token=REDACTED",
+		"/api/stream/abc/0?incognito=1":                  "/api/stream/abc/0",
+		"/api/stream/abc/0?a=1&%49ncognito=true&b=2":     "/api/stream/abc/0?a=1&b=2",
+		"/api/stream/abc/0?incognito":                    "/api/stream/abc/0",
+		"/api/stream/abc/0?a=1&incognito=1&incognito=on": "/api/stream/abc/0?a=1",
+	} {
+		if got := RedactURI(in); got != want {
+			t.Errorf("RedactURI(%q) = %q, want %q", in, got, want)
+		}
+	}
+	gin.SetMode(gin.TestMode)
+	var text, structured bytes.Buffer
+	r := gin.New()
+	r.Use(gin.LoggerWithConfig(gin.LoggerConfig{Formatter: RedactingLogFormatter, Output: &text}))
+	r.Use(SlogAccessLog(slog.New(slog.NewJSONHandler(&structured, nil)), nil), Incognito())
+	private := false
+	r.GET("/api/stream/:hash/:file", func(c *gin.Context) { private = IsIncognito(c) })
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/stream/abc/0?token=SECRET&incognito=1&x=1", nil))
+	if !private {
+		t.Error("the handler lost the private marker")
+	}
+	for name, out := range map[string]string{"text": text.String(), "json": structured.String()} {
+		if !strings.Contains(out, "/api/stream/abc/0?") || strings.Contains(strings.ToLower(out), "incognito") || strings.Contains(out, "SECRET") {
+			t.Errorf("%s log: %s", name, out)
+		}
+	}
+}

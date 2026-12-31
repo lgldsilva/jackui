@@ -109,7 +109,7 @@ type episodeMarker struct {
 }
 
 // Audio channels (DDP5.1, AAC2.0) are no episode number.
-var audioChannels = regexp.MustCompile(`(?i)(?:^|[^a-z])(?:ddpa?|dd\+?|e?ac-?3|aac|dts(?:-?(?:hd|ma|x))*|ma|truehd|atmos|l?pcm|flac|opus)[ ._-]*[1-9]\.[0-2](?:[^0-9]|$)`)
+var audioChannels = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:ddpa?|dd\+?|e?ac-?3|aac|dts(?:-?(?:hd|ma|x))*|ma|truehd|atmos|l?pcm|flac|opus)[ ._-]*[1-9]\.[0-2](?:[^0-9]|$)`)
 var standaloneNumber = regexp.MustCompile(`[0-9]+`)
 
 // maybeAbsolute reports whether one marker may count episodes across seasons

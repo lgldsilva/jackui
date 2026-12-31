@@ -236,6 +236,8 @@ func TestCheckOwnEpisodeNumberElsewhereNeverRejects(t *testing.T) {
 		{Video: "Anime.S02E01.mkv", FileName: "Anime 01v2.pt.srt", Release: "Anime.S01E13.WEBRip"},
 		{Video: "Serie.S01E02.mkv", FileName: "Serie.S01E01-02.x264.srt"},
 		{Video: "Serie.S01E02.mkv", Release: "Serie.S01E01-02.x265.WEB"},
+		{Video: "Serie.S01E02.mkv", FileName: "Serie.S01E01-02DDP5.1.pt.srt"},
+		{Video: "Anime - 13 (S02E01).mkv", FileName: "Anime.S02E13.pt.srt", Season: 2, Episode: 13},
 		{Video: "Anime - 13 (S02E01).mkv", FileName: "Anime.S01E13.pt.srt", Release: "Anime.S01E13.WEB-DL"},
 		{Video: "Anime - S02 - 01 (S01E13).mkv", FileName: "Anime.S02E01.pt.srt", Season: 2, Episode: 1},
 		{Video: "Anime.S02E01.mkv", FileName: "Anime.S02.1.pt.srt", Release: "Anime.S01E13"},
