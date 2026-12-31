@@ -428,7 +428,7 @@ describe('ChatPage title picking (PR 3)', () => {
     expect(screen.queryByText(/source searches only go to this mode's temporary history/i)).not.toBeInTheDocument()
   })
 
-  it('keeps first search results when the second originalTitle search fails', async () => {
+  it('keeps first search results and shows a discreet partial-search notice when the second originalTitle search fails', async () => {
     const ruptura = match({
       tmdbId: 95396, title: 'Ruptura', originalTitle: 'Severance', year: 2022, kind: 'tv',
     })
@@ -448,9 +448,113 @@ describe('ChatPage title picking (PR 3)', () => {
     send('procura Ruptura S02E03 1080p')
 
     expect(await screen.findByText('Ruptura.S02E03.720p')).toBeInTheDocument()
+    expect(screen.getByText(/partial search.*severance s02e03/i)).toBeInTheDocument()
     expect(screen.queryByText(/also searched for/i)).not.toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(m.search).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows a discreet partial-search notice when first search is empty and second originalTitle search fails', async () => {
+    const ruptura = match({
+      tmdbId: 95396, title: 'Ruptura', originalTitle: 'Severance', year: 2022, kind: 'tv',
+    })
+    m.interpret.mockResolvedValueOnce(intent({
+      action: 'search', title: 'Ruptura', year: 2022, kind: 'tv', season: 2, episode: 3,
+    }))
+    m.tmdbTitles.mockResolvedValueOnce([ruptura])
+    m.search
+      .mockResolvedValueOnce([])
+      .mockRejectedValueOnce({ response: { status: 503 } })
+
+    renderChat()
+    acceptNotice()
+    send('procura Ruptura S02E03')
+
+    expect(await screen.findByText(/partial search.*severance s02e03/i)).toBeInTheDocument()
+    expect(screen.queryByText(/also searched for/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(m.search).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the original suggestion year when clicking Have it? after catalog enrichment adds the premiere year', async () => {
+    const ruptura = match({
+      tmdbId: 95396, title: 'Ruptura', originalTitle: 'Severance', year: 2022, kind: 'tv',
+      overview: 'Work memories split.', posterUrl: 'https://img/ruptura.jpg',
+    })
+    m.interpret
+      .mockResolvedValueOnce(intent({
+        action: 'suggest',
+        suggestions: [{ title: 'Ruptura', year: 0, kind: 'unknown' }],
+      }))
+      .mockResolvedValueOnce(intent({ action: 'unknown' }))
+    m.tmdbTitles.mockResolvedValue([ruptura])
+    m.fetchPage.mockImplementation(async (params: { search: string }) => ({
+      items: params.search.includes('ruptura') ? [file('r1', 'Ruptura.S02E03.2025.mkv')] : [],
+      total: 1,
+    }))
+
+    renderChat()
+    acceptNotice()
+    send('sugere uma serie')
+
+    expect(await screen.findByText(/2022/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /have it\?/i }))
+
+    expect(await screen.findByRole('heading', { name: /found in manager for “ruptura” \(1\)/i })).toBeInTheDocument()
+    expect(screen.getByText('Ruptura.S02E03.2025.mkv')).toBeInTheDocument()
+    expect(screen.queryByText(/could not find “ruptura”/i)).not.toBeInTheDocument()
+
+    send('e em 4K?')
+    await waitFor(() => expect(m.interpret).toHaveBeenCalledTimes(2))
+    expect(m.interpret.mock.calls[1][1]).toMatchObject({
+      action: 'library', title: 'Ruptura', year: 2022, kind: 'tv',
+    })
+  })
+
+  it('demotes a TV episode file to maybe when the user picked the homonymous movie', async () => {
+    const watchmenMovie = match({
+      tmdbId: 13183, title: 'Watchmen', originalTitle: 'Watchmen', year: 2009, kind: 'movie',
+    })
+    const watchmenTv = match({
+      tmdbId: 79788, title: 'Watchmen', originalTitle: 'Watchmen', year: 2019, kind: 'tv',
+    })
+    m.interpret.mockResolvedValueOnce(intent({ action: 'library', title: 'Watchmen', year: 0, kind: 'unknown' }))
+    m.tmdbTitles.mockResolvedValueOnce([watchmenMovie, watchmenTv])
+    m.fetchPage.mockResolvedValueOnce({
+      items: [file('w1', 'Watchmen.S01E01.mkv')],
+      total: 1,
+    })
+
+    renderChat()
+    acceptNotice()
+    send('tenho Watchmen?')
+    fireEvent.click(await screen.findByRole('button', { name: /watchmen \(2009\), movie/i }))
+
+    expect(await screen.findByRole('heading', { name: /one of these may be “watchmen”/i })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /found in manager/i })).not.toBeInTheDocument()
+    expect(screen.getByText('Watchmen.S01E01.mkv')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^search sources$/i })).toBeInTheDocument()
+  })
+
+  it('demotes a yearless file to maybe when homonymous movies are known', async () => {
+    const d1984 = match({ tmdbId: 841, title: 'Duna', originalTitle: 'Dune', year: 1984, kind: 'movie' })
+    const d2021 = match({ tmdbId: 438631, title: 'Duna', originalTitle: 'Dune', year: 2021, kind: 'movie' })
+    m.interpret.mockResolvedValueOnce(intent({ action: 'library', title: 'Duna', year: 0, kind: 'movie' }))
+    m.tmdbTitles.mockResolvedValueOnce([d1984, d2021])
+    m.fetchPage.mockImplementation(async (params: { search: string }) => ({
+      items: params.search.includes('dune') ? [file('d1', 'Dune.mkv')] : [],
+      total: 1,
+    }))
+
+    renderChat()
+    acceptNotice()
+    send('tenho Duna?')
+    fireEvent.click(await screen.findByRole('button', { name: /duna \(2021\), movie/i }))
+
+    expect(await screen.findByRole('heading', { name: /one of these may be “duna”/i })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /found in manager/i })).not.toBeInTheDocument()
+    expect(screen.getByText('Dune.mkv')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^search sources$/i })).toBeInTheDocument()
   })
 
   it('flags homonymous series with different localized titles via originalTitle including yearless releases', async () => {

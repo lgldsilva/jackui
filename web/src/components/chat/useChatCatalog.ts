@@ -239,6 +239,7 @@ export function useChatCatalog({
                 ...t,
                 suggestions: out.suggestions,
                 suggestionKeys: out.keys,
+                originYears: out.originYears,
                 posters: out.matches,
                 catalogUnchecked: out.unchecked,
                 catalogFilteredEmpty: out.filteredEmpty,

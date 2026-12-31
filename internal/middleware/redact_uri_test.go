@@ -36,6 +36,8 @@ func TestRedactURI(t *testing.T) {
 		{"credential nested in another value", `/x?note=a"apikey=SECRET`, `/x?note=a"apikey=REDACTED`},
 		{"manager search masked", "/api/downloads/manager/files?limit=200&search=ruptura", "/api/downloads/manager/files?limit=200&search=REDACTED"},
 		{"upper and encoded search masked", "/api/downloads/manager/files?SEARCH=ruptura&%73earch=severance", "/api/downloads/manager/files?SEARCH=REDACTED&%73earch=REDACTED"},
+		{"manager cursor masked", "/api/downloads/manager/files?limit=200&cursor=eyJrIjoibG9jYWwiLCJuIjoicnVwdHVyYS5zMDJlMDMuMjAyNS5ta3YiLCJpIjoiMSJ9&search=ruptura", "/api/downloads/manager/files?limit=200&cursor=REDACTED&search=REDACTED"},
+		{"upper and encoded cursor masked", "/api/downloads/manager/files?CURSOR=abc&%63ursor=def", "/api/downloads/manager/files?CURSOR=REDACTED&%63ursor=REDACTED"},
 		{"free-text lookup params masked", "/api/lyrics?title=Time&artist=Pink+Floyd&album=DSOTM&duration=413", "/api/lyrics?title=REDACTED&artist=REDACTED&album=REDACTED&duration=413"},
 	}
 	for _, c := range cases {
@@ -170,6 +172,55 @@ func TestAccessLogsRedactManagerFilesSearch(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAccessLogsRedactManagerFilesCursor(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	// Base64URL JSON matching managerCursorKey: {"k":"local","n":"ruptura.s02e03.2025.mkv","i":"id-1"}
+	cursor := "eyJrIjoibG9jYWwiLCJuIjoicnVwdHVyYS5zMDJlMDMuMjAyNS5ta3YiLCJpIjoiaWQtMSJ9"
+	target := "/api/downloads/manager/files?limit=200&cursor=" + cursor + "&search=ruptura"
+	want := "/api/downloads/manager/files?limit=200&cursor=REDACTED&search=REDACTED"
+	t.Run("json_second_page", func(t *testing.T) {
+		var buf bytes.Buffer
+		var gotCursor, gotSearch string
+		r := gin.New()
+		r.Use(SlogAccessLog(slog.New(slog.NewJSONHandler(&buf, nil)), nil))
+		r.GET("/api/downloads/manager/files", func(c *gin.Context) {
+			gotCursor = c.Query("cursor")
+			gotSearch = c.Query("search")
+			c.Status(http.StatusOK)
+		})
+		r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, target, nil))
+		if gotCursor != cursor || gotSearch != "ruptura" {
+			t.Fatalf("handler query mutated: cursor=%q search=%q", gotCursor, gotSearch)
+		}
+		recs := jsonRecords(t, &buf)
+		if len(recs) != 1 || recs[0]["path"] != want {
+			t.Fatalf("JSON access log leaked manager cursor: %v", recs)
+		}
+		if strings.Contains(buf.String(), cursor) || strings.Contains(buf.String(), "ruptura") {
+			t.Fatalf("JSON access log contains sensitive value: %s", buf.String())
+		}
+	})
+	t.Run("text_second_page", func(t *testing.T) {
+		var buf bytes.Buffer
+		var gotCursor, gotSearch string
+		r := gin.New()
+		r.Use(gin.LoggerWithConfig(gin.LoggerConfig{Formatter: RedactingLogFormatter, Output: &buf}))
+		r.GET("/api/downloads/manager/files", func(c *gin.Context) {
+			gotCursor = c.Query("cursor")
+			gotSearch = c.Query("search")
+			c.Status(http.StatusOK)
+		})
+		r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, target, nil))
+		if gotCursor != cursor || gotSearch != "ruptura" {
+			t.Fatalf("handler query mutated: cursor=%q search=%q", gotCursor, gotSearch)
+		}
+		line := buf.String()
+		if !strings.Contains(line, want) || strings.Contains(line, cursor) || strings.Contains(line, "ruptura") {
+			t.Fatalf("text access log leaked manager cursor: %s", line)
+		}
+	})
 }
 
 func TestAccessLogsRedactFreeTextLookupParams(t *testing.T) {

@@ -265,6 +265,23 @@ describe('chatPick', () => {
     const out = await enrichSuggestions(list, fetchTitles, undefined, ['turn9:0', 'turn9:1'])
     expect(out.suggestions).toEqual([{ title: 'Alien', year: 1979, kind: 'movie' }])
     expect(out.keys).toEqual(['turn9:1'])
+    expect(out.originYears).toEqual({ 'turn9:1': 0 })
+  })
+
+  it('keeps AI-provided suggestion year separate from catalog-added year', async () => {
+    const list: ChatSuggestion[] = [
+      { title: 'Ruptura', year: 0, kind: 'tv' },
+      { title: 'Duna', year: 1984, kind: 'movie' },
+    ]
+    const ruptura = makeMatch({ tmdbId: 95396, title: 'Ruptura', originalTitle: 'Severance', year: 2022, kind: 'tv' })
+    const d1984 = makeMatch({ tmdbId: 841, title: 'Duna', originalTitle: 'Dune', year: 1984, kind: 'movie' })
+    const fetchTitles = vi.fn(async (req: { query: string }) => (req.query === 'Ruptura' ? [ruptura] : [d1984]))
+    const out = await enrichSuggestions(list, fetchTitles, undefined, ['t1:0', 't1:1'])
+    expect(out.suggestions).toEqual([
+      { title: 'Ruptura', year: 2022, kind: 'tv' },
+      { title: 'Duna', year: 1984, kind: 'movie' },
+    ])
+    expect(out.originYears).toEqual({ 't1:0': 0, 't1:1': 1984 })
   })
 
   it('demotes wrong-year movie files to maybe while keeping yearless movies and series episodes', () => {
@@ -370,5 +387,95 @@ describe('chatPick', () => {
       { title: 'Escritorio Britanico', originalTitle: 'The Office', year: 2001, kind: 'tv' },
       { title: 'Duna', year: 2021, kind: 'movie' },
     ])
+  })
+
+  describe('partitionByChosenMovieYear decision matrix (choice × filename)', () => {
+    const duna2021 = makeMatch({ tmdbId: 438631, title: 'Duna', originalTitle: 'Dune', year: 2021, kind: 'movie' })
+    const duna1984 = makeMatch({ tmdbId: 841, title: 'Duna', originalTitle: 'Dune', year: 1984, kind: 'movie' })
+    const ruptura2022 = makeMatch({ tmdbId: 95396, title: 'Ruptura', originalTitle: 'Severance', year: 2022, kind: 'tv' })
+    const officeUk = makeMatch({ tmdbId: 2996, title: 'The Office', originalTitle: 'The Office', year: 2001, kind: 'tv' })
+    const officeUs = makeMatch({ tmdbId: 2316, title: 'The Office', originalTitle: 'The Office', year: 2005, kind: 'tv' })
+    const watchmenMovie = makeMatch({ tmdbId: 13183, title: 'Watchmen', originalTitle: 'Watchmen', year: 2009, kind: 'movie' })
+    const watchmenTv = makeMatch({ tmdbId: 79788, title: 'Watchmen', originalTitle: 'Watchmen', year: 2019, kind: 'tv' })
+    const starWarsEp4 = makeMatch({ tmdbId: 11, title: 'Star Wars: Episode 4', originalTitle: 'Star Wars: Episode 4', year: 1977, kind: 'movie' })
+    const fooTv2009 = makeMatch({ tmdbId: 100, title: 'Foo', originalTitle: 'Foo', year: 2009, kind: 'tv' })
+    const fooMovie2015 = makeMatch({ tmdbId: 101, title: 'Foo', originalTitle: 'Foo', year: 2015, kind: 'movie' })
+
+    const movieNoHom = { title: 'Duna', aliases: ['Dune'], chosen: duna2021, candidates: [duna2021] }
+    const movieWithHom = { title: 'Duna', aliases: ['Dune'], chosen: duna2021, candidates: [duna1984, duna2021] }
+    const seriesNoHom = { title: 'Ruptura', aliases: ['Severance'], chosen: ruptura2022, candidates: [ruptura2022] }
+    const seriesWithHom = { title: 'The Office', aliases: [], chosen: officeUs, candidates: [officeUk, officeUs] }
+
+    const matrix: ReadonlyArray<readonly [string, { title: string; aliases: string[]; chosen: TmdbMatch; candidates: TmdbMatch[] }, string, 'yes' | 'maybe']> = [
+      // Filme sem homônimas conhecidas
+      ['movie without homonyms | no year', movieNoHom, 'Dune.mkv', 'yes'],
+      ['movie without homonyms | choice year', movieNoHom, 'Dune.2021.mkv', 'yes'],
+      ['movie without homonyms | previous year', movieNoHom, 'Dune.2020.mkv', 'maybe'],
+      ['movie without homonyms | next year', movieNoHom, 'Dune.2022.mkv', 'maybe'],
+      ['movie without homonyms | different year', movieNoHom, 'Dune.1984.mkv', 'maybe'],
+      ['movie without homonyms | SxxEyy without year', movieNoHom, 'Dune.S01E01.mkv', 'maybe'],
+      ['movie without homonyms | SxxEyy with choice year', movieNoHom, 'Dune.2021.S01E01.mkv', 'maybe'],
+
+      // Filme com homônimas conhecidas
+      ['movie with homonyms | no year', movieWithHom, 'Dune.mkv', 'maybe'],
+      ['movie with homonyms | choice year', movieWithHom, 'Dune.2021.mkv', 'yes'],
+      ['movie with homonyms | previous year', movieWithHom, 'Dune.2020.mkv', 'maybe'],
+      ['movie with homonyms | next year', movieWithHom, 'Dune.2022.mkv', 'maybe'],
+      ['movie with homonyms | other homonym year', movieWithHom, 'Dune.1984.mkv', 'maybe'],
+      ['movie with homonyms | SxxEyy without year', movieWithHom, 'Dune.S01E01.mkv', 'maybe'],
+      ['movie with homonyms | SxxEyy with choice year', movieWithHom, 'Dune.2021.S01E01.mkv', 'maybe'],
+
+      // Série sem homônimas conhecidas
+      ['series without homonyms | no year', seriesNoHom, 'Ruptura.mkv', 'yes'],
+      ['series without homonyms | choice year', seriesNoHom, 'Ruptura.2022.mkv', 'yes'],
+      ['series without homonyms | previous year', seriesNoHom, 'Ruptura.2021.mkv', 'maybe'],
+      ['series without homonyms | next year', seriesNoHom, 'Ruptura.2025.mkv', 'yes'],
+      ['series without homonyms | earlier year', seriesNoHom, 'Ruptura.2019.mkv', 'maybe'],
+      ['series without homonyms | SxxEyy without year', seriesNoHom, 'Ruptura.S02E03.mkv', 'yes'],
+      ['series without homonyms | SxxEyy with next year', seriesNoHom, 'Ruptura.S02E03.2025.mkv', 'yes'],
+
+      // Série com homônimas conhecidas
+      ['series with homonyms | no year', seriesWithHom, 'The.Office.mkv', 'maybe'],
+      ['series with homonyms | choice year', seriesWithHom, 'The.Office.2005.mkv', 'yes'],
+      ['series with homonyms | previous year', seriesWithHom, 'The.Office.2004.mkv', 'maybe'],
+      ['series with homonyms | next year', seriesWithHom, 'The.Office.2006.mkv', 'yes'],
+      ['series with homonyms | other homonym year', seriesWithHom, 'The.Office.2001.mkv', 'maybe'],
+      ['series with homonyms | SxxEyy without year', seriesWithHom, 'The.Office.S01E01.mkv', 'maybe'],
+      ['series with homonyms | SxxEyy with choice year', seriesWithHom, 'The.Office.2005.S01E01.mkv', 'yes'],
+      ['series with homonyms | SxxEyy with next year', seriesWithHom, 'The.Office.2006.S02E01.mkv', 'yes'],
+      ['series with homonyms | SxxEyy with other homonym year', seriesWithHom, 'The.Office.2001.S01E01.mkv', 'maybe'],
+
+      // Outros marcadores inequívocos de série e homônima filme+série
+      ['movie vs 1x01', { title: 'Watchmen', aliases: [], chosen: watchmenMovie, candidates: [watchmenMovie, watchmenTv] }, 'Watchmen.1x01.mkv', 'maybe'],
+      ['movie vs S01', { title: 'Watchmen', aliases: [], chosen: watchmenMovie, candidates: [watchmenMovie, watchmenTv] }, 'Watchmen.S01.mkv', 'maybe'],
+      ['movie vs EP01', { title: 'Watchmen', aliases: [], chosen: watchmenMovie, candidates: [watchmenMovie, watchmenTv] }, 'Watchmen.EP01.mkv', 'maybe'],
+      ['movie vs S01E01', { title: 'Watchmen', aliases: [], chosen: watchmenMovie, candidates: [watchmenMovie, watchmenTv] }, 'Watchmen.S01E01.mkv', 'maybe'],
+      ['movie with tv homonym | no year no markers', { title: 'Watchmen', aliases: [], chosen: watchmenMovie, candidates: [watchmenMovie, watchmenTv] }, 'Watchmen.mkv', 'maybe'],
+      ['movie with tv homonym | choice year', { title: 'Watchmen', aliases: [], chosen: watchmenMovie, candidates: [watchmenMovie, watchmenTv] }, 'Watchmen.2009.mkv', 'yes'],
+      ['movie with Episode N in own title', { title: 'Star Wars: Episode 4', aliases: [], chosen: starWarsEp4, candidates: [starWarsEp4] }, 'Star.Wars.Episode.4.1977.mkv', 'yes'],
+      ['series with later movie homonym | SxxEyy with movie year', { title: 'Foo', aliases: [], chosen: fooTv2009, candidates: [fooTv2009, fooMovie2015] }, 'Foo.S07E01.2015.mkv', 'yes'],
+      ['series with movie homonym | no year no markers', { title: 'Foo', aliases: [], chosen: fooTv2009, candidates: [fooTv2009, fooMovie2015] }, 'Foo.mkv', 'maybe'],
+      ['series with movie homonym | SxxEyy no year', { title: 'Foo', aliases: [], chosen: fooTv2009, candidates: [fooTv2009, fooMovie2015] }, 'Foo.S01E01.mkv', 'yes'],
+    ]
+
+    it.each(matrix.map(([label, cfg, filename, expected]) => ({ label, cfg, filename, expected })))(
+      '$label: $filename -> $expected',
+      ({ cfg, filename, expected }) => {
+        const out = partitionByChosenMovieYear(
+          [{ name: filename }],
+          [],
+          makeIntent({ action: 'library', title: cfg.title, aliases: cfg.aliases, year: 0, kind: cfg.chosen.kind }),
+          cfg.chosen,
+          cfg.candidates,
+        )
+        if (expected === 'yes') {
+          expect(out.items.map((x) => x.name)).toEqual([filename])
+          expect(out.maybe).toEqual([])
+        } else {
+          expect(out.items).toEqual([])
+          expect(out.maybe.map((x) => x.name)).toEqual([filename])
+        }
+      },
+    )
   })
 })

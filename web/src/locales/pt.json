@@ -3177,6 +3177,7 @@
       "heading": "Resultados para “{{query}}”",
       "empty": "Nenhum resultado encontrado nas fontes para “{{query}}”. Tente outro título ou abra a busca completa.",
       "alsoSearched": "Também buscamos por “{{query}}”.",
+      "secondFailed": "Busca parcial: não foi possível buscar também por “{{query}}” agora.",
       "fullSearch": "Buscar na página completa",
       "noneMatched": "Nada aqui parece ser o que você pediu.",
       "section": {

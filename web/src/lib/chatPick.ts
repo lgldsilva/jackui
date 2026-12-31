@@ -2,6 +2,7 @@ import type { ChatIntent, ChatSuggestion } from '../api/chat'
 import type { SearchResult } from '../api/client'
 import type { TmdbMatch, TmdbTitlesRequest } from '../api/tmdb'
 import { buildSearchQuery, isAbortError } from './chat'
+import { extractSeasonEpisodes, extractSeasons, loneEpisodes } from './chatEpisodes'
 import { extractYears, normalizeText, phraseMatches } from './chatMatch'
 import {
   RANK_SECTION_LIMIT,
@@ -21,6 +22,7 @@ export const MAX_SUGGESTIONS = 6
 export const SUGGEST_CONCURRENCY = 2
 
 const IMDB_ID_RE = /^tt\d{5,12}$/
+const TITLE_EP_WORD_RE = /\b(?:epis[oó]dio|episode|ep\.?)\s*(\d{1,3})\b/gi
 const THEATER_SOURCES: ReadonlySet<string> = new Set(['cam', 'ts'])
 const PREFERRED_RESOLUTIONS: readonly string[] = ['1080p', '2160p', '720p']
 
@@ -129,22 +131,59 @@ export function applyChosenLibraryTitle(intent: ChatIntent, chosen: TmdbMatch): 
   }
 }
 
+function titleEpisodeNumbers(phrases: readonly string[]): Set<number> {
+  const nums = new Set<number>()
+  for (const phrase of phrases) {
+    TITLE_EP_WORD_RE.lastIndex = 0
+    let match: RegExpExecArray | null
+    while ((match = TITLE_EP_WORD_RE.exec(phrase)) !== null) {
+      nums.add(Number(match[1]))
+    }
+  }
+  return nums
+}
+
+function hasSeriesMarkers(name: string, phrases: readonly string[]): boolean {
+  if (extractSeasonEpisodes(name).length > 0) return true
+  if (extractSeasons(name).sure.size > 0) return true
+  const lone = loneEpisodes(name)
+  if (!lone || lone.sure.length === 0) return false
+  const allowed = titleEpisodeNumbers(phrases)
+  return lone.sure.some((n) => !allowed.has(n))
+}
+
 function matchesChosenMovieYear(
   name: string,
   chosenYear: number,
   phrases: readonly string[],
+  hasHomonym: boolean,
 ): boolean {
+  if (hasSeriesMarkers(name, phrases)) return false
   const matched = phrases.filter((p) => phraseMatches(p, name))
   const pool = matched.length > 0 ? matched : phrases
   return pool.some((p) => {
     const years = extractYears(name, extractYears(p))
-    return years.length === 0 || years.includes(chosenYear)
+    if (years.length === 0) return !hasHomonym
+    return years.includes(chosenYear)
   })
 }
 
 function sameTitleCandidate(candidate: TmdbMatch, chosen: TmdbMatch, phrases: readonly string[]): boolean {
   const known = new Set([chosen.title, chosen.originalTitle ?? '', ...phrases].map(normalizeText).filter(Boolean))
   return [candidate.title, candidate.originalTitle ?? ''].map(normalizeText).some((n) => n !== '' && known.has(n))
+}
+
+function hasOtherHomonym(
+  chosen: TmdbMatch,
+  phrases: readonly string[],
+  candidates: readonly TmdbMatch[],
+  kind?: TmdbMatch['kind'],
+): boolean {
+  return candidates.some((c) => (
+    c.tmdbId !== chosen.tmdbId
+    && (!kind || c.kind === kind)
+    && sameTitleCandidate(c, chosen, phrases)
+  ))
 }
 
 function otherSeriesPremieres(
@@ -168,19 +207,24 @@ function matchesChosenSeriesYear(
   chosenYear: number,
   phrases: readonly string[],
   otherPremieres: readonly number[],
+  hasMovieHomonym: boolean,
 ): boolean {
   const matched = phrases.filter((p) => phraseMatches(p, name))
   const pool = matched.length > 0 ? matched : phrases
   return pool.some((p) => {
     const years = extractYears(name, extractYears(p))
-    if (years.length === 0) return otherPremieres.length === 0
+    if (years.length === 0) {
+      if (otherPremieres.length > 0) return false
+      return !hasMovieHomonym || hasSeriesMarkers(name, phrases)
+    }
     return !years.some((y) => y < chosenYear || otherPremieres.includes(y))
   })
 }
 
-/** Demote library files whose filename contradicts the chosen release to "maybe":
- * for movies, any different year; for series, any year before the chosen premiere,
- * any other known homonym's premiere year, or no year when homonyms are known. */
+/** Demote library files whose filename contradicts or leaves ambiguous the chosen release:
+ * for movies, series markers, any different year, or no year when homonyms are known;
+ * for series, any year before the chosen premiere, any other known homonym's premiere year,
+ * or no year when homonyms are known without series markers. */
 export function partitionByChosenMovieYear<T extends { readonly name: string }>(
   items: readonly T[],
   maybe: readonly T[],
@@ -193,10 +237,12 @@ export function partitionByChosenMovieYear<T extends { readonly name: string }>(
   }
   const phrases = [intent.title, ...intent.aliases]
   const otherPremieres = chosen.kind === 'tv' ? otherSeriesPremieres(chosen, phrases, candidates) : []
+  const movieHomonymForSeries = chosen.kind === 'tv' && hasOtherHomonym(chosen, phrases, candidates, 'movie')
+  const anyHomonymForMovie = chosen.kind === 'movie' && hasOtherHomonym(chosen, phrases, candidates)
   const fits = (name: string) => (
     chosen.kind === 'tv'
-      ? matchesChosenSeriesYear(name, chosen.year, phrases, otherPremieres)
-      : matchesChosenMovieYear(name, chosen.year, phrases)
+      ? matchesChosenSeriesYear(name, chosen.year, phrases, otherPremieres, movieHomonymForSeries)
+      : matchesChosenMovieYear(name, chosen.year, phrases, anyHomonymForMovie)
   )
   const confirmed: T[] = []
   const demoted: T[] = []
@@ -342,6 +388,7 @@ export async function mapWithConcurrency<T, R>(
 export type EnrichedSuggestions = {
   readonly suggestions: ChatSuggestion[]
   readonly keys: string[]
+  readonly originYears: Record<string, number>
   readonly matches: Record<string, TmdbMatch | null>
   readonly unchecked: boolean
   readonly filteredEmpty: boolean
@@ -391,14 +438,17 @@ export async function enrichSuggestions(
   })
   const suggestions: ChatSuggestion[] = []
   const keys: string[] = []
+  const originYears: Record<string, number> = {}
   const matches: Record<string, TmdbMatch | null> = {}
   let unchecked = false
   outcomes.forEach((out, idx) => {
     if (out.state === 'missing') return
+    const key = keysIn[idx]
     suggestions.push(out.suggestion)
-    keys.push(keysIn[idx])
+    keys.push(key)
+    originYears[key] = list[idx].year
     if (out.state === 'ok') matches[suggestionKey(out.suggestion)] = out.match
     if (out.state === 'error') unchecked = true
   })
-  return { suggestions, keys, matches, unchecked, filteredEmpty: list.length > 0 && suggestions.length === 0 }
+  return { suggestions, keys, originYears, matches, unchecked, filteredEmpty: list.length > 0 && suggestions.length === 0 }
 }

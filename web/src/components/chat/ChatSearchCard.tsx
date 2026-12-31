@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { Download, ExternalLink } from 'lucide-react'
+import { AlertTriangle, Download, ExternalLink } from 'lucide-react'
 import type { ChatIntent } from '../../api/chat'
 import type { SearchResult } from '../../api/client'
 import { formatBytes } from '../../lib/format'
@@ -13,6 +13,7 @@ type ChatSearchCardProps = {
   readonly query: string
   readonly ranked: RankedSearch
   readonly canDownload: boolean
+  readonly secondQueryFailed?: string
   readonly onDownload: (result: SearchResult) => void
 }
 
@@ -59,13 +60,26 @@ function filterSummary(intent: ChatIntent, t: (k: string) => string): string[] {
   return tags
 }
 
-export default function ChatSearchCard({ intent, query, ranked, canDownload, onDownload }: ChatSearchCardProps) {
+export default function ChatSearchCard({
+  intent,
+  query,
+  ranked,
+  canDownload,
+  secondQueryFailed,
+  onDownload,
+}: ChatSearchCardProps) {
   const { t } = useTranslation()
   const { serve, uncertain, other, total } = ranked
   const found = total.serve + total.uncertain + total.other
   return (
     <div className="card space-y-3">
       <CardHeader query={query} tags={filterSummary(intent, t)} />
+      {secondQueryFailed && (
+        <p className="flex items-start gap-2 text-xs rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300 px-3 py-2">
+          <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" aria-hidden />
+          <span>{t('chat.search.secondFailed', { query: secondQueryFailed })}</span>
+        </p>
+      )}
       {found === 0 && (
         <p className="text-sm text-text-secondary">{t('chat.search.empty', { query })}</p>
       )}

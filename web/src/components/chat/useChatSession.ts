@@ -54,9 +54,14 @@ function isTrackableIntent(intent: ChatIntent): boolean {
   return intent.action === 'suggest' && intent.suggestions.length > 0
 }
 
-function intentFromSuggestion(action: 'library' | 'search', s: ChatSuggestion): ChatIntent {
+function intentFromSuggestion(
+  action: 'library' | 'search',
+  s: ChatSuggestion,
+  originYear?: number,
+): ChatIntent {
+  const year = action === 'library' && originYear !== undefined ? originYear : s.year
   return {
-    action, title: s.title, aliases: [], year: s.year, kind: s.kind,
+    action, title: s.title, aliases: [], year, kind: s.kind,
     season: 0, episode: 0, resolution: '', audio: '', suggestions: [],
   }
 }
@@ -200,18 +205,22 @@ export function useChatSession({
     let ranked = rankWithChosenIdentity(firstRaw, applied.intent, applied.extraAliases, rankCandidates)
     const secondQuery = needsOriginalTitleSearch(ranked, applied.intent, query, resolved.chosen?.originalTitle)
     let usedSecondQuery: string | undefined
+    let secondQueryFailed: string | undefined
     if (secondQuery) {
       const merged = await fetchSecondSearch(secondQuery, firstRaw, ctx.controller.signal)
       if (!ctx.stillValid()) return
       if (merged) {
         usedSecondQuery = secondQuery
         ranked = rankWithChosenIdentity(merged, applied.intent, applied.extraAliases, rankCandidates)
+      } else {
+        secondQueryFailed = secondQuery
       }
     }
     replaceLoading(ctx.loadingId, {
       id: ctx.loadingId, role: 'assistant', kind: 'search', intent: applied.intent,
       query, ranked, chosen: resolved.chosen,
       catalogUnchecked: resolved.catalogUnchecked, secondQuery: usedSecondQuery,
+      secondQueryFailed,
     })
     if (resolved.chosen) catalog.loadImdbForTurn(ctx.loadingId, resolved.chosen, ctx.myClear)
   }, [catalog.loadImdbForTurn, replaceLoading])
@@ -268,9 +277,10 @@ export function useChatSession({
     if (intent.action === 'suggest' && intent.suggestions.length > 0) {
       const initial = intent.suggestions.slice(0, MAX_SUGGESTIONS)
       const suggestionKeys = initial.map((_, idx) => `${ctx.loadingId}:${idx}`)
+      const originYears = Object.fromEntries(initial.map((s, idx) => [suggestionKeys[idx], s.year]))
       replaceLoading(ctx.loadingId, {
         id: ctx.loadingId, role: 'assistant', kind: 'suggest', intent,
-        suggestions: initial, suggestionKeys, posters: {},
+        suggestions: initial, suggestionKeys, originYears, posters: {},
       })
       catalog.enrichSuggestTurn(ctx.loadingId, initial, suggestionKeys, ctx.myClear)
       return

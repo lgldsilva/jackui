@@ -61,6 +61,7 @@ export type ChatTurn =
       readonly imdbId?: string
       readonly catalogUnchecked?: boolean
       readonly secondQuery?: string
+      readonly secondQueryFailed?: string
     }
   | {
       readonly id: number
@@ -69,6 +70,7 @@ export type ChatTurn =
       readonly intent: ChatIntent
       readonly suggestions: ChatSuggestion[]
       readonly suggestionKeys?: readonly string[]
+      readonly originYears?: Readonly<Record<string, number>>
       readonly posters: Readonly<Record<string, TmdbMatch | null>>
       readonly catalogUnchecked?: boolean
       readonly catalogFilteredEmpty?: boolean

@@ -3177,6 +3177,7 @@
       "heading": "Results for “{{query}}”",
       "empty": "No results found in sources for “{{query}}”. Try another title or open the full search page.",
       "alsoSearched": "We also searched for “{{query}}”.",
+      "secondFailed": "Partial search: could not also search for “{{query}}” right now.",
       "fullSearch": "Search on full page",
       "noneMatched": "Nothing here seems to be what you asked for.",
       "section": {

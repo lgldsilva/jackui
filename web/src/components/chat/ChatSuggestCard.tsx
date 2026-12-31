@@ -11,7 +11,7 @@ type ChatSuggestCardProps = {
   readonly canDownloads: boolean
   readonly catalogUnchecked?: boolean
   readonly catalogFilteredEmpty?: boolean
-  readonly onCheckLibrary: (suggestion: ChatSuggestion) => void
+  readonly onCheckLibrary: (suggestion: ChatSuggestion, suggestionKey?: string) => void
   readonly onSearch: (suggestion: ChatSuggestion) => void
 }
 
@@ -40,16 +40,19 @@ export default function ChatSuggestCard({
         <p className="text-sm text-text-secondary">{t('chat.suggest.emptyFromCatalog')}</p>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {suggestions.map((item, idx) => (
-            <SuggestTile
-              key={suggestionKeys?.[idx] ?? `${item.title}-${item.year}-${idx}`}
-              item={item}
-              match={posters[posterKey(item)] ?? null}
-              canDownloads={canDownloads}
-              onCheckLibrary={onCheckLibrary}
-              onSearch={onSearch}
-            />
-          ))}
+          {suggestions.map((item, idx) => {
+            const key = suggestionKeys?.[idx]
+            return (
+              <SuggestTile
+                key={key ?? `${item.title}-${item.year}-${idx}`}
+                item={item}
+                match={posters[posterKey(item)] ?? null}
+                canDownloads={canDownloads}
+                onCheckLibrary={(s) => onCheckLibrary(s, key)}
+                onSearch={onSearch}
+              />
+            )
+          })}
         </div>
       )}
     </div>
