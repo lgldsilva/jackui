@@ -297,7 +297,7 @@ describe('an episode against packs and other seasons', () => {
     ['Chernobyl.2019.S05E03.mkv', 0, 3, 'yes'],
     ['Chernobyl.2019.1080p', 1, 0, 'maybe'],
     ['Chernobyl.2019.1080p', 1, 3, 'maybe'],
-    ['Chernobyl - 03 [720p].mkv', 0, 3, 'yes'],
+    ['Chernobyl - 03 [720p].mkv', 0, 3, 'maybe'],
     ['Chernobyl - 03 [720p].mkv', 1, 3, 'maybe'],
     ['Chernobyl - 05 [720p].mkv', 0, 3, 'no'],
     ['Chernobyl Episódio 3.mkv', 0, 3, 'yes'],
@@ -315,9 +315,9 @@ describe('episodes named without SxxEyy', () => {
     ['Friends (1994) - 2ª Temporada - Episódio 03.mkv', 1, 3, 'no'],
     ['Friends (1994) - 2ª Temporada Completa', 0, 2, 'maybe'],
     ['Friends (1994) - 2ª Temporada Completa', 2, 3, 'maybe'],
-    ['Friends (1994) - Temporada 2 - 03.mkv', 2, 3, 'yes'],
+    ['Friends (1994) - Temporada 2 - 03.mkv', 2, 3, 'maybe'],
     ['Friends (1994) - Season 2 [1080p]', 0, 2, 'maybe'],
-    ['Friends (1994) - 01-12 [1080p]', 0, 3, 'yes'],
+    ['Friends (1994) - 01-12 [1080p]', 0, 3, 'maybe'],
     ['Friends (1994) - 01-12 [1080p]', 0, 13, 'no'],
     ['Friends (1994) - 5.1CH - 1080p', 0, 5, 'maybe'],
     ['Friends.1994.T02E03.mkv', 2, 3, 'yes'],
@@ -332,5 +332,45 @@ describe('episodes named without SxxEyy', () => {
     ["You've Got Mail", 1998, 'You.ve.Got.Mail.1998.1080p.mkv'],
   ])('%s (%i) in %s', (title, year, name) => {
     expect(libraryFit(name, { title, aliases: [], year, season: 0, episode: 0 })).toBe('yes')
+  })
+})
+
+// What a name holds, against every season and episode asked for: "found" is
+// never said of something else, and what is there is never hidden.
+describe('names against every season and episode', () => {
+  const all = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+  it.each<[string, number[], number[]]>([
+    ['Friends.1994.S02E03.mkv', [2], [3]],
+    ['Friends.1994.2x03.mkv', [2], [3]],
+    ['Friends.1994.S02E03-05.mkv', [2], [3, 4, 5]],
+    ['Friends (1994) - 2ª Temporada - 03.mkv', [2], [3]],
+    ['Friends (1994) - 2ª Temp. - 03.mkv', [2], [3]],
+    ['Friends (1994) - 2a Temporada - 03.mkv', [2], [3]],
+    ['Friends (1994) 2nd Season - 03.mkv', [2], [3]],
+    ['Friends (1994) - Temporada 2 - 03.mkv', [2], [3]],
+    ['Friends (1994) - S02 - 03.mkv', [2], [3]],
+    ['Friends (1994) - 2ª Temporada - Episódio 03.mkv', [2], [3]],
+    ['Friends (1994) - 2ª Temporada Ep 03.mkv', [2], [3]],
+    ['Friends (1994) - 03 - 2ª Temporada.mkv', [2], [3]],
+    ['Friends (1994) - 2ª Temporada - 01-05', [2], [1, 2, 3, 4, 5]],
+    ['Friends.1994.S02.1080p', [2], all],
+    ['Friends (1994) - 2ª Temporada Completa', [2], all],
+    ['Friends.1994.S01-10.Complete.1080p', all, all],
+    ['Friends.1994.S01-S10.1080p', all, all],
+    ['Friends (1994) - Temporadas 1 a 5', [1, 2, 3, 4, 5], all],
+    ['Friends (1994) - 1ª a 5ª Temporada', [1, 2, 3, 4, 5], all],
+    ['Friends (1994) - 1ª e 2ª Temporada', [1, 2], all],
+    ['Friends (1994) - 10 Temporadas', all, all],
+  ])('%s', (name, seasons, episodes) => {
+    const wrong: string[] = []
+    const holds = (list: number[], n: number) => n === 0 || list.includes(n)
+    for (const season of [0, ...all]) {
+      for (const episode of [0, ...all]) {
+        const fit = libraryFit(name, { title: 'Friends', aliases: [], year: 1994, season, episode })
+        const bad = holds(seasons, season) && holds(episodes, episode) ? 'no' : 'yes'
+        if (fit === bad) wrong.push(`S${season}E${episode}: ${fit}`)
+      }
+    }
+    expect(wrong).toEqual([])
   })
 })

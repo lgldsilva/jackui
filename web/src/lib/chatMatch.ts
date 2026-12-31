@@ -23,11 +23,15 @@ const CROSS_RE = /(?:^|[^a-z0-9])(\d{1,2})x(\d{1,3})(?=$|[^a-z0-9])/gi
 // Episodes without SxxEyy, alone or as a range: "Episódio 5", "EP05", else "Naruto - 05".
 const NAMED_EPISODE_RE = /\b(?:e|ep|episodios?|episodes?)\s?(\d{1,3})(?:\s*(?:-|a|to)\s*(\d{1,3}))?(?=$|[^a-z0-9])/i
 const DASHED_EPISODE_RE = /\s-\s*(\d{1,3})(?:\s*-\s*(\d{1,3}))?(?=$|[^a-z0-9])/i
-const SEASON_RE = /\bs(\d{1,3})\b|\b(?:season|temporada)\s*(\d{1,3})\b/gi
-// "2nd season", "2ª temporada"
-const ORDINAL_SEASON_RE = /\b(\d{1,2})\s*(?:[aªº°]|st|nd|rd|th)?\s+(?:season|temporada)\b/gi
+const SEASON_RE = /\bs(\d{1,3})\b|\b(?:season|temporada)(?:\s*|-)(\d{1,3})\b/gi
+// "2nd season", "2ª temporada", "2ª temp"; "2 temporada" unless a number follows.
+const ORDINAL_SEASON_RE = /\b(\d{1,2})(?:\s*(?:[aªº°]|st|nd|rd|th)(?:\s+|-)(?:season|temporada|temp)\b|(?:\s+|-)(?:season|temporada)\b(?!\s*\d))/gi
 // "S01-S10", "season 1-5", "temporadas 1 a 5"
-const SEASON_RANGE_RE = /\b(?:s|seasons?\s*|temporadas?\s*)(\d{1,2})(?:-|\s+(?:to|a)\s+|\s+-\s+(?=s))(?:s|seasons?\s*|temporadas?\s*)?(\d{1,2})\b/gi
+const SEASON_RANGE_RE = /\b(?:s|seasons?\s*|temporadas?\s*)(\d{1,2})(?:-|\s+(?:to|a|e)\s+|\s+-\s+(?=s))(?:s|seasons?\s*|temporadas?\s*)?(\d{1,2})\b/gi
+// "1ª a 5ª temporada"
+const ORDINAL_RANGE_RE = /\b(\d{1,2})\s*[aªº°]?(?:-|\s+(?:to|a|e)\s+)(\d{1,2})\s*[aªº°]?\s+(?:seasons?|temporadas?)\b/gi
+// "10 temporadas"
+const SEASON_COUNT_RE = /\b(\d{1,2})\s+(?:seasons|temporadas)\b(?!\s*\d)/gi
 const MAX_EPISODE_RANGE = 100
 
 function isIgnorableKeywordToken(raw: string): boolean {
@@ -157,27 +161,34 @@ function extractSeasonEpisodes(name: string): Array<{ season: number; episode: n
   return found
 }
 
-function extractSeasons(name: string): number[] {
+// The seasons a name states, and the name without them. Each number is read
+// once, the longest form first, so none is left to pass for an episode.
+function takeSeasons(name: string): { seasons: Set<number>; rest: string } {
   const seasons = new Set<number>()
+  const add = (first: number, last: number) => {
+    for (let n = first; n <= last; n++) seasons.add(n)
+    return ' '
+  }
+  const rest = normalizeSeparators(name, true)
+    .replace(SEASON_RANGE_RE, (_, a, b) => add(Number(a), Number(b)))
+    .replace(ORDINAL_RANGE_RE, (_, a, b) => add(Number(a), Number(b)))
+    .replace(SEASON_COUNT_RE, (_, n) => add(1, Number(n)))
+    .replace(ORDINAL_SEASON_RE, (_, n) => add(Number(n), Number(n)))
+    .replace(SEASON_RE, (_, a, b) => add(Number(a ?? b), Number(a ?? b)))
+  return { seasons, rest }
+}
+
+function extractSeasons(name: string): number[] {
+  const { seasons } = takeSeasons(name)
   for (const pair of extractSeasonEpisodes(name)) seasons.add(pair.season)
-  const spaced = normalizeSeparators(name)
-  SEASON_RE.lastIndex = 0
-  let match: RegExpExecArray | null
-  while ((match = SEASON_RE.exec(spaced)) !== null) {
-    seasons.add(Number(match[1] ?? match[2]))
-  }
-  for (const m of spaced.matchAll(ORDINAL_SEASON_RE)) seasons.add(Number(m[1]))
-  for (const m of normalizeSeparators(name, true).matchAll(SEASON_RANGE_RE)) {
-    for (let n = Number(m[1]); n <= Number(m[2]); n++) seasons.add(n)
-  }
   return [...seasons]
 }
 
-function loneEpisodes(name: string): { first: number; last: number } | null {
-  const plain = stripAccents(normalizeSeparators(stripTechMetadata(name), true))
-    .replace(SEASON_RANGE_RE, ' ').replace(ORDINAL_SEASON_RE, ' ').replace(SEASON_RE, ' ')
-  const m = NAMED_EPISODE_RE.exec(plain) ?? DASHED_EPISODE_RE.exec(plain)
-  return m && { first: Number(m[1]), last: Number(m[2] ?? m[1]) }
+function loneEpisodes(name: string): { first: number; last: number; named: boolean } | null {
+  const plain = stripAccents(stripTechMetadata(takeSeasons(name).rest))
+  const named = NAMED_EPISODE_RE.exec(plain)
+  const m = named ?? DASHED_EPISODE_RE.exec(plain)
+  return m && { first: Number(m[1]), last: Number(m[2] ?? m[1]), named: named !== null }
 }
 
 function packFit(name: string, season: number): LibraryFit {
@@ -200,8 +211,9 @@ function seasonEpisodeFit(name: string, season: number, episode: number): Librar
   }
   const lone = loneEpisodes(name)
   if (lone && (episode < lone.first || episode > lone.last)) return 'no'
-  // A name that states no episode may be the pack it is in.
-  return lone ? seasonFit(name, season) : packFit(name, season)
+  // A name that states no episode may be the pack it is in, and a bare number
+  // after a dash is only likely to be the episode.
+  return lone?.named ? seasonFit(name, season) : packFit(name, season)
 }
 
 // Everything that is not the title: replaced by a blank, or by a mark that
@@ -222,7 +234,7 @@ function matchTargetTokens(phrase: string): string[] {
 }
 
 const PREFIX_RE = /^(?:\s*(?:\[[^\]]*\]|\([^)]*\)|www\.[\w-]+(?:\.[a-z]{2,4}){1,2}(?![a-z]))[\s._-]*)+/i
-const TITLE_END_RE = /[|[(]|(?:^|[^a-z0-9])(?:18[89]\d|19\d{2}|20\d{2}|\d{1,2}\s?(?:[aªº°]|st|nd|rd|th)?\s(?:temporada|season)|(?:temporada|season)s?\s?\d*|ep(?:is[oó]dio|isode)?\s?\d{1,3}|complet[ao]|dual|dub(?:lado|bed)?|leg(?:endado)?|nacional|multi|blu-?ray|b[dr]rip|web(?:-?dl|-?rip)?|hdtv|hdrip|dvd(?:rip)?|remux|remaster(?:ed|izado)?|extended|unrated|imax|uhd|hdr|mkv|mp4|avi|m4v|ts|webm)(?=$|[^a-z0-9])|\s-\s*\d{2,4}(?!\d)/i
+const TITLE_END_RE = /[|[(]|(?:^|[^a-z0-9])(?:18[89]\d|19\d{2}|20\d{2}|\d{1,2}\s?(?:[aªº°]|st|nd|rd|th)?\s(?:temporada|season|temp)|(?:temporada|season)s?\s?\d*|ep(?:is[oó]dio|isode)?\s?\d{1,3}|complet[ao]|dual|dub(?:lado|bed)?|leg(?:endado)?|nacional|multi|blu-?ray|b[dr]rip|web(?:-?dl|-?rip)?|hdtv|hdrip|dvd(?:rip)?|remux|remaster(?:ed|izado)?|extended|unrated|imax|uhd|hdr|mkv|mp4|avi|m4v|ts|webm)(?=$|[^a-z0-9])|\s-\s*\d{2,4}(?!\d)/i
 
 const withoutPrefix = (name: string) => name.replace(PREFIX_RE, '')
 

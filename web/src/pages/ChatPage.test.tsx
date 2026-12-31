@@ -389,6 +389,7 @@ describe('ChatPage', () => {
     await acceptNotice()
     send('sugere anime')
     expect(await screen.findByText('Akira')).toBeInTheDocument()
+    await waitFor(() => expect(m.tmdb).toHaveBeenCalledTimes(1))
 
     fireEvent.click(screen.getByRole('button', { name: /clear/i }))
     await act(async () => { posterWait.resolve({ tmdbId: 149, title: 'Akira', year: 1988, posterUrl: 'https://img/akira.jpg', overview: '', voteAverage: 8, kind: 'movie' }) })

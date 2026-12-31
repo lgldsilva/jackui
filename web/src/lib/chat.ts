@@ -108,7 +108,7 @@ export async function searchLibraryRoundRobin(
     if (page.nextCursor && page.nextCursor !== next.cursor) {
       queue.push({ search: next.search, cursor: page.nextCursor })
     }
-    if (queue.length === 0 && seen.size === 0) {
+    if (queue.length === 0 && found.yes.length === 0) {
       queue.push(...spare.map(search => ({ search, cursor: undefined })))
       spare = []
     }
