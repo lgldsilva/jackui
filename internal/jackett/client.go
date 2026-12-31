@@ -60,6 +60,7 @@ type Client struct {
 	http        *http.Client
 	searchCache *searchCache
 	endpointGen atomic.Uint64
+	quiet       quietIndexers
 }
 
 // Endpoint returns the current Jackett base URL and API key as one consistent
@@ -80,6 +81,7 @@ func (c *Client) SetEndpoint(baseURL, apiKey string) {
 		c.searchCache.clear()
 	}
 	c.mu.Unlock()
+	c.quiet.clear()
 }
 
 // stripAPIKey removes the apikey query param from a Jackett download link before
@@ -578,10 +580,19 @@ func (c *Client) StreamSearch(
 	if perIndexerTimeout == 0 {
 		perIndexerTimeout = 30 * time.Second
 	}
+	targets, err := c.searchTargets(ctx, indexers)
+	if err != nil {
+		return err
+	}
+	c.searchEach(ctx, query, category, targets, perIndexerTimeout, onHit)
+	return nil
+}
 
+// searchTargets lists the configured indexers among those asked for.
+func (c *Client) searchTargets(ctx context.Context, indexers []string) ([]Indexer, error) {
 	all, err := c.listIndexers(ctx)
 	if err != nil {
-		return fmt.Errorf("list indexers: %w", err)
+		return nil, fmt.Errorf("list indexers: %w", err)
 	}
 
 	// Filter if user picked specific indexers
@@ -597,7 +608,10 @@ func (c *Client) StreamSearch(
 			targets = append(targets, idx)
 		}
 	}
+	return targets, nil
+}
 
+func (c *Client) searchEach(ctx context.Context, query, category string, targets []Indexer, perIndexerTimeout time.Duration, onHit func(IndexerHit)) {
 	// Serializing onHit avoids races in the caller
 	var mu sync.Mutex
 	emit := func(h IndexerHit) {
@@ -639,7 +653,6 @@ func (c *Client) StreamSearch(
 		}(idx)
 	}
 	wg.Wait()
-	return nil
 }
 
 func formatAge(publishDate string) string {
