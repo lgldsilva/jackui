@@ -1,3 +1,4 @@
+import { AxiosError, AxiosHeaders } from 'axios'
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { render, screen, cleanup, waitFor, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -164,23 +165,32 @@ describe('AddTorrentModal opening session guard', () => {
     expect(pubApi.publishDirectBatch).not.toHaveBeenCalled()
   })
 
-  it('still names a refused torrent when the session changes later in the sequence', async () => {
+  it('names what was refused and counts nothing about a batch still running', async () => {
     stubResolve()
-    let finishSecond!: () => void
-    vi.mocked(pubApi.publishDirect)
-      .mockRejectedValueOnce(new Error('drive full'))
-      .mockImplementationOnce(() => new Promise((resolve) => { finishSecond = () => resolve({} as pubApi.Publication) }))
+    apiMocks.streamAddTorrentFile.mockImplementation(async (f: File) => (f.name === alphaFile.name
+      ? info({ infoHash: alphaHash, name: 'Alpha' })
+      : info({
+        infoHash: betaHash, name: 'Beta',
+        files: [0, 1, 2].map(index => ({ index, path: `B/E${index}.mkv`, size: 10, isVideo: true, downloaded: 0, progress: 0, priority: 'none' as const })),
+      })))
+    vi.mocked(pubApi.publishDirect).mockRejectedValueOnce(new AxiosError('refused', undefined, undefined, undefined, {
+      status: 409, statusText: '', headers: {}, config: { headers: new AxiosHeaders() }, data: { error: 'motivo do servidor' },
+    }))
+    let answer!: (job: pubApi.BatchJob) => void
+    vi.mocked(pubApi.publishDirectBatch).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
     render(<AddTorrentModal isOpen onClose={vi.fn()} preloadFiles={twoFiles} />)
     const user = userEvent.setup()
     await ready()
     await choose(user, i18n.t('downloads.dest.driveOption', { name: 'library' }))
     await user.click(confirm())
-    await waitFor(() => expect(pubApi.publishDirect).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(pubApi.publishDirectBatch).toHaveBeenCalledTimes(1))
     act(() => { advanceSessionEpoch() })
-    await act(async () => { finishSecond() })
+    await act(async () => {
+      answer({ id: 'b', status: 'running', total: 0, done: 0, created: 0, existing: 0, skipped: 0, failed: 0, startedAt: '' })
+    })
     const none = i18n.t('downloads.addTorrent.sessionNone')
-    const message = await screen.findByText(text => text.startsWith(sessionMessage('Beta', none)))
-    expect(message).toHaveTextContent('Alpha')
+    const refused = i18n.t('downloads.addTorrent.driveItemInvalid', { name: 'Alpha', reason: 'motivo do servidor' })
+    expect(await screen.findByText(`${sessionMessage('Beta', none)} ${refused}`)).toBeInTheDocument()
   })
 
   it('stops an external-client sequence when the session changes during the first torrent', async () => {

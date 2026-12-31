@@ -58,6 +58,8 @@ export type DriveSubmit = (input: DriveSubmitInput) => Promise<Pick<DriveSubmitO
 export type QueueStop = {
   readonly sent: string[]
   readonly skipped: string[]
+  // Sent and refused, with why (Drive).
+  readonly refused?: readonly { readonly name: string; readonly reason: string }[]
   readonly reason: SessionInterruption
 }
 
@@ -150,7 +152,9 @@ function summariseDriveOutcomes(state: DriveRunState): DriveBatchOutcome {
       reason = out.reason
     }
   })
-  return { created, failed, total, firstName, reason, ...(state.stop ? { stop: state.stop } : {}) }
+  const refused = state.entries.filter(({ out }) => out.failed > 0)
+    .map(({ item, out }) => ({ name: item.name, reason: out.reason ?? '' }))
+  return { created, failed, total, firstName, reason, ...(state.stop ? { stop: { ...state.stop, refused } } : {}) }
 }
 
 // submitItemsToDrive publishes one torrent at a time (each item is a separate
@@ -266,6 +270,15 @@ export async function confirmDownloads(
     readyItems, selectedClientId, savePath, dest, session ?? captureDownloadSession(),
   )
   return out.queued
+}
+
+// A batch may still be running when the list stops, so the refused ones are
+// named instead of counted.
+export function driveStopMessage(t: TFn, stop: QueueStop): string {
+  return [
+    sessionStopMessage(t, stop),
+    ...(stop.refused ?? []).map(({ name, reason }) => t('downloads.addTorrent.driveItemInvalid', { name, reason })),
+  ].join(' ')
 }
 
 export function sessionStopMessage(t: TFn, stop: QueueStop): string {

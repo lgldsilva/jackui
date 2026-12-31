@@ -160,6 +160,16 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
     return true
   }
 
+  // The server's answer is shown even when the mode changed while waiting for
+  // it; another account never sees it.
+  const showFailure = (err: unknown) => {
+    const why = interruptionOf(session)
+    if (why !== null && why !== 'incognito') { stopIfInterrupted(session); return }
+    setDedup(null)
+    setError(errMessage(err))
+    if (why) setNotice('answered')
+  }
+
   // Loads the file list when the destination becomes internal. Tries the metadata
   // cache first (instant if the torrent was played/downloaded before);
   // if empty, does streamAdd to resolve. Failures become a friendly notice — the user
@@ -272,8 +282,7 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
       else if (selectedClientId === INTERNAL_ID) await internalDownload(result)
       else await externalDownload(result)
     } catch (err: unknown) {
-      if (stopIfInterrupted(session)) return
-      setError(errMessage(err))
+      showFailure(err)
     } finally {
       if (interruptionOf(session) !== 'closed') {
         setLoading(false)
@@ -323,9 +332,7 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
       }
       if (linked.error && interruptionOf(session) !== 'closed') setError(linked.error)
     } catch (err: unknown) {
-      if (stopIfInterrupted(session)) return
-      setDedup(null)
-      setError(errMessage(err))
+      showFailure(err)
     } finally {
       if (interruptionOf(session) !== 'closed') {
         setLoading(false)
@@ -342,9 +349,7 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
     try {
       await finishInternal(files, selectedFiles)
     } catch (err: unknown) {
-      if (stopIfInterrupted(session)) return
-      setDedup(null)
-      setError(errMessage(err))
+      showFailure(err)
     } finally {
       if (interruptionOf(session) !== 'closed') setLoading(false)
     }
@@ -502,7 +507,7 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
             )}
           </div>
 
-          {needsReload && <InterruptedNotice kind={notice ?? 'interrupted'} onReload={reload} />}
+          {needsReload && !success && <InterruptedNotice kind={notice ?? 'interrupted'} onReload={reload} />}
           {error && (
             <div className="bg-red-500/10 border border-red-500/30 text-red-400 text-sm rounded-lg p-3">
               {error}

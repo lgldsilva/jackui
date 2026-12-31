@@ -229,6 +229,36 @@ describe('DownloadModal — Drive answers that arrive after a mode change', () =
     expect(screen.queryByText(i18n.t('publication.direct.batchDetached'))).toBeNull()
   })
 
+  it.each(['internal', 'external'])('still says why the server refused an %s download', async (kind) => {
+    if (kind === 'external') api.clients = [{ id: 'qb', name: 'qBittorrent', type: 'qbittorrent', default: true }]
+    const send = kind === 'external' ? api.torrent : api.create
+    let refuse!: (e: unknown) => void
+    send.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject }))
+    const user = renderModal()
+    const confirm = await confirmButton()
+    await waitFor(() => expect(confirm).not.toBeDisabled())
+    await user.click(confirm)
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    setIncognito(true)
+    await act(async () => { refuse(refusal(502, 'motivo do servidor')) })
+    expect(await screen.findByText(/motivo do servidor/)).toBeInTheDocument()
+    expect(screen.getByText(i18n.t('downloads.modal.changedAfterAnswer'))).toBeInTheDocument()
+  })
+
+  it('does not call a finished download interrupted when the file list answers late', async () => {
+    let answer!: (value: unknown) => void
+    api.metadata.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+    const user = renderModal()
+    const confirm = await confirmButton()
+    await waitFor(() => expect(confirm).not.toBeDisabled())
+    await user.click(confirm)
+    expect(await screen.findByText(i18n.t('downloads.modal.success'))).toBeInTheDocument()
+    setIncognito(true)
+    await act(async () => { answer(infoOne()) })
+    expect(screen.queryByText(i18n.t('downloads.modal.interrupted'))).toBeNull()
+    expect(screen.getByText(i18n.t('downloads.modal.success'))).toBeInTheDocument()
+  })
+
   it('reports a batch that ended refused, not one still running', async () => {
     api.metadata.mockResolvedValue(infoThree())
     let answer!: (value: pubApi.BatchJob) => void

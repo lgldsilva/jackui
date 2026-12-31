@@ -1335,7 +1335,7 @@
       "interrupted": "The account or the incognito mode changed and the request was interrupted. Reload to continue.",
       "acceptedCreate": "The account or incognito mode changed after sending. The request was sent and may keep running on the server; check Downloads before trying again.",
       "acceptedBatch": "The account or incognito mode changed after sending. The batch was sent and may keep running on the server; check Downloads before trying again.",
-      "changedAfterAnswer": "The account or incognito mode changed after sending. Reload to continue.",
+      "changedAfterAnswer": "The account or incognito mode changed during the request. Reload to continue.",
       "acceptedLink": "The account or incognito mode changed while linking. The files may have been linked, but the rest was not requested; check Downloads before repeating.",
       "acceptedExternal": "The account or incognito mode changed after sending. The request was sent to the external client and may keep running on the server; check Downloads before trying again.",
       "reload": "Reload"
