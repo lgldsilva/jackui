@@ -225,7 +225,7 @@ func TestTmdbTitlesAccessActiveAndInactive(t *testing.T) {
 	e.tokens["tv"] = tvTok
 	body := `{"query":"Duna"}`
 	imdb := "/api/tmdb/titles/movie/15121/imdb"
-	check := func() {
+	check := func(guest int) {
 		t.Helper()
 		e.want(t, call{"nobody", "POST", routeTitles, body}, http.StatusUnauthorized)
 		e.want(t, call{"visita", "POST", routeTitles, body}, http.StatusForbidden) // guests do not POST
@@ -233,13 +233,13 @@ func TestTmdbTitlesAccessActiveAndInactive(t *testing.T) {
 		e.want(t, call{"root", "POST", routeTitles, body}, http.StatusOK)
 		e.want(t, call{"tv", "POST", routeTitles, body}, http.StatusOK)
 		e.want(t, call{"nobody", "GET", imdb, ""}, http.StatusUnauthorized)
-		e.want(t, call{"visita", "GET", imdb, ""}, http.StatusOK)
+		e.want(t, call{"visita", "GET", imdb, ""}, guest)
 		e.want(t, call{"ana", "GET", imdb, ""}, http.StatusOK)
 		e.want(t, call{"tv", "GET", imdb, ""}, http.StatusOK)
 	}
-	check()
+	check(http.StatusOK)
 	e.activate(t)
-	check()
+	check(http.StatusForbidden) // guests hold no Search grant under the policy
 
 	// Deny Search for bia (user) and caio (paired device) → 403 once the policy is active.
 	e.want(t, call{"root", "PUT", "/api/auth/users/" + jsonInt(e.ids["bia"]) + "/permissions", `{"version":0,"overrides":{"search":false}}`}, http.StatusOK)
