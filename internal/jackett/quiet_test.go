@@ -62,9 +62,12 @@ func newQuietJackett(t *testing.T) (*quietJackett, *Client) {
 
 var quickLimits = Limits{Each: 60 * time.Millisecond, Total: 5 * time.Second}
 
+// collect searches with at least one indexer that answers.
 func collect(t *testing.T, c *Client, indexers ...string) {
 	t.Helper()
-	_, _ = c.Collect(t.Context(), "Show", "", indexers, quickLimits)
+	if _, err := c.Collect(t.Context(), "Show", "", indexers, quickLimits); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestCollectSkipsAnIndexerThatKeepsRunningOutOfTime(t *testing.T) {
@@ -132,10 +135,9 @@ func TestCollectCountsOnlySilenceInARow(t *testing.T) {
 	}
 }
 
-// Most indexers do not even get their turn when Jackett hangs.
+// Most indexers do not even get their turn when Jackett hangs, so they say
+// nothing about it: only the asked ones count.
 func TestCollectBlamesNoIndexerWhenJackettHangs(t *testing.T) {
-	var mu sync.Mutex
-	asked := map[string]int{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "/indexers/all/") {
 			_, _ = fmt.Fprint(w, "<indexers>")
@@ -145,22 +147,22 @@ func TestCollectBlamesNoIndexerWhenJackettHangs(t *testing.T) {
 			_, _ = fmt.Fprint(w, "</indexers>")
 			return
 		}
-		mu.Lock()
-		asked[r.URL.Path]++
-		mu.Unlock()
+		if strings.Contains(r.URL.Path, "/indexers/i0/") {
+			_, _ = fmt.Fprint(w, `{"Results":[]}`)
+			return
+		}
 		<-r.Context().Done()
 	}))
 	t.Cleanup(srv.Close)
 	client := New(srv.URL, "test")
 	for range 3 {
+		// i0 may not get its turn: the outcome of each search does not matter.
 		_, _ = client.Collect(t.Context(), "Show", "", nil, Limits{Each: 60 * time.Millisecond, Total: 150 * time.Millisecond})
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	client.quiet.mu.Lock()
-	defer client.quiet.mu.Unlock()
-	if len(asked) == 0 || len(client.quiet.state) != 0 {
-		t.Fatalf("%d indexers blamed, %d asked", len(client.quiet.state), len(asked))
+	for i := range 60 {
+		if client.quiet.skip(fmt.Sprintf("i%d", i)) {
+			t.Fatalf("i%d is skipped", i)
+		}
 	}
 }
 
@@ -168,10 +170,10 @@ func TestQuietIndexers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		client := New("http://one", "k")
 		q := &client.quiet
-		see := func(started, at time.Time, late bool) {
-			q.record(q.generation(), started, map[string]sighting{"a": {at: at, late: late}})
+		silent := func(started, at time.Time) {
+			q.blame(q.generation(), started, map[string]time.Time{"a": at})
 		}
-		late := func() { time.Sleep(time.Second); see(time.Now().Add(-time.Millisecond), time.Now(), true) }
+		late := func() { time.Sleep(time.Second); silent(time.Now().Add(-time.Millisecond), time.Now()) }
 		want := func(skipped bool, why string) {
 			t.Helper()
 			if q.skip("a") != skipped {
@@ -180,8 +182,8 @@ func TestQuietIndexers(t *testing.T) {
 		}
 		start := time.Now()
 		time.Sleep(time.Second)
-		see(start, time.Now(), true)
-		see(start, time.Now(), true)
+		silent(start, time.Now())
+		silent(start, time.Now())
 		want(false, "one slow moment, seen by two parallel searches")
 		late()
 		want(true, "two slow searches")
@@ -191,30 +193,61 @@ func TestQuietIndexers(t *testing.T) {
 		want(false, "tried again after half an hour")
 		late()
 		want(true, "still silent: skipped at once")
-		see(time.Now(), time.Now().Add(time.Millisecond), false)
+		q.answered(q.generation(), "a")
 		want(false, "it answered")
 
-		// A ran out at +1s and ends after B, which heard an answer at +2s.
-		start = time.Now().Add(time.Second)
-		time.Sleep(5 * time.Second)
-		see(start, start.Add(2*time.Second), false)
-		see(start, start.Add(time.Second), true)
+		// A search that ends late reports a silence older than the last answer.
+		start = time.Now()
+		time.Sleep(time.Second)
+		old := time.Now()
+		time.Sleep(time.Second)
+		q.answered(q.generation(), "a")
+		silent(start, old)
 		late()
 		want(false, "the answer came between the two silences")
 		late()
 		want(true, "two in a row since the answer")
-		see(start, start.Add(3*time.Second), false)
-		want(true, "an answer older than the silence")
 
-		old := q.generation()
+		gen := q.generation()
 		client.SetEndpoint("http://two", "k")
 		want(false, "another Jackett")
 		time.Sleep(time.Second)
-		q.record(old, time.Now(), map[string]sighting{"a": {at: time.Now(), late: true}})
+		q.blame(gen, time.Now(), map[string]time.Time{"a": time.Now()})
+		q.answered(gen, "a")
 		if len(q.state) != 0 {
 			t.Fatal("a search on the old Jackett says nothing of the new one")
 		}
 	})
+}
+
+// One of two parallel searches hears the answer but is still waiting for
+// another indexer when the first one ends.
+func TestCollectNotesAnAnswerBeforeTheSearchEnds(t *testing.T) {
+	q, client := newQuietJackett(t)
+	collect(t, client)
+	q.setMute("other")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = client.Collect(t.Context(), "Show", "", nil, Limits{Each: 2 * time.Second, Total: 5 * time.Second})
+	}()
+	for deadline := time.Now().Add(time.Second); ; time.Sleep(time.Millisecond) {
+		client.quiet.mu.Lock()
+		heard := !client.quiet.state["slow"].answered.IsZero()
+		client.quiet.mu.Unlock()
+		if heard {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the answer was not noted while the search went on")
+		}
+	}
+	q.setMute("slow", "other")
+	client.quiet.blame(client.quiet.generation(), time.Now(), map[string]time.Time{"slow": time.Now()})
+	if client.quiet.skip("slow") {
+		t.Fatal("skipped although it answered between the two silences")
+	}
+	<-done
 }
 
 // With nobody answering there is no proof that the silent one is to blame, and

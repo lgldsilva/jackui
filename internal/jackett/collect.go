@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"time"
 )
 
@@ -38,8 +37,6 @@ func (c *Client) Collect(ctx context.Context, query, category string, indexers [
 	limited, cancel := context.WithTimeout(ctx, limits.Total)
 	defer cancel()
 	found := []Result{}
-	answered := false
-	var failures []error
 	if limits.Each == 0 {
 		limits.Each = defaultIndexerTimeout
 	}
@@ -52,29 +49,28 @@ func (c *Client) Collect(ctx context.Context, query, category string, indexers [
 		targets = c.withoutQuiet(targets)
 	}
 	started := time.Now()
-	seen := map[string]sighting{}
-	silent := 0
+	answered, replies := false, 0
+	silent := map[string]time.Time{}
+	var failures []error
 	c.searchEach(limited, query, category, targets, limits.Each, func(hit IndexerHit) {
+		switch {
+		case hit.Err != nil && hit.Duration >= limits.Each:
+			silent[hit.IndexerID] = time.Now()
+		case hit.Err == nil || limited.Err() == nil:
+			replies++
+			c.quiet.answered(gen, hit.IndexerID)
+		}
 		if hit.Err != nil {
 			failures = append(failures, hit.Err)
-			switch {
-			case hit.Duration >= limits.Each:
-				seen[hit.IndexerID] = sighting{at: time.Now(), late: true}
-				silent++
-			case limited.Err() == nil:
-				seen[hit.IndexerID] = sighting{at: time.Now()}
-			}
 			return
 		}
 		answered = true
-		seen[hit.IndexerID] = sighting{at: time.Now()}
 		found = append(found, hit.Results...)
 	})
 	// With most of them silent the trouble is Jackett or the network.
-	if !answered || 2*silent > len(seen) {
-		maps.DeleteFunc(seen, func(_ string, s sighting) bool { return s.late })
+	if answered && len(silent) <= replies {
+		c.quiet.blame(gen, started, silent)
 	}
-	c.quiet.record(gen, started, seen)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
