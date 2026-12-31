@@ -49,7 +49,7 @@ export type AskContext = {
 type ArticleTitle = { readonly article: string; readonly core: string }
 type Pair = { readonly season: number; readonly episode: number }
 type Lone = { readonly first: number; readonly last: number; readonly sure: number[] } | null
-type Marks = { readonly seasons: Seasons; readonly pairs: readonly Pair[]; readonly lone: Lone }
+type Marks = { readonly seasons: Seasons; readonly pairs: readonly Pair[]; readonly lone: Lone; readonly loose: boolean }
 
 export const VERDICT_RANK: Readonly<Record<RankVerdict, number>> = { serve: 0, uncertain: 1, other: 2 }
 export const SERVE: Assessment = { verdict: 'serve' }
@@ -75,9 +75,17 @@ const isMovieCategory = (catId: number) => catId >= 2000 && catId < 3000
 const isAudioCategory = (catId: number) => catId >= 3000 && catId < 4000
 const wrongSeason = (season: number, seasons: Seasons) =>
   season > 0 && seasons.all.size > 0 && !seasons.all.has(season)
-const marksOf = (name: string): Marks => ({
-  seasons: extractSeasons(name), pairs: extractSeasonEpisodes(name), lone: loneEpisodes(name),
-})
+function marksOf(name: string, phrases: readonly string[]): Marks {
+  const seasons = extractSeasons(name)
+  return { seasons, pairs: extractSeasonEpisodes(name), lone: loneEpisodes(name), loose: hasLooseNumber(seasons.rest, phrases) }
+}
+
+// A number that is not the season, the title's or the format's. It may well be
+// which episodes a pack holds, written in a way nobody taught us to read.
+function hasLooseNumber(rest: string, phrases: readonly string[]): boolean {
+  const known = new Set(phrases.flatMap(p => p.match(/\d+/g) ?? []).map(Number))
+  return [...rest.matchAll(/(?:^|[^a-z0-9])(\d{1,3})(?![a-z0-9])/gi)].some(m => !known.has(Number(m[1])))
+}
 
 const unwrapParenSequel = (name: string) => name.replace(PAREN_SEQUEL_RE, m => ` ${m.slice(1, -1)} `)
 
@@ -189,7 +197,7 @@ const hasUnambiguousTvMarks = (marks: Marks, ignoreLoneEpisode = false) =>
 
 export function assessResult(result: SearchResult, intent: RankIntent, ctx: AskContext): Assessed {
   const name = result.title
-  const marks = marksOf(name)
+  const marks = marksOf(name, ctx.phrases)
   const title = ctx.phrases.some(p => matchesPhraseCore(p, name, ctx.titleYears))
   const season = effectiveSeason(intent)
   const ignoreLone = intent.kind === 'movie' && season <= 0 && intent.episode <= 0 && isMovieTitleEpisode(name, ctx.phrases)
@@ -256,7 +264,7 @@ function seasonContent(name: string, season: number, marks: Marks): Assessment {
   if (!seasons.all.has(season)) return { verdict: 'other', reason: 'season' }
   if (seasons.all.size > 1) return { verdict: 'uncertain', reason: 'seasonPack' }
   const complete = COMPLETE_RE.test(name)
-  if (!hasEps) return { verdict: 'serve', complete }
+  if (!hasEps) return marks.loose && !complete ? { verdict: 'uncertain', reason: 'episodeUnmarked' } : { verdict: 'serve', complete }
   if (!hasEpisodeRange(season, marks)) return { verdict: 'other', reason: 'loneEpisode' }
   return complete ? { verdict: 'serve', complete: true } : { verdict: 'uncertain', reason: 'episodeRange' }
 }
@@ -308,11 +316,14 @@ export function audioAssessment(flags: AudioFlags | undefined, audio: ChatAudio)
   return { verdict: 'uncertain', reason: 'dualDub' }
 }
 
-export type YearFit = 'fine' | 'missing' | 'remake'
+export type YearFit = 'exact' | 'fine' | 'later' | 'missing' | 'remake'
 
-// Another year on a first season is likely a remake; later seasons carry their own year.
+// Another year on a first season is likely a remake. Later seasons carry their
+// own year, so there it only yields to a name that states the asked one ('later').
 export function yearFitOf({ years, seasons }: Evidence, intent: RankIntent): YearFit {
-  if (intent.year <= 0 || effectiveSeason(intent) > 1 || years.includes(intent.year)) return 'fine'
+  if (intent.year <= 0) return 'fine'
+  if (years.includes(intent.year)) return 'exact'
+  if (effectiveSeason(intent) > 1) return years.length > 0 ? 'later' : 'fine'
   return years.length > 0 && seasons.every(n => n <= 1) ? 'remake' : 'missing'
 }
 
