@@ -3,7 +3,7 @@
 // inherit the previous session's view state — while device/shared settings
 // (media mode preference, locale) survive.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor, cleanup } from '@testing-library/react'
+import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react'
 import { AuthProvider, useAuth, purgeUserScopedUiKeys } from './AuthContext'
 import { receiveMagnet, takeIncoming } from '../lib/incomingQueue'
 import { save } from '../lib/storage'
@@ -18,6 +18,9 @@ describe('purgeUserScopedUiKeys', () => {
     save('lastRoute', '/library')
     save('library.filter', 'recent')
     save('downloads.completedFilter', 'done')
+    save('lastSavePath', '/alice/private')
+    save('recentSavePaths', ['/alice/private'])
+    save('lastClientId', 'qb')
     // Device/shared settings that must survive the sweep.
     save('mediaModePref', 'ask')
     localStorage.setItem('jackui_language', '"pt"')
@@ -29,6 +32,9 @@ describe('purgeUserScopedUiKeys', () => {
     expect(localStorage.getItem('jackui:lastRoute')).toBeNull()
     expect(localStorage.getItem('jackui:library.filter')).toBeNull()
     expect(localStorage.getItem('jackui:downloads.completedFilter')).toBeNull()
+    for (const key of ['lastSavePath', 'recentSavePaths', 'lastClientId']) {
+      expect(localStorage.getItem(`jackui:${key}`)).toBeNull()
+    }
     // Settings untouched.
     expect(localStorage.getItem('jackui:mediaModePref')).toBe('"ask"')
     expect(localStorage.getItem('jackui_language')).toBe('"pt"')
@@ -148,5 +154,60 @@ describe('logout sweeps user-scoped UI keys', () => {
     expect(localStorage.getItem('jackui:mediaModePref')).toBe('"audio"')
     expect(sessionStorage.getItem('jackui.incomingMagnets')).toBeNull()
     expect(takeIncoming()).toEqual([])
+  })
+})
+
+describe('download folders belong to one account', () => {
+  const KEYS = ['lastSavePath', 'recentSavePaths', 'lastClientId']
+  const stored = () => KEYS.map(key => localStorage.getItem(`jackui:${key}`))
+  const account = (id: number) => ({ id, username: `user${id}`, role: 'user', createdAt: '2026-01-01' })
+  const leave = () => {
+    save('lastSavePath', '/alice/private')
+    save('recentSavePaths', ['/alice/private'])
+    save('lastClientId', 'qb')
+  }
+  const serve = (id: number) => mocks.setRoute((url) => {
+    if (url === '/auth/config') return { status: 200, data: { enabled: true } }
+    if (url === '/auth/me' && localStorage.getItem('jackui:auth.access')) return { status: 200, data: account(id) }
+    if (url === '/auth/login') return { status: 200, data: { access: 'a', refresh: 'r', user: account(id) } }
+    return { status: 404, data: {} }
+  })
+  const open = () => render(<AuthProvider><Probe /></AuthProvider>)
+
+  beforeEach(() => localStorage.clear())
+  afterEach(() => {
+    cleanup()
+    localStorage.clear()
+    mocks.setRoute(() => ({ status: 404, data: {} }))
+  })
+
+  it('drops what an older version left behind when someone signs in', async () => {
+    leave()
+    serve(2)
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: 'login' }))
+    expect(await screen.findByText('user2')).toBeInTheDocument()
+    expect(stored()).toEqual([null, null, null])
+  })
+
+  it('drops them for a session already open at the update, then keeps its own', async () => {
+    leave()
+    save('auth.access', 'a')
+    serve(2)
+    open()
+    expect(await screen.findByText('user2')).toBeInTheDocument()
+    expect(stored()).toEqual([null, null, null])
+
+    leave()
+    cleanup()
+    open()
+    expect(await screen.findByText('user2')).toBeInTheDocument()
+    expect(stored()).not.toContain(null)
+
+    cleanup()
+    serve(3)
+    open()
+    expect(await screen.findByText('user3')).toBeInTheDocument()
+    expect(stored()).toEqual([null, null, null])
   })
 })

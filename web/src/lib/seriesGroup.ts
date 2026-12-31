@@ -12,18 +12,18 @@ export type SeriesLayoutItem =
 // Episode marker preceded by a separator, matched with a fixed-width lookbehind
 // instead of a `[ ._-]+` run. Both the old `/^(.*?)[ ._-]+…/` and a plain
 // `[ ._-]+…` re-scan the whole separator run at every start position (O(n²) on
-// long separator strings — Sonar S8786 / ReDoS). The lookbehind is O(1) per
+// long separator strings — Sonar S8786 / ReDoS). The one separator before it is O(1) per
 // position and every quantifier below is bounded, so the scan is linear.
 // The trailing `(?!\d)` (not a word boundary: '_' is a word char) stops "2x055"
 // from matching as "2x05".
-const EPISODE_MARKER = /(?<=[ ._-])(?:s\d{1,2}e\d{1,3}|\d{1,2}x\d{1,3})(?!\d)/i
+const EPISODE_MARKER = /[ ._-](?:s\d{1,2}e\d{1,3}|\d{1,2}x\d{1,3})(?!\d)/i
 const SEPARATORS = ' ._-'
 
 export function seriesKeyOf(title: string): string {
   const m = EPISODE_MARKER.exec(title)
   if (!m) return ''
-  // The lookbehind matches AT the marker, so the separator run is still in the
-  // prefix — walk it back (linear) instead of capturing it in the regex.
+  // The match starts at the last separator before the marker (no lookbehind:
+  // old Safari refuses the script); walk the rest of the run back (linear) instead of capturing it in the regex.
   let end = m.index
   while (end > 0 && SEPARATORS.includes(title[end - 1])) end--
   return title.slice(0, end).replace(/[._]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase()

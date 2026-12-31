@@ -374,7 +374,7 @@ describe('AddTorrentModal prefilled text', () => {
   it('lists files and links dropped together', async () => {
     apiMocks.streamAdd.mockResolvedValue(info())
     render(<AddTorrentModal isOpen onClose={vi.fn()} preloadFiles={oneFile} preloadText={magnet} />)
-    await waitFor(() => expect(apiMocks.streamAdd).toHaveBeenCalledWith(magnet))
+    await waitFor(() => expect(apiMocks.streamAdd).toHaveBeenCalledWith(magnet, undefined, undefined, false))
     expect(apiMocks.streamAddTorrentFile).toHaveBeenCalledTimes(1)
   })
 })

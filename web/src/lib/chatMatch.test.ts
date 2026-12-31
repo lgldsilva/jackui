@@ -82,6 +82,7 @@ const MATCH_CASES = [
   ['Blade Runner 2049 (2017) accepts 2017', 'Blade.Runner.2049.2017.1080p.mkv', { title: 'Blade Runner 2049', aliases: [], year: 2017, season: 0, episode: 0 }, true],
   ['Blade Runner 2049 (2017) rejects 2020', 'Blade.Runner.2049.2020.1080p.mkv', { title: 'Blade Runner 2049', aliases: [], year: 2017, season: 0, episode: 0 }, false],
   ['Blade Runner (1982) rejects 2049', 'Blade.Runner.2049.1080p.mkv', { title: 'Blade Runner', aliases: [], year: 1982, season: 0, episode: 0 }, false],
+  ['Blade Runner accepts 1982', 'Blade.Runner.1982.1080p.mkv', { title: 'Blade Runner', aliases: [], year: 0, season: 0, episode: 0 }, true],
   ['1917 (2019) accepts 1917.mkv', '1917.mkv', { title: '1917', aliases: [], year: 2019, season: 0, episode: 0 }, true],
   ['1917 (2019) accepts 2019 UHD', '1917.2019.2160p.UHD.TrueHD.7.1.Atmos.mkv', { title: '1917', aliases: [], year: 2019, season: 0, episode: 0 }, true],
   ['1917 (2019) rejects 2015', '1917.2015.1080p.mkv', { title: '1917', aliases: [], year: 2019, season: 0, episode: 0 }, false],
@@ -505,5 +506,22 @@ describe('hostile names', () => {
       libraryFit(head + unit.repeat(40) + tail, { title: 'Friends', aliases: [], year: 1994, season: 1, episode: 1 })
     }
     expect(performance.now() - started).toBeLessThan(500)
+  })
+})
+
+describe('a second number that looks like a year', () => {
+  it.each([
+    ['Blade Runner', 0, 'Blade.Runner.2049.2017.1080p.mkv', 'maybe'],
+    ['Blade Runner', 0, 'Blade.Runner.2049.1080p.mkv', 'maybe'],
+    ['Blade Runner', 0, 'Blade Runner 2049 - 2017.mkv', 'maybe'],
+    ['Blade Runner', 0, 'Blade Runner 2049 - 2160p.mkv', 'maybe'],
+    ['Wonder Woman', 0, 'Wonder Woman 1984 - 2020.mkv', 'maybe'],
+    ['Blade Runner', 0, 'Blade.Runner.1982.1080p.mkv', 'yes'],
+    ['Blade Runner 2049', 0, 'Blade.Runner.2049.2017.1080p.mkv', 'yes'],
+    ['Blade Runner 2049', 2017, 'Blade.Runner.2049.2017.1080p.mkv', 'yes'],
+    ['1917', 0, '1917.2019.1080p.mkv', 'yes'],
+    ['Friends', 0, 'Friends (1994-2004) S01-S10', 'yes'],
+  ])('%s (%i) in %s: %s', (title, year, name, fit) => {
+    expect(libraryFit(name, { title, aliases: [], year, season: 0, episode: 0 })).toBe(fit)
   })
 })

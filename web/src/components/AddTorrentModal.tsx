@@ -14,8 +14,8 @@ import { DriveLargeWarning, useLargeDriveConfirm } from './publication/DriveLarg
 import { useDriveDirectSubmit } from './publication/useDriveDirectSubmit'
 import type { DestinationRef } from '../lib/publication'
 import { driveProgressLabel, type DriveProgress } from '../lib/driveDirect'
-import { TorrentItem, KEY_CLIENT, KEY_PATH, KEY_RECENT_PATHS, INTERNAL_ID, downloadQueuedItems, planDriveItems, driveItemTotals, drivePlanMessage, submitItemsToDrive, batchFailureMessage, itemsFromText, sessionStopMessage, driveStopMessage, renderItemStatus } from './AddTorrentModal.helpers'
-import { captureDownloadSession, type DownloadSession } from './downloadSession'
+import { TorrentItem, KEY_CLIENT, KEY_PATH, KEY_RECENT_PATHS, INTERNAL_ID, downloadQueuedItems, planDriveItems, driveItemTotals, drivePlanMessage, submitItemsToDrive, batchFailureMessage, itemsFromText, sessionStopMessage, driveStopMessage, driveUnfinishedMessage, renderItemStatus } from './AddTorrentModal.helpers'
+import { captureDownloadSession, interruptionOf, type DownloadSession } from './downloadSession'
 
 // No destination chosen yet: the server's default download dir, no Drive.
 const EMPTY_DEST: Picked = { destBase: '', destSubdir: '', drive: null, seed: false, node: '' }
@@ -136,9 +136,9 @@ export default function AddTorrentModal({ isOpen, onClose, preloadFiles, preload
     try {
       let info
       if (item.file) {
-        info = await streamAddTorrentFile(item.file)
+        info = await streamAddTorrentFile(item.file, activeSession().incognito)
       } else if (item.magnet) {
-        info = await streamAdd(item.magnet)
+        info = await streamAdd(item.magnet, undefined, undefined, activeSession().incognito)
       } else {
         return
       }
@@ -170,7 +170,19 @@ export default function AddTorrentModal({ isOpen, onClose, preloadFiles, preload
     }
   }
 
+  const activeSession = () => openingSession.current ?? (openingSession.current = captureDownloadSession())
+
   const resolveItems = (newItems: TorrentItem[]) => {
+    // Adding already records the torrent on the server: what was typed under
+    // another account or mode starts over, and only goes if asked for again.
+    if (interruptionOf(activeSession())) {
+      openingSession.current = captureDownloadSession()
+      setItems([])
+      setView('drop_paste')
+      setError(t('downloads.addTorrent.modeChanged'))
+      return
+    }
+    setError('')
     setView('configure')
     setItems(prev => [...prev, ...newItems])
     newItems.forEach(item => {
@@ -235,8 +247,6 @@ export default function AddTorrentModal({ isOpen, onClose, preloadFiles, preload
 
   // submitToDrive publishes each torrent's selected files straight to Drive:
   // no local download — the publications show up as cards on the Downloads list.
-  const activeSession = () => openingSession.current ?? (openingSession.current = captureDownloadSession())
-
   const submitToDrive = async (readyItems: TorrentItem[], drive: DestinationRef) => {
     const plan = planDriveItems(readyItems)
     if (!plan.ok) {
@@ -249,6 +259,7 @@ export default function AddTorrentModal({ isOpen, onClose, preloadFiles, preload
     })
     if (!alive.current) return
     if (out.stop) { setError(driveStopMessage(t, out.stop)); return }
+    if (out.unfinished) { setError(driveUnfinishedMessage(t, out.unfinished)); return }
     if (out.failed > 0) { setError(batchFailureMessage(t, out)); return }
     if (out.created === 0) { setError(t('publication.errors.generic')); return }
     save(KEY_CLIENT, INTERNAL_ID)
