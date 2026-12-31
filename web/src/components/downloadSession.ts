@@ -41,6 +41,13 @@ export function interruptionOf(session: DownloadSession | null | undefined): Ses
   return null
 }
 
+// A server-accepted request is not undone by a later account or mode change;
+// only a real change matters here (a closed modal is handled by its caller).
+export function changeAfterSend(session: DownloadSession): SessionInterruption | null {
+  const why = interruptionOf(session)
+  return why === 'session' || why === 'incognito' ? why : null
+}
+
 // Captures account epoch and incognito mode once per modal opening, before any
 // async work (such as getClients), and invalidates the previous opening when the
 // result changes or the modal unmounts. `renew` starts over with the account and
@@ -72,8 +79,10 @@ export function useDownloadOpening(result: SearchResult | null): { session: Down
   return { session: current.current, renew }
 }
 
+export type AcceptedSendKind = 'creation' | 'batch'
+
 export type InternalDownloadOutcome =
-  | { readonly status: 'done'; readonly error: string | null }
+  | { readonly status: 'done'; readonly error: string | null; readonly acceptedAfterChange?: AcceptedSendKind }
   | { readonly status: 'interrupted' }
 
 const INTERRUPTED: InternalDownloadOutcome = { status: 'interrupted' }
@@ -123,18 +132,19 @@ async function enqueueWithFiles(
       fileIndex: WHOLE_TORRENT_FILE_INDEX, filePath: '',
       fileSize: files.reduce((s, f) => s + (f.size || 0), 0),
     })
-    return DONE
+    return changeAfterSend(session) ? { status: 'done', error: null, acceptedAfterChange: 'creation' } : DONE
   }
   if (interruptionOf(session)) return INTERRUPTED
   const res = await downloadBatchCreate({
     ...source, ...commonFields(result, dest), name: result.title,
     files: buildBatchFiles(picks),
   })
-  if (res.created.length === picks.length) return DONE
-  return {
-    status: 'done',
-    error: t('downloads.modal.partialQueued', { created: res.created.length, total: picks.length }),
-  }
+  const error = res.created.length === picks.length
+    ? null
+    : t('downloads.modal.partialQueued', { created: res.created.length, total: picks.length })
+  return changeAfterSend(session)
+    ? { status: 'done', error, acceptedAfterChange: 'batch' }
+    : { status: 'done', error }
 }
 
 async function enqueueWithoutFiles(
@@ -147,7 +157,7 @@ async function enqueueWithoutFiles(
   await downloadCreate(createParamsWhenFilesUnknown({
     ...source, ...commonFields(result, dest), name: result.title,
   }))
-  return DONE
+  return changeAfterSend(session) ? { status: 'done', error: null, acceptedAfterChange: 'creation' } : DONE
 }
 
 export async function downloadInternal(

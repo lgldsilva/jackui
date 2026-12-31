@@ -1,32 +1,23 @@
 import type { TFunction } from 'i18next'
-import { Loader2, AlertCircle, CheckCircle2 } from 'lucide-react'
 import {
   downloadCreate, downloadBatchCreate, buildBatchFiles, isWholeTorrentSelection, WHOLE_TORRENT_FILE_INDEX,
   createParamsWhenFilesUnknown,
   downloadTorrent,
-  SearchResult, StreamFile
 } from '../api/client'
-import { selectedTotals, type DirectOptions } from '../lib/driveDirect'
-import { canonicalInfoHash } from '../lib/magnet'
+import { Loader2, AlertCircle, CheckCircle2 } from 'lucide-react'
+import { type DirectOptions } from '../lib/driveDirect'
 import type { DestinationRef } from '../lib/publication'
 import type { DriveSubmitInput, DriveSubmitOutcome } from './publication/useDriveDirectSubmit'
 import { formatBytes } from '../lib/format'
-import { parseSource, sourceHash, sourceLabel } from '../lib/incomingTorrent'
-import { uid } from '../lib/uid'
+import { itemsFromText, toSearchResult, type TorrentItem } from './addTorrentItems'
 
-export type TorrentItem = {
-  readonly id: string
-  readonly name: string
-  readonly file?: File
-  readonly magnet?: string
-  readonly infoHash?: string
-  readonly loading: boolean
-  readonly error?: string
-  readonly totalSize?: number
-  readonly files?: StreamFile[]
-  readonly selectedFiles: Set<number>
-  readonly expanded?: boolean
-}
+export { itemsFromText, toSearchResult, type TorrentItem }
+import {
+  captureDownloadSession, interruptionOf, type DownloadSession, type SessionInterruption,
+} from './downloadSession'
+import { planDriveItems, driveItemTotals, drivePlanMessage, type DrivePlan, type DrivePlanFailure } from './addTorrentPlan'
+
+export { planDriveItems, driveItemTotals, drivePlanMessage, type DrivePlan, type DrivePlanFailure }
 
 export const KEY_CLIENT = 'lastClientId'
 export const KEY_PATH = 'lastSavePath'
@@ -60,77 +51,15 @@ export function renderItemStatus(item: TorrentItem, t: TFn) {
   </span>
 }
 
-// itemsFromText reads the dialog's text box, one source per line. A line that is
-// not recognised is kept as typed: the server answers with the reason.
-export function itemsFromText(text: string): TorrentItem[] {
-  return text.split('\n').map(line => line.trim()).filter(Boolean).map(line => {
-    const magnet = parseSource(line) ?? line
-    return { id: uid(), name: sourceLabel(magnet), magnet, infoHash: sourceHash(magnet), loading: true, selectedFiles: new Set() }
-  })
-}
-
-// toSearchResult turns a queued item back into the result shape the download
-// and Drive flows take. An uploaded .torrent has no magnet, so the info hash
-// is the source: the node resolves its metainfo from the cache it just filled.
-export function toSearchResult(item: TorrentItem): SearchResult {
-  const magnet = item.magnet || (item.infoHash ? `magnet:?xt=urn:btih:${item.infoHash}` : '')
-  return {
-    title: item.name, tracker: '', categoryId: 0, category: '', size: item.totalSize || 0,
-    seeders: 0, leechers: 0, age: '', magnetUri: magnet, link: '',
-    infoHash: item.infoHash || '', publishDate: '',
-  }
-}
-
 // ─── Google Drive ───────────────────────────────────────────────────────────
 
-// DrivePlanFailure names the torrent a validation stopped on.
-export type DrivePlanFailure = {
-  readonly ok: false
-  readonly reason: 'noFiles' | 'empty' | 'noSource'
-  readonly name?: string
+export type DriveSubmit = (input: DriveSubmitInput) => Promise<Pick<DriveSubmitOutcome, 'created' | 'failed' | 'reason' | 'interrupted'>>
+
+export type QueueStop = {
+  readonly sent: string[]
+  readonly skipped: string[]
+  readonly reason: SessionInterruption
 }
-
-// A valid plan counts the files and bytes the request sends (for the
-// big-request warning; nothing is capped).
-export type DrivePlan = { readonly ok: true; readonly total: number; readonly bytes: number } | DrivePlanFailure
-
-// planDriveItems validates EVERY torrent before the first publication is
-// staged, so a bad selection never leaves half the request published.
-export function planDriveItems(items: readonly TorrentItem[]): DrivePlan {
-  let total = 0
-  let bytes = 0
-  for (const item of items) {
-    // A source the submit cannot resolve would throw mid-batch, after earlier
-    // torrents were already published. Canonicalize it here (a base32 or
-    // local pseudo-hash is not publishable).
-    if (!canonicalInfoHash(item.infoHash, item.magnet)) return { ok: false, reason: 'noSource', name: item.name }
-    const files = item.files ?? []
-    if (files.length === 0) return { ok: false, reason: 'noFiles', name: item.name }
-    const picked = selectedTotals(files, item.selectedFiles)
-    if (picked.count === 0) return { ok: false, reason: 'empty', name: item.name }
-    total += picked.count
-    bytes += picked.bytes
-  }
-  return { ok: true, total, bytes }
-}
-
-// driveItemTotals is what a valid Drive request of `items` sends (files and
-// bytes), or null when it would be refused anyway (the submit says why).
-export function driveItemTotals(items: readonly TorrentItem[]): { readonly count: number; readonly bytes: number } | null {
-  const plan = planDriveItems(items.filter(item => !item.loading && !item.error))
-  return plan.ok ? { count: plan.total, bytes: plan.bytes } : null
-}
-
-// drivePlanMessage formats a planned failure with the shared publication
-// reasons, naming the torrent the failure is about.
-export function drivePlanMessage(t: TFn, plan: DrivePlanFailure): string {
-  const reason = plan.reason === 'noSource'
-    ? t('downloads.addTorrent.driveNoSource')
-    : t(`publication.direct.validation.${plan.reason}`)
-  return plan.name ? t('downloads.addTorrent.driveItemInvalid', { name: plan.name, reason }) : reason
-}
-
-export type DriveSubmit = (input: DriveSubmitInput) => Promise<Pick<DriveSubmitOutcome, 'created' | 'failed' | 'reason'>>
 
 export type DriveBatchOutcome = {
   readonly created: number
@@ -141,28 +70,87 @@ export type DriveBatchOutcome = {
   readonly firstName?: string
   // Why that publication was refused.
   readonly reason?: string
-}
-
-// runSequential feeds items to fn one at a time, in order. Recursion instead of
-// a for/await loop on purpose: Sonar S9382 flags an await inside a loop, and
-// fanning out parallel POSTs is exactly what these callers must not do.
-async function runSequential<T, R>(items: readonly T[], fn: (item: T) => Promise<R>): Promise<R[]> {
-  const out: R[] = []
-  const step = async (index: number): Promise<R[]> => {
-    if (index >= items.length) return out
-    out.push(await fn(items[index]))
-    return step(index + 1)
-  }
-  return step(0)
+  // Set when the opening session changed mid-sequence and stopped the rest.
+  readonly stop?: QueueStop
 }
 
 export type DriveBatchOptions = DirectOptions & {
   // Told after each publication request settles, counted across the batch.
   readonly onProgress?: (done: number, total: number) => void
+  readonly session?: DownloadSession
 }
 
 function selectedCount(item: TorrentItem): number {
   return (item.files ?? []).filter(f => item.selectedFiles.has(f.index)).length
+}
+
+type DriveOutcomeEntry = { readonly item: TorrentItem; readonly out: Awaited<ReturnType<DriveSubmit>> }
+type DriveRunState = { base: number; entries: DriveOutcomeEntry[]; sent: string[]; stop: QueueStop | null }
+type DriveRunContext = {
+  readonly submit: DriveSubmit
+  readonly items: readonly TorrentItem[]
+  readonly dest: DestinationRef
+  readonly seed: boolean
+  readonly node: string
+  readonly onProgress?: (done: number, total: number) => void
+  readonly planned: number
+  readonly session: DownloadSession
+  readonly state: DriveRunState
+}
+
+function stoppedState(state: DriveRunState, items: readonly TorrentItem[], index: number, reason: SessionInterruption): QueueStop {
+  return { sent: [...state.sent], skipped: items.slice(index).map(item => item.name), reason }
+}
+
+// runDriveStep publishes one torrent at a time (each item is a separate file
+// list and publications are independent). Recursion instead of a for/await
+// loop on purpose: Sonar S9382 flags an await inside a loop, and fanning out
+// parallel POSTs is exactly what this sequence must not do.
+async function runDriveStep(ctx: DriveRunContext, index: number): Promise<void> {
+  if (index >= ctx.items.length) return
+  const why = interruptionOf(ctx.session)
+  if (why && why !== 'closed') {
+    ctx.state.stop = stoppedState(ctx.state, ctx.items, index, why)
+    return
+  }
+  const item = ctx.items[index]
+  const offset = ctx.state.base
+  const out = await ctx.submit({
+    result: toSearchResult(item), files: item.files ?? null, selected: item.selectedFiles,
+    dest: ctx.dest, seed: ctx.seed, node: ctx.node, session: ctx.session,
+    ...(ctx.onProgress ? { onProgress: (done: number) => ctx.onProgress!(Math.min(offset + done, ctx.planned), ctx.planned) } : {}),
+  })
+  if (out.interrupted && out.interrupted !== 'closed') {
+    ctx.state.stop = stoppedState(ctx.state, ctx.items, index, out.interrupted)
+    return
+  }
+  ctx.state.base += selectedCount(item)
+  ctx.state.entries.push({ item, out })
+  if (out.created > 0) ctx.state.sent.push(item.name)
+  const after = interruptionOf(ctx.session)
+  if (after && after !== 'closed') {
+    ctx.state.stop = stoppedState(ctx.state, ctx.items, index + 1, after)
+    return
+  }
+  return runDriveStep(ctx, index + 1)
+}
+
+function summariseDriveOutcomes(state: DriveRunState): DriveBatchOutcome {
+  let created = 0
+  let failed = 0
+  let total = 0
+  let firstName: string | undefined
+  let reason: string | undefined
+  state.entries.forEach(({ item, out }) => {
+    created += out.created
+    failed += out.failed
+    total += out.created + out.failed
+    if (out.failed > 0 && reason === undefined) {
+      firstName = item.name
+      reason = out.reason
+    }
+  })
+  return { created, failed, total, firstName, reason, ...(state.stop ? { stop: state.stop } : {}) }
 }
 
 // submitItemsToDrive publishes one torrent at a time (each item is a separate
@@ -171,34 +159,16 @@ export async function submitItemsToDrive(
   submit: DriveSubmit,
   items: readonly TorrentItem[],
   dest: DestinationRef,
-  { seed = false, node = '', onProgress }: DriveBatchOptions = {},
+  { seed = false, node = '', onProgress, session }: DriveBatchOptions = {},
 ): Promise<DriveBatchOutcome> {
   const planned = items.reduce((sum, item) => sum + selectedCount(item), 0)
-  let base = 0
-  const outcomes = await runSequential(items, async item => {
-    const offset = base
-    const out = await submit({
-      result: toSearchResult(item), files: item.files ?? null, selected: item.selectedFiles, dest, seed, node,
-      ...(onProgress ? { onProgress: (done: number) => onProgress(Math.min(offset + done, planned), planned) } : {}),
-    })
-    base += selectedCount(item)
-    return out
-  })
-  let created = 0
-  let failed = 0
-  let total = 0
-  let firstName: string | undefined
-  let reason: string | undefined
-  outcomes.forEach((out, index) => {
-    created += out.created
-    failed += out.failed
-    total += out.created + out.failed
-    if (out.failed > 0 && reason === undefined) {
-      firstName = items[index].name
-      reason = out.reason
-    }
-  })
-  return { created, failed, total, firstName, reason }
+  const state: DriveRunState = { base: 0, entries: [], sent: [], stop: null }
+  const ctx: DriveRunContext = {
+    submit, items, dest, seed, node, onProgress, planned,
+    session: session ?? captureDownloadSession(), state,
+  }
+  await runDriveStep(ctx, 0)
+  return summariseDriveOutcomes(state)
 }
 
 // batchFailureMessage reports a refused Drive batch with the counts of the
@@ -215,6 +185,12 @@ export function batchFailureMessage(t: TFn, out: DriveBatchOutcome): string {
 
 // LocalDest is the homelab folder picked for the download (empty = server default).
 export type LocalDest = { readonly destBase: string; readonly destSubdir: string }
+
+function itemSource(item: TorrentItem): { infoHash: string; magnet: string } | null {
+  const infoHash = item.infoHash
+  const magnet = item.magnet || (infoHash ? `magnet:?xt=urn:btih:${infoHash}` : '')
+  return infoHash && magnet ? { infoHash, magnet } : null
+}
 
 // Enqueues ONE item on JackUI's internal client (whole-torrent vs subset
 // vs no-files sentinel). Extracted from confirmDownloads to keep both
@@ -238,22 +214,63 @@ async function submitInternalItem(item: TorrentItem, infoHash: string, magnet: s
   await downloadBatchCreate({ infoHash, magnet, name: item.name, files: buildBatchFiles(picks), destBase, destSubdir })
 }
 
+type QueueProgress = { queued: number; sent: string[]; stop: QueueStop | null }
+type QueueSend = (item: TorrentItem, source: { infoHash: string; magnet: string }) => Promise<void>
+
+async function runQueueStep(
+  items: readonly TorrentItem[], index: number, send: QueueSend, session: DownloadSession, progress: QueueProgress,
+): Promise<void> {
+  if (index >= items.length) return
+  const why = interruptionOf(session)
+  if (why && why !== 'closed') {
+    progress.stop = { sent: [...progress.sent], skipped: items.slice(index).map(item => item.name), reason: why }
+    return
+  }
+  const item = items[index]
+  const source = itemSource(item)
+  if (!source) return runQueueStep(items, index + 1, send, session, progress)
+  await send(item, source)
+  progress.queued += 1
+  progress.sent.push(item.name)
+  const after = interruptionOf(session)
+  if (after && after !== 'closed') {
+    progress.stop = { sent: [...progress.sent], skipped: items.slice(index + 1).map(item => item.name), reason: after }
+    return
+  }
+  return runQueueStep(items, index + 1, send, session, progress)
+}
+
+export type DownloadQueueOutcome = { readonly queued: number; readonly stop: QueueStop | null }
+
+export async function downloadQueuedItems(
+  readyItems: TorrentItem[], selectedClientId: string, savePath: string,
+  dest: LocalDest | undefined, session: DownloadSession,
+): Promise<DownloadQueueOutcome> {
+  const progress: QueueProgress = { queued: 0, sent: [], stop: null }
+  const send: QueueSend = async (item, { infoHash, magnet }) => {
+    if (selectedClientId === INTERNAL_ID) await submitInternalItem(item, infoHash, magnet, dest)
+    else await downloadTorrent(selectedClientId, magnet, '', savePath || undefined)
+  }
+  await runQueueStep(readyItems, 0, send, session, progress)
+  return { queued: progress.queued, stop: progress.stop }
+}
+
 export async function confirmDownloads(
   readyItems: TorrentItem[],
   selectedClientId: string,
   savePath: string,
   dest?: LocalDest,
+  session?: DownloadSession,
 ): Promise<number> {
-  const queued = await runSequential(readyItems, async (item) => {
-    const infoHash = item.infoHash
-    const magnet = item.magnet || (infoHash ? `magnet:?xt=urn:btih:${infoHash}` : '')
-    if (!infoHash || !magnet) return false
-    if (selectedClientId === INTERNAL_ID) {
-      await submitInternalItem(item, infoHash, magnet, dest)
-    } else {
-      await downloadTorrent(selectedClientId, magnet, '', savePath || undefined)
-    }
-    return true
-  })
-  return queued.filter(Boolean).length
+  const out = await downloadQueuedItems(
+    readyItems, selectedClientId, savePath, dest, session ?? captureDownloadSession(),
+  )
+  return out.queued
+}
+
+export function sessionStopMessage(t: TFn, stop: QueueStop): string {
+  const empty = t('downloads.addTorrent.sessionNone')
+  const sent = stop.sent.length > 0 ? stop.sent.join(', ') : empty
+  const skipped = stop.skipped.length > 0 ? stop.skipped.join(', ') : empty
+  return t('downloads.addTorrent.sessionChanged', { sent, skipped })
 }

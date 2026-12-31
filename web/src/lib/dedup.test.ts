@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { linkableItems, planAfterLink } from './dedup'
+import { effectiveMatchesAfterLink, linkableItems, planAfterLink } from './dedup'
 import type { DedupMatch } from '../api/client'
 
 const m = (over: Partial<DedupMatch>): DedupMatch => ({
@@ -56,5 +56,40 @@ describe('planAfterLink', () => {
     // The user only wants index 0; a match on index 5 must not change the plan.
     const plan = planAfterLink(true, [0], [m({ fileIndex: 5 })], 6)
     expect(plan).toEqual({ kind: 'files', indices: [0] })
+  })
+})
+
+describe('effectiveMatchesAfterLink', () => {
+  it('keeps every match when every link succeeded', () => {
+    const matches = [m({ fileIndex: 1, mount: 'Lib', relPath: 'a.mkv' })]
+    const items = [{ fileIndex: 1, mount: 'Lib', relPath: 'a.mkv' }]
+    expect(effectiveMatchesAfterLink(matches, items, { linked: 1, errors: [] })).toEqual({
+      matches, failed: 0, errors: [],
+    })
+  })
+
+  it('returns unlinked files to the download plan when the link reports errors', () => {
+    const matches = [
+      m({ fileIndex: 1, mount: 'Lib', relPath: 'a.mkv' }),
+      m({ fileIndex: 2, source: 'download' }),
+    ]
+    const items = [{ fileIndex: 1, mount: 'Lib', relPath: 'a.mkv' }]
+    expect(effectiveMatchesAfterLink(matches, items, { linked: 0, errors: ['not a file'] })).toEqual({
+      matches: [matches[1]], failed: 1, errors: ['not a file'],
+    })
+  })
+
+  it('treats a linked count mismatch as a failure even without error strings', () => {
+    const matches = [
+      m({ fileIndex: 1, mount: 'Lib', relPath: 'a.mkv' }),
+      m({ fileIndex: 2, mount: 'Lib', relPath: 'b.mkv' }),
+    ]
+    const items = [
+      { fileIndex: 1, mount: 'Lib', relPath: 'a.mkv' },
+      { fileIndex: 2, mount: 'Lib', relPath: 'b.mkv' },
+    ]
+    expect(effectiveMatchesAfterLink(matches, items, { linked: 1, errors: [] })).toEqual({
+      matches: [], failed: 1, errors: [],
+    })
   })
 })

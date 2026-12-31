@@ -2,24 +2,26 @@ import type { TFunction } from 'i18next'
 import { useState, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
-import { Download, Loader2, Clock, Server, CheckCircle2 } from 'lucide-react'
+import { Download, Loader2, Clock, Server } from 'lucide-react'
 import {
   SearchResult, DownloadClient, getClients, downloadTorrent, StreamFile, isWholeTorrentSelection,
-  dedupCheck, dedupLink, DedupCheckResult,
+  dedupCheck, DedupCheckResult,
 } from '../api/client'
 import { Sheet } from './Sheet'
 import { load, save, pushMRU } from '../lib/storage'
 import DownloadDestinationPicker, { type Picked } from './DownloadDestinationPicker'
 import { useDriveDirectSubmit } from './publication/useDriveDirectSubmit'
 import type { DestinationRef } from '../lib/publication'
-import { driveProgressLabel, selectedTotals, type DriveProgress } from '../lib/driveDirect'
+import { selectedTotals, type DriveProgress } from '../lib/driveDirect'
 import { DriveLargeWarning, useLargeDriveConfirm } from './publication/DriveLargeWarning'
 import { LargeSubsetWarning } from './files/LargeSubsetWarning'
 import { FileSelectionSection } from './files/FileSelectionSection'
 import { useTorrentFiles } from './files/useTorrentFiles'
 import DedupPrompt from './DedupPrompt'
-import { InterruptedNotice } from './InterruptedNotice'
-import { linkableItems, planAfterLink } from '../lib/dedup'
+import { InterruptedNotice, type SessionNoticeKind } from './InterruptedNotice'
+import { DownloadFooter, DownloadSuccess, type SuccessInfo } from './DownloadModalFooter'
+import { FilesErrorNotice } from './FilesErrorNotice'
+import { linkMatchesForPlan } from './downloadModalDedup'
 import { errMessage } from '../lib/errMessage'
 import { canonicalInfoHash } from '../lib/magnet'
 import { pickInitialSelection } from '../lib/torrentSelect'
@@ -31,13 +33,6 @@ import {
 // Sentinel client id for "download inside JackUI itself" (anacrolix → /data),
 // as opposed to handing the torrent to an external qBittorrent/Transmission.
 const INTERNAL_ID = '__internal__'
-
-type SuccessInfo = {
-  fileCount: number
-  destLabel: string
-  category?: string
-  external: boolean
-}
 
 function queuedFileCount(files: StreamFile[] | null, selection: Set<number>): number {
   if (!files || files.length === 0) return 1
@@ -96,7 +91,7 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
   const submitDrive = useDriveDirectSubmit()
   const pathInputRef = useRef<HTMLInputElement>(null)
   const { session, renew } = useDownloadOpening(result)
-  const [interrupted, setInterrupted] = useState(false)
+  const [notice, setNotice] = useState<SessionNoticeKind | null>(null)
   // clientsLoaded avoids the modal flash while the client list loads.
   const [clientsLoaded, setClientsLoaded] = useState(false)
   // Cross-torrent dedup (#23): set when /dedup-check finds files the user already
@@ -108,7 +103,8 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
 
     setClientsLoaded(false)
     setLoading(false)
-    setInterrupted(false)
+    setNotice(null)
+    setDriveProgress(null)
     setError('')
     setSuccess(false)
     setSuccessInfo(null)
@@ -118,9 +114,15 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
     setSavePath(load<string>(KEY_PATH, ''))
 
     let cancelled = false
+    const stale = (): boolean => {
+      const why = interruptionOf(session)
+      if (cancelled || why === 'closed') return true
+      if (why !== null) setNotice('interrupted')
+      return why !== null
+    }
     getClients()
       .then((data) => {
-        if (cancelled || interruptionOf(session) === 'closed') return
+        if (stale()) return
         setClients(data)
         // Priority: last-used > default external > internal (always available)
         const lastId = load<string>(KEY_CLIENT, '')
@@ -129,7 +131,7 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
         setSelectedClientId(lastValid ? lastId : fallback)
       })
       .catch(() => {
-        if (cancelled || interruptionOf(session) === 'closed') return
+        if (stale()) return
         // Even with no external clients, internal download is always possible.
         setClients([])
         setSelectedClientId(INTERNAL_ID)
@@ -142,7 +144,11 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
 
   const showInterrupted = () => {
     setDedup(null)
-    setInterrupted(true)
+    setNotice('interrupted')
+  }
+  const showNotice = (kind: SessionNoticeKind) => {
+    setDedup(null)
+    setNotice(kind)
   }
 
   // A closed/replaced opening is ignored offline (no stale state leaks into a
@@ -160,7 +166,7 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
   // can still click Confirm and the worker tries to resolve on the backend.
   const {
     files, loading: filesLoading, error: filesError,
-    invalidated: filesInvalidated,
+    invalidated: filesInvalidated, retry: retryFiles,
   } = useTorrentFiles(
     result,
     selectedClientId === INTERNAL_ID,
@@ -168,9 +174,10 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
     (resolved) => setSelectedFiles(pickInitialSelection(resolved, initialFileIndices)),
     session,
   )
-  const needsReload = interrupted || filesInvalidated !== null
+  const needsReload = notice !== null || filesInvalidated !== null
   // The backend would pick a file on its own, not the folder asked for.
-  const awaitingFiles = (initialFileIndices?.length ?? 0) > 0 && filesLoading
+  const needsResolvedFiles = selectedClientId === INTERNAL_ID && (initialFileIndices?.length ?? 0) > 0
+  const awaitingFiles = needsResolvedFiles && !(files && files.length > 0)
   const reload = () => { setDest(DEFAULT_DEST); renew() }
   // A big Drive request (thousands of files, or more than a day of Drive's
   // upload quota) is only sent once the user confirms the warning.
@@ -182,6 +189,11 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
     if (!result || !session || stopIfInterrupted(session)) return
     const out = await downloadInternal(result, filesArg, selection, session, t, dest)
     if (out.status === 'interrupted') { stopIfInterrupted(session); return }
+    if (out.acceptedAfterChange) {
+      if (out.error) setError(out.error)
+      showNotice(out.acceptedAfterChange)
+      return
+    }
     if (stopIfInterrupted(session)) return
     setDedup(null)
     if (out.error) { setError(out.error); return }
@@ -206,6 +218,13 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
         if (interruptionOf(session) === null) setDriveProgress({ done, total })
       },
     })
+    if (out.interrupted) { stopIfInterrupted(session); return }
+    const why = interruptionOf(session)
+    if (out.created > 0 && why && why !== 'closed') {
+      if (out.error && out.error !== t('publication.direct.batchDetached')) setError(out.error)
+      showNotice('drive')
+      return
+    }
     if (stopIfInterrupted(session)) return
     if (out.error) setError(out.error)
     if (out.created === 0) return
@@ -228,7 +247,9 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
   const externalDownload = async (res: SearchResult) => {
     if (stopIfInterrupted(session)) return
     await downloadTorrent(selectedClientId, res.magnetUri || '', res.link || '', savePath || undefined)
-    if (stopIfInterrupted(session)) return
+    const why = interruptionOf(session)
+    if (why === 'closed') return
+    if (why) { showNotice('external'); return }
     save(KEY_CLIENT, selectedClientId)
     const trimmed = savePath.trim()
     if (trimmed) { save(KEY_PATH, trimmed); pushMRU(KEY_RECENT_PATHS, trimmed) }
@@ -267,21 +288,19 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
     setLoading(true)
     setError('')
     try {
-      const plan = planAfterLink(!!files, [...selectedFiles], dedup.matches, dedup.totalFiles)
-      // No per-file list to exclude the linked files from → linking here would
-      // leave the whole-torrent download re-fetching them from the swarm. Skip the
-      // link and just download (the worker still auto-links local-certain matches).
-      if (plan.kind === 'whole') {
-        await finishInternal(files, selectedFiles)
-        return
-      }
       const magnet = result.magnetUri || (result.infoHash ? `magnet:?xt=urn:btih:${result.infoHash}` : '')
       const infoHash = result.infoHash || canonicalInfoHash(result.infoHash, magnet)
-      const items = linkableItems(dedup.matches)
-      if (items.length > 0) await dedupLink({ infoHash, magnet, name: result.title, items })
-      if (stopIfInterrupted(session)) return
-      if (plan.kind === 'files') {
-        await finishInternal(files, new Set(plan.indices))
+      const linked = await linkMatchesForPlan({
+        dedup, hasFileList: !!files, wanted: [...selectedFiles], infoHash, magnet, name: result.title, session,
+        formatLinkError: (count, errors) => t('downloads.dedup.linkFailed', {
+          count, errors: errors.length > 0 ? errors.join('; ') : t('publication.errors.generic'),
+        }),
+      })
+      if (!linked || stopIfInterrupted(session)) return
+      if (linked.plan.kind === 'files') {
+        await finishInternal(files, new Set(linked.plan.indices))
+      } else if (linked.plan.kind === 'whole') {
+        await finishInternal(files, selectedFiles)
       } else {
         save(KEY_CLIENT, INTERNAL_ID)
         setDedup(null)
@@ -293,6 +312,7 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
         })
         setSuccess(true)
       }
+      if (linked.error) setError(linked.error)
     } catch (err: unknown) {
       if (stopIfInterrupted(session)) return
       setDedup(null)
@@ -354,33 +374,15 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
       title={t('downloads.modal.title')}
       icon={<Download className="w-4 h-4 text-green-500 flex-shrink-0" />}
       footer={
-        success ? (
-          <div className="flex gap-3">
-            <button onClick={onClose} className="btn-secondary flex-1">
-              {t('common.dismiss')}
-            </button>
-            <button
-              onClick={() => { onClose(); navigate('/downloads') }}
-              className="btn-primary flex-1"
-            >
-              {t('downloads.modal.viewDownloads')}
-            </button>
-          </div>
-        ) : (
-        <div className="flex gap-3">
-          <button onClick={onClose} className="btn-secondary flex-1">
-            {t('downloads.modal.cancel')}
-          </button>
-          <button
-            onClick={handleDownload}
-            disabled={loading || !selectedClientId || !largeDrive.confirmed || needsReload || awaitingFiles}
-            className="btn-primary flex-1 flex items-center justify-center gap-2 disabled:opacity-50"
-          >
-            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-            {driveProgressLabel(t, driveProgress) ?? t('downloads.modal.confirm')}
-          </button>
-        </div>
-        )
+        <DownloadFooter
+          success={success}
+          loading={loading}
+          disabled={loading || !selectedClientId || !largeDrive.confirmed || needsReload || awaitingFiles}
+          driveProgress={driveProgress}
+          onClose={onClose}
+          onDownload={handleDownload}
+          onViewDownloads={() => { onClose(); navigate('/downloads') }}
+        />
       }
     >
       <div className="flex flex-col gap-4">
@@ -425,9 +427,7 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
                 </div>
               )}
               {!filesLoading && filesError && !files && (
-                <p className="text-xs text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded px-2 py-1.5">
-                  {filesError}
-                </p>
+                <FilesErrorNotice error={filesError} onRetry={needsResolvedFiles ? retryFiles : undefined} />
               )}
               {!driveDest && files && <LargeSubsetWarning selected={selectedFiles.size} total={files.length} />}
               {(files?.length ?? 0) > 0 && (
@@ -493,29 +493,13 @@ export default function DownloadModal({ result, onClose, initialFileIndices, nes
             )}
           </div>
 
-          {needsReload && <InterruptedNotice onReload={reload} />}
+          {needsReload && <InterruptedNotice kind={notice ?? 'interrupted'} onReload={reload} />}
           {error && (
             <div className="bg-red-500/10 border border-red-500/30 text-red-400 text-sm rounded-lg p-3">
               {error}
             </div>
           )}
-          {success && successInfo && (
-            <div className="bg-green-500/10 border border-green-500/30 text-green-400 text-sm rounded-lg p-3 flex flex-col gap-2" role="status">
-              <div className="flex items-center gap-2 font-medium">
-                <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
-                {t('downloads.modal.success')}
-              </div>
-              <ul className="text-xs text-green-300/90 space-y-1 pl-6 list-disc">
-                {successInfo.fileCount > 0 && (
-                  <li>{t('downloads.modal.successFiles', { count: successInfo.fileCount })}</li>
-                )}
-                <li>{t('downloads.modal.successDest', { dest: successInfo.destLabel })}</li>
-                {successInfo.category && (
-                  <li>{t('downloads.modal.successCategory', { category: successInfo.category })}</li>
-                )}
-              </ul>
-            </div>
-          )}
+          {success && successInfo && <DownloadSuccess info={successInfo} />}
       </div>
     </Sheet>
   )

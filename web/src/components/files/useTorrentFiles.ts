@@ -44,6 +44,7 @@ export function useTorrentFiles(
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [invalidated, setInvalidated] = useState<SessionInterruption | null>(null)
+  const [attempt, setAttempt] = useState(0)
   // Latest callbacks/messages without re-triggering the load on every render.
   const latest = useRef({ msgs, onResolved })
   latest.current = { msgs, onResolved }
@@ -79,7 +80,7 @@ export function useTorrentFiles(
       cancelled = true
       controller.abort()
     }
-  }, [result, enabled, opening])
+  }, [result, enabled, opening, attempt])
 
-  return { files, loading, error, invalidated }
+  return { files, loading, error, invalidated, retry: () => setAttempt(n => n + 1) }
 }

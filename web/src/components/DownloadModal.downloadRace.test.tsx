@@ -195,19 +195,27 @@ describe('DownloadModal — captures incognito mode at opening', () => {
     expect(api.streamAdd.mock.calls[0][3]).toBe(true)
   })
 
-  it('does not fall back to the mode changed while getClients was pending', async () => {
+  it('warns, blocks and reloads after the mode changes while getClients was pending', async () => {
     setIncognito(true)
+    api.clients = [{ id: 'qb', name: 'qBittorrent', type: 'qbittorrent', default: true }]
     let finishClients!: (value: DownloadClient[]) => void
-    api.getClients.mockImplementation(() => new Promise((resolve) => { finishClients = resolve }))
+    api.getClients.mockImplementationOnce(() => new Promise((resolve) => { finishClients = resolve }))
     api.metadata.mockResolvedValue(null)
-    renderModal()
+    const user = renderModal()
     await waitFor(() => expect(api.getClients).toHaveBeenCalled())
     setIncognito(false)
     await act(async () => {
-      finishClients([])
+      finishClients(api.clients)
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
+    expect(await screen.findByText(i18n.t('downloads.modal.interrupted'))).toBeInTheDocument()
+    expect(await confirmButton()).toBeDisabled()
     expect(api.streamAdd).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: i18n.t('downloads.modal.reload') }))
+    await waitFor(async () => expect(await confirmButton()).not.toBeDisabled())
+    expect(screen.queryByText(i18n.t('downloads.modal.interrupted'))).toBeNull()
+    await user.click(await confirmButton())
+    await waitFor(() => expect(api.torrent).toHaveBeenCalledTimes(1))
   })
 
   it('marks the confirmation streamAdd with the opening incognito mode', async () => {

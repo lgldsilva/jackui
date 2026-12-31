@@ -1,0 +1,250 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
+import i18n from '../lib/i18n'
+import type { DedupMatch, DownloadClient, SearchResult, TorrentInfo } from '../api/client'
+import * as pubApi from '../api/publication'
+import { advanceSessionEpoch, resetSessionLockStateForTests } from '../auth/sessionLock'
+import { resetIncognitoFlag } from '../lib/incognito'
+import DownloadModal from './DownloadModal'
+
+const hash = 'f'.repeat(40)
+const api = vi.hoisted(() => ({
+  create: vi.fn(),
+  batch: vi.fn(),
+  dedup: vi.fn(),
+  link: vi.fn(),
+  torrent: vi.fn(),
+  streamAdd: vi.fn(),
+  metadata: vi.fn(),
+  clients: [] as DownloadClient[],
+  getClients: vi.fn(),
+  publishDirect: vi.fn(),
+  publishDirectBatch: vi.fn(),
+  getBatchJob: vi.fn(),
+}))
+
+vi.mock('../api/publication', () => ({
+  listPublicationDestinations: vi.fn(async () => []),
+  listPublicationNodes: vi.fn(async () => null),
+  publishDirect: (...args: unknown[]) => api.publishDirect(...args),
+  publishDirectBatch: (...args: unknown[]) => api.publishDirectBatch(...args),
+  getBatchJob: (...args: unknown[]) => api.getBatchJob(...args),
+}))
+vi.mock('../api/client', async () => {
+  const actual = await vi.importActual<typeof import('../api/client')>('../api/client')
+  return {
+    ...actual,
+    getClients: (...args: unknown[]) => api.getClients(...args),
+    streamMetadata: (...args: unknown[]) => api.metadata(...args),
+    streamAdd: (...args: unknown[]) => api.streamAdd(...args),
+    dedupCheck: (...args: unknown[]) => api.dedup(...args),
+    dedupLink: (...args: unknown[]) => api.link(...args),
+    downloadTorrent: (...args: unknown[]) => api.torrent(...args),
+    downloadDestinations: vi.fn(async () => [{ name: 'Media', path: '/mnt/media' }]),
+    downloadDestBrowse: vi.fn(async () => ({ dirs: [], path: '' })),
+    downloadCreate: (...args: unknown[]) => api.create(...args),
+    downloadBatchCreate: (...args: unknown[]) => api.batch(...args),
+  }
+})
+
+const infoOne = (): TorrentInfo => ({
+  infoHash: hash, name: 'Movie', totalSize: 2_000,
+  files: [{ index: 0, path: 'Movie.mkv', size: 2_000, isVideo: true, downloaded: 0, progress: 0, priority: 'none' }],
+  peers: 0, seeders: 0, downRate: 0, upRate: 0, progress: 0, primaryFile: 0,
+})
+const infoTwo = (): TorrentInfo => ({
+  ...infoOne(), totalSize: 4_000,
+  files: [
+    { index: 0, path: 'Movie.mkv', size: 2_000, isVideo: true, downloaded: 0, progress: 0, priority: 'none' },
+    { index: 1, path: 'Extra.mkv', size: 2_000, isVideo: true, downloaded: 0, progress: 0, priority: 'none' },
+  ],
+})
+const infoThree = (): TorrentInfo => {
+  const base = infoOne()
+  return {
+    ...base, totalSize: 6_000,
+    files: [0, 1, 2].map(index => ({ index, path: `S01/E${index}.mkv`, size: 2_000, isVideo: true, downloaded: 0, progress: 0, priority: 'none' as const })),
+  }
+}
+
+const result = {
+  title: 'Movie', infoHash: hash, magnetUri: `magnet:?xt=urn:btih:${hash}`,
+  link: 'https://tracker/movie.torrent',
+} as SearchResult
+const match: DedupMatch = {
+  fileIndex: 0, name: 'Movie.mkv', size: 2_000, isVideo: true,
+  source: 'library', mount: 'Media', relPath: 'Movie.mkv', confidence: 'certain',
+}
+
+const confirmButton = () => screen.findByRole('button', { name: i18n.t('downloads.modal.confirm') })
+function renderModal(res: SearchResult = result, initialFileIndices?: number[]) {
+  render(
+    <MemoryRouter>
+      <DownloadModal result={res} initialFileIndices={initialFileIndices} onClose={vi.fn()} />
+    </MemoryRouter>,
+  )
+  return userEvent.setup()
+}
+const setIncognito = (on: boolean) => {
+  act(() => {
+    localStorage.setItem('jackui:incognito', JSON.stringify(on))
+    globalThis.dispatchEvent(new StorageEvent('storage', { key: 'jackui:incognito' }))
+  })
+}
+const job = (over: Partial<pubApi.BatchJob>): pubApi.BatchJob => ({
+  id: 'batch-1', status: 'running', total: 0, done: 0, created: 0, existing: 0, skipped: 0, failed: 0, startedAt: '', ...over,
+})
+async function openOnDrive(user: ReturnType<typeof userEvent.setup>) {
+  const option = await screen.findByRole('option', { name: i18n.t('downloads.dest.driveOption', { name: 'library' }) })
+  await user.selectOptions(screen.getByRole('combobox', { name: i18n.t('downloads.dest.label') }), option)
+}
+
+beforeEach(() => {
+  api.clients = []
+  api.getClients.mockImplementation(async () => api.clients)
+  api.metadata.mockResolvedValue(infoOne())
+  api.streamAdd.mockResolvedValue(infoOne())
+  api.dedup.mockResolvedValue(null)
+  api.create.mockResolvedValue({})
+  api.batch.mockResolvedValue({ created: [] })
+  api.link.mockResolvedValue({ linked: 1, errors: [] })
+  api.torrent.mockResolvedValue({})
+  api.publishDirect.mockResolvedValue({})
+  api.publishDirectBatch.mockResolvedValue(job({ status: 'finished', total: 1, done: 1, created: 1 }))
+  api.getBatchJob.mockResolvedValue(job({ status: 'finished', total: 1, done: 1, created: 1 }))
+  vi.mocked(pubApi.listPublicationDestinations).mockResolvedValue([])
+})
+
+afterEach(() => {
+  cleanup()
+  vi.clearAllMocks()
+  localStorage.clear()
+  resetSessionLockStateForTests()
+  act(() => { resetIncognitoFlag() })
+})
+
+describe('DownloadModal — change after the server accepted the request', () => {
+  it('reports a sent creation as accepted instead of interrupted', async () => {
+    let finishCreate!: (value: unknown) => void
+    api.create.mockImplementationOnce(() => new Promise((resolve) => { finishCreate = resolve }))
+    const user = renderModal()
+    const confirm = await confirmButton()
+    await waitFor(() => expect(confirm).not.toBeDisabled())
+    await user.click(confirm)
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1))
+
+    act(() => { advanceSessionEpoch() })
+    await act(async () => { finishCreate({}) })
+
+    expect(await screen.findByText(i18n.t('downloads.modal.acceptedCreate'))).toBeInTheDocument()
+    expect(screen.queryByText(i18n.t('downloads.modal.interrupted'))).toBeNull()
+  })
+
+  it('reports a sent batch as accepted instead of interrupted', async () => {
+    api.metadata.mockResolvedValue(infoTwo())
+    api.streamAdd.mockResolvedValue(infoTwo())
+    let finishBatch!: (value: unknown) => void
+    api.batch.mockImplementationOnce(() => new Promise((resolve) => { finishBatch = resolve }))
+    const user = renderModal(result, [1])
+    expect(await screen.findByText('Extra.mkv')).toBeInTheDocument()
+    const confirm = await confirmButton()
+    await waitFor(() => expect(confirm).not.toBeDisabled())
+    await user.click(confirm)
+    await waitFor(() => expect(api.batch).toHaveBeenCalledTimes(1))
+
+    setIncognito(true)
+    await act(async () => { finishBatch({ created: [{}] }) })
+
+    expect(await screen.findByText(i18n.t('downloads.modal.acceptedBatch'))).toBeInTheDocument()
+    expect(screen.queryByText(i18n.t('downloads.modal.interrupted'))).toBeNull()
+  })
+
+  it('reports a sent external request as accepted instead of interrupted', async () => {
+    api.clients = [{ id: 'qb', name: 'qBittorrent', type: 'qbittorrent', default: true }]
+    let finishTorrent!: (value: unknown) => void
+    api.torrent.mockImplementationOnce(() => new Promise((resolve) => { finishTorrent = resolve }))
+    const user = renderModal()
+    const select = await screen.findByRole('combobox', { name: i18n.t('downloads.modal.destination') })
+    await waitFor(() => expect(select).toHaveValue('qb'))
+    const confirm = await confirmButton()
+    await waitFor(() => expect(confirm).not.toBeDisabled())
+    await user.click(confirm)
+    await waitFor(() => expect(api.torrent).toHaveBeenCalledTimes(1))
+
+    act(() => { advanceSessionEpoch() })
+    await act(async () => { finishTorrent({}) })
+
+    expect(await screen.findByText(i18n.t('downloads.modal.acceptedExternal'))).toBeInTheDocument()
+    expect(screen.queryByText(i18n.t('downloads.modal.interrupted'))).toBeNull()
+  })
+
+  it('keeps the Drive batchDetached notice when the session changes after the batch was accepted', async () => {
+    api.metadata.mockResolvedValue(infoThree())
+    api.streamAdd.mockResolvedValue(infoThree())
+    vi.mocked(pubApi.listPublicationDestinations).mockResolvedValue([{ accountId: 'me@example.com', logicalId: 'library' }])
+    let finishBatch!: (value: pubApi.BatchJob) => void
+    api.publishDirectBatch.mockImplementationOnce(() => new Promise((resolve) => { finishBatch = resolve }))
+    const user = renderModal()
+    const confirm = await confirmButton()
+    await waitFor(() => expect(confirm).not.toBeDisabled())
+    await openOnDrive(user)
+    await waitFor(() => expect(confirm).not.toBeDisabled())
+    await user.click(confirm)
+    await waitFor(() => expect(api.publishDirectBatch).toHaveBeenCalledTimes(1))
+
+    act(() => { advanceSessionEpoch() })
+    await act(async () => { finishBatch(job({ total: 3, done: 1, created: 1 })) })
+
+    expect(await screen.findByText(i18n.t('publication.direct.batchDetached'))).toBeInTheDocument()
+    expect(screen.queryByText(i18n.t('downloads.modal.interrupted'))).toBeNull()
+  })
+})
+
+describe('DownloadModal — explicit file indices need a resolved list', () => {
+  it('blocks confirm on a failed resolution and retries the list', async () => {
+    api.metadata.mockResolvedValue(null)
+    api.streamAdd.mockRejectedValueOnce(new Error('no peers'))
+    const user = renderModal(result, [1])
+    expect(await screen.findByText('no peers')).toBeInTheDocument()
+    const confirm = await confirmButton()
+    expect(confirm).toBeDisabled()
+    const retry = await screen.findByRole('button', { name: i18n.t('common.retry') })
+    api.streamAdd.mockResolvedValue(infoTwo())
+    await user.click(retry)
+    expect(await screen.findByText('Extra.mkv')).toBeInTheDocument()
+    await waitFor(() => expect(confirm).not.toBeDisabled())
+    await user.click(confirm)
+    await waitFor(() => expect(api.batch).toHaveBeenCalledTimes(1))
+    expect(api.batch.mock.calls[0][0].files).toEqual([expect.objectContaining({ fileIndex: 1 })])
+  })
+
+  it('keeps the automatic file choice when no indices were requested', async () => {
+    api.metadata.mockResolvedValue(null)
+    api.streamAdd.mockRejectedValueOnce(new Error('no peers'))
+    const user = renderModal()
+    expect(await screen.findByText('no peers')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: i18n.t('common.retry') })).toBeNull()
+    const confirm = await confirmButton()
+    await waitFor(() => expect(confirm).not.toBeDisabled())
+    await user.click(confirm)
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1))
+  })
+})
+
+describe('DownloadModal — dedup link failures', () => {
+  it('reports the link errors and queues the unlinked file again', async () => {
+    api.dedup.mockResolvedValue({ matches: [match], totalFiles: 1 })
+    api.link.mockResolvedValue({ linked: 0, errors: ['Movie.mkv: not a file'] })
+    const user = renderModal()
+    const confirm = await confirmButton()
+    await waitFor(() => expect(confirm).not.toBeDisabled())
+    await user.click(confirm)
+    await user.click(await screen.findByRole('button', { name: i18n.t('downloads.dedup.use_existing') }))
+    expect(await screen.findByText(i18n.t('downloads.dedup.linkFailed', {
+      count: 1, errors: 'Movie.mkv: not a file',
+    }))).toBeInTheDocument()
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1))
+  })
+})

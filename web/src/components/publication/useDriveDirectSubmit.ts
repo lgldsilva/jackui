@@ -12,7 +12,10 @@ import {
 import { failureOf, queuedOf, watchBatch } from '../../lib/driveBatch'
 import { usePublication } from './PublicationContext'
 import { useMountedRef } from '../../lib/useMountedRef'
-import { captureDownloadSession, interruptionOf, type DownloadSession } from '../downloadSession'
+import {
+  captureDownloadSession, changeAfterSend, interruptionOf,
+  type DownloadSession, type SessionInterruption,
+} from '../downloadSession'
 
 export type DriveSubmitInput = {
   readonly result: SearchResult
@@ -42,6 +45,8 @@ export type DriveSubmitOutcome = {
   // Why the first refused publication was refused (a batch names its torrent
   // with this instead of nesting the formatted error).
   readonly reason?: string
+  // The opening was blocked before the POST (account or incognito change).
+  readonly interrupted?: SessionInterruption
 }
 
 // resolveSource finds the magnet + info hash to publish from. A result that
@@ -59,9 +64,9 @@ async function resolveSource(result: SearchResult, incognito: boolean): Promise<
   return { magnet, infoHash }
 }
 
-function interruptedOutcome(t: TFunction, destLabel: string): DriveSubmitOutcome {
+function interruptedOutcome(t: TFunction, destLabel: string, why: SessionInterruption): DriveSubmitOutcome {
   const error = t('downloads.modal.interrupted')
-  return { created: 0, failed: 0, destLabel, error, reason: error }
+  return { created: 0, failed: 0, destLabel, error, reason: error, interrupted: why }
 }
 
 function failureText(t: TFunction, s: DirectSummary, reason: string): string {
@@ -87,18 +92,37 @@ type SubmitArgs = Omit<DriveSubmitInput, 'session'> & {
 
 // submitOne publishes a single file with one request.
 async function submitOne({ t, destLabel, source, indices, dest, seed = false, node = '', session }: SubmitArgs): Promise<DriveSubmitOutcome> {
-  if (interruptionOf(session)) return interruptedOutcome(t, destLabel)
+  const why = interruptionOf(session)
+  if (why) return interruptedOutcome(t, destLabel, why)
   const [req] = buildDirectRequests(source, indices, dest, { seed, node })
   const summary = summariseDirectResults([await publishOne(req)])
   const reason = summary.failed > 0 ? failureReason(t, summary.firstFailure) : undefined
-  return { created: summary.created, failed: summary.failed, destLabel, error: reason !== undefined ? failureText(t, summary, reason) : null, reason }
+  const error = reason !== undefined ? failureText(t, summary, reason) : null
+  if (error === null && changeAfterSend(session)) {
+    return { created: summary.created, failed: summary.failed, destLabel, error: t('publication.direct.batchDetached') }
+  }
+  return { created: summary.created, failed: summary.failed, destLabel, error, reason }
+}
+
+function finishedBatchOutcome(
+  t: TFunction, destLabel: string, job: Awaited<ReturnType<typeof getBatchJob>>, created: number, fallbackTotal: number,
+): DriveSubmitOutcome {
+  const raw = job.error || (job.failed > 0 ? job.firstError || 'publication unavailable' : undefined)
+  const reason = raw === undefined ? undefined : batchReason(t, raw)
+  if (reason === undefined) return { created, failed: 0, destLabel, error: null }
+  const summary: DirectSummary = { created, failed: job.failed, total: created + job.failed }
+  const error = job.status === 'aborted'
+    ? t('publication.direct.batchAborted', { done: job.done, total: job.total || fallbackTotal, reason })
+    : failureText(t, summary, reason)
+  return { created, failed: job.failed, destLabel, error, reason }
 }
 
 // submitBatch hands every file to the server in one request and watches the
 // job it runs: the publications are created on the server even if the page
 // closes, and asking again resumes a job cut short.
 async function submitBatch({ t, destLabel, source, indices, all, dest, seed = false, node = '', onProgress, stopped, session }: SubmitArgs): Promise<DriveSubmitOutcome> {
-  if (interruptionOf(session)) return interruptedOutcome(t, destLabel)
+  const why = interruptionOf(session)
+  if (why) return interruptedOutcome(t, destLabel, why)
   let first
   try {
     first = await publishDirectBatch({
@@ -115,14 +139,11 @@ async function submitBatch({ t, destLabel, source, indices, all, dest, seed = fa
   const { job, detached } = await watchBatch(first, getBatchJob, { onProgress, stopped })
   const created = queuedOf(job)
   if (detached) return { created: Math.max(created, 1), failed: 0, destLabel, error: t('publication.direct.batchDetached') }
-  const raw = job.error || (job.failed > 0 ? job.firstError || 'publication unavailable' : undefined)
-  const reason = raw === undefined ? undefined : batchReason(t, raw)
-  if (reason === undefined) return { created, failed: 0, destLabel, error: null }
-  const summary: DirectSummary = { created, failed: job.failed, total: created + job.failed }
-  const error = job.status === 'aborted'
-    ? t('publication.direct.batchAborted', { done: job.done, total: job.total || indices.length, reason })
-    : failureText(t, summary, reason)
-  return { created, failed: job.failed, destLabel, error, reason }
+  const out = finishedBatchOutcome(t, destLabel, job, created, indices.length)
+  if (out.error === null && out.created > 0 && changeAfterSend(session)) {
+    return { ...out, error: t('publication.direct.batchDetached') }
+  }
+  return out
 }
 
 // useDriveDirectSubmit returns the modal's submit for a Drive destination:
@@ -138,7 +159,8 @@ export function useDriveDirectSubmit() {
   return useCallback(async (input: DriveSubmitInput): Promise<DriveSubmitOutcome> => {
     const destLabel = t('downloads.dest.driveOption', { name: input.dest.logicalId })
     const session = input.session ?? captureDownloadSession()
-    if (interruptionOf(session)) return interruptedOutcome(t, destLabel)
+    const blocked = interruptionOf(session)
+    if (blocked) return interruptedOutcome(t, destLabel, blocked)
     const check = checkDirectSelection(input.files, input.selected)
     if (!check.ok) {
       return { created: 0, failed: 0, destLabel, error: t(`publication.direct.validation.${check.reason}`) }
@@ -147,10 +169,12 @@ export function useDriveDirectSubmit() {
     try {
       source = await resolveSource(input.result, session.incognito)
     } catch (e) {
-      if (interruptionOf(session)) return interruptedOutcome(t, destLabel)
+      const why = interruptionOf(session)
+      if (why) return interruptedOutcome(t, destLabel, why)
       throw e
     }
-    if (interruptionOf(session)) return interruptedOutcome(t, destLabel)
+    const why = interruptionOf(session)
+    if (why) return interruptedOutcome(t, destLabel, why)
     const args: SubmitArgs = {
       ...input, session, t, destLabel, source, indices: check.indices, all: check.all,
       stopped: () => !mounted.current || interruptionOf(session) !== null,

@@ -983,7 +983,8 @@
       "source_download": "in queue",
       "source_library": "library",
       "source_cloud": "cloud",
-      "probable": "probable"
+      "probable": "probable",
+      "linkFailed": "Could not link {{count}} file(s): {{errors}}. They are back in the download queue."
     },
     "page": {
       "sectionAriaLabel": "Downloads manager — drag .torrent files or magnet links",
@@ -1331,6 +1332,9 @@
       "selectAtLeastOne": "Select at least one file",
       "partialQueued": "{{created}}/{{total}} queued",
       "interrupted": "The account or the incognito mode changed and the request was interrupted. Reload to continue.",
+      "acceptedCreate": "The account or incognito mode changed after sending. The request was sent and may keep running on the server; check Downloads before trying again.",
+      "acceptedBatch": "The account or incognito mode changed after sending. The batch was sent and may keep running on the server; check Downloads before trying again.",
+      "acceptedExternal": "The account or incognito mode changed after sending. The request was sent to the external client and may keep running on the server; check Downloads before trying again.",
       "reload": "Reload"
     },
     "addTorrent": {
@@ -1367,7 +1371,9 @@
       "fileList": "File List",
       "driveQueued": "{{count}} publication(s) created on Google Drive — track them in Downloads.",
       "driveNoSource": "This torrent has no magnet or info hash to publish from.",
-      "driveItemInvalid": "\"{{name}}\": {{reason}}"
+      "driveItemInvalid": "\"{{name}}\": {{reason}}",
+      "sessionChanged": "The account or incognito mode changed. Sent: {{sent}}. Not sent: {{skipped}}. What was already sent may keep running on the server.",
+      "sessionNone": "none"
     },
     "torrentContents": {
       "downloadPickTitle": "Download (choose destination and files)",
