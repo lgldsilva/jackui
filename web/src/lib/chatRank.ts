@@ -3,9 +3,9 @@ import type { AudioFlags, SearchResult } from '../api/client'
 import { normalizeText } from './chatMatch'
 import {
   VERDICT_RANK, articleMatchOf, askContext, assessResult, audioAssessment,
-  groupCategoryAssessment, hasArticleRival, worstOf,
+  groupCategoryAssessment, hasArticleRival, worstOf, yearFitOf,
   type ArticleMatch, type AskContext, type Assessed, type Assessment,
-  type ChatRankCandidate, type RankIntent, type RankReason, type RankVerdict,
+  type ChatRankCandidate, type RankIntent, type RankReason, type RankVerdict, type YearFit,
 } from './chatRankAssess'
 import { groupByInfoHash } from './group'
 import { canonicalInfoHash } from './magnet'
@@ -80,8 +80,9 @@ export function rankSearchResults(
     groups.set(key, arr)
   }
   const merged = [...groups.values()].map(members => mergeGroup(members, intent, ctx))
-  const ranked = applyArticleConflicts(merged)
-    .sort((a, b) => compareResults(a, b, intent))
+  const ranked = applyArticleConflicts(merged, intent.year)
+    .sort((a, b) => compareEntries(a, b, intent))
+    .map(entry => entry.item)
   return splitByVerdict(ranked, limit)
 }
 
@@ -96,16 +97,15 @@ function indexHashesByListing(rows: readonly { result: SearchResult; hash: strin
   return hashed
 }
 
-type MergedEntry = { readonly item: RankedResult; readonly article: ArticleMatch }
+type MergedEntry = { readonly item: RankedResult; readonly article: ArticleMatch; readonly year: YearFit }
 
-function applyArticleConflicts(entries: readonly MergedEntry[]): RankedResult[] {
+function applyArticleConflicts(entries: readonly MergedEntry[], askedYear: number): MergedEntry[] {
   const validArticles = entries.filter(e => e.item.rank.verdict !== 'other').map(e => e.article)
-  return entries.map(({ item, article }) => {
-    if (item.rank.verdict !== 'serve' || !hasArticleRival(article, validArticles)) return item
-    return {
-      ...item,
-      rank: { ...item.rank, verdict: 'uncertain', reason: 'articleMismatch', complete: false },
-    }
+  return entries.map(entry => {
+    const { item, article } = entry
+    if (item.rank.verdict !== 'serve' || !hasArticleRival(article, validArticles, askedYear)) return entry
+    const rank: RankInfo = { ...item.rank, verdict: 'uncertain', reason: 'articleMismatch', complete: false }
+    return { ...entry, item: { ...item, rank } }
   })
 }
 
@@ -176,7 +176,11 @@ function mergeGroup(members: readonly Assessed[], intent: RankIntent, ctx: AskCo
       seenBefore: live.length === 0,
     },
   }
-  return { item, article: articleMatchOf(best.result.title, best.evidence.years, ctx) }
+  return {
+    item,
+    article: articleMatchOf(best.result.title, best.evidence.years, ctx),
+    year: yearFitOf(best.evidence, intent),
+  }
 }
 
 const evidenceScore = (m: Assessed) =>
@@ -209,11 +213,15 @@ function groupAssessment(
   return { ...final, complete }
 }
 
-function compareResults(a: RankedResult, b: RankedResult, intent: RankIntent): number {
+function compareEntries(first: MergedEntry, second: MergedEntry, intent: RankIntent): number {
+  const a = first.item
+  const b = second.item
   return VERDICT_RANK[a.rank.verdict] - VERDICT_RANK[b.rank.verdict]
+    || Number(first.year === 'remake') - Number(second.year === 'remake')
     || Number(!meetsRequest(a, intent)) - Number(!meetsRequest(b, intent))
     || Number(isTheaterRecording(a)) - Number(isTheaterRecording(b))
     || Number(a.rank.seeds <= 0) - Number(b.rank.seeds <= 0)
+    || Number(first.year === 'missing') - Number(second.year === 'missing')
     || resolutionRank(a) - resolutionRank(b)
     || seedBand(a.rank.seeds) - seedBand(b.rank.seeds)
     || a.size - b.size

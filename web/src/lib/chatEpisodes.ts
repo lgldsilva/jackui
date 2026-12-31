@@ -16,13 +16,15 @@ const AUDIO_CH_RE = /(?:^|[^a-z0-9])[1-9]\.\d(?:\.\d)?(?:ch)?(?=$|[^a-z0-9])/gi
 const BARE_LAYOUT_RE = /(?:^|[^a-z0-9])[1-9]\.[01](?:\.[246])?(?=$|[^a-z0-9])/gi
 // "6 episódios", "2 OVAs": how many, not which. A number after the word, as in
 // "Temporada 2 Episódios 3 e 4", means the one before it is no count.
-const COUNT_RE = /(?:^|[^a-z0-9])\d{1,3}[._\s]*(?:epis[oó]dios|episodes|eps|especiais|specials|ovas|filmes|movies|discos|discs|dvds|[aá]udios|idiomas|legendas)(?=$|[^a-z0-9])(?![._\s-]*\d)/gi
+const COUNT_RE = /(?:^|[^a-z0-9])\d{1,3}[._\s]*(?:epis[oó]dios|episodes|eps|especiais|specials|ovas|filmes|movies|discos|discs|dvds|arquivos|files|[aá]udios|idiomas|legendas)(?=$|[^a-z0-9])(?![._\s-]*\d)/gi
+// "10 de 10 episódios", "10/10": all of them. "05/12" is still the fifth.
+const FULL_COUNT_RE = /(?:^|[^a-z0-9])(\d{1,3})[._\s]?(?:de|of|\/)[._\s]?\1(?:[._\s](?:epis[oó]dios|episodes|eps))?(?=$|[^a-z0-9])/gi
 const SE_TOKEN_RE = /(?:^|[^a-z0-9])(?:[st]\d{1,3}(?:[._\s-]*e\d{1,3})+(?:-\s*e?\d{1,3})?|s\d{1,3}|\d{1,2}x\d{1,3})(?=$|[^a-z0-9])/gi
 
 // The expressions below read what plainNumbers() returns: single spaces, and a
 // comma alone between the items of a list. Keep them free of optional spaces
 // side by side: names come from strangers, and those freeze the page.
-const SE_CHAIN_RE = /(?:^|[^a-z0-9])[st](\d{1,3})[ -]*(e\d{1,3}(?:[ ,]?e\d{1,3})*)(?:(?:-e?| - ?e)(\d{1,3})(?![a-z0-9]))?(?![a-z0-9])/gi
+const SE_CHAIN_RE = /(?:^|[^a-z0-9])[st](\d{1,3})[ -]*(e\d{1,3}(?:[ ,]?e\d{1,3})*)(?:(?:-e?|- e| - ?e| (?:a|to|at[eé]) e)(\d{1,3})(?![a-z0-9]))?(?![a-z0-9])/gi
 const CROSS_RE = /(?:^|[^a-z0-9])(\d{1,2})x(\d{1,3})(?=$|[^a-z0-9])/gi
 // Episodes without SxxEyy, alone or as a range: "Episódio 5", "EP05", else "Naruto - 05".
 const NAMED_EPISODE_RE = /\b(?:e|(?:eps?|episod(?:io|e)s?) ?)(\d{1,3})((?:,(?:e|(?:eps?|episod(?:io|e)s?) ?)?\d{1,3})*)(?: ?(?:-|a|to) ?(\d{1,3}))?(?![a-z0-9])/i
@@ -66,13 +68,13 @@ function stripMeasures(name: string): string {
     CODEC_RE, AUDIO_CODEC_CH_RE,
   ].reduce((rest, re) => rest.replace(re, ' '), name)
     // Twice: in "24 Episódios - 4 DVDs" the second count hides the first.
-    .replace(COUNT_RE, ' ').replace(COUNT_RE, ' ')
+    .replace(FULL_COUNT_RE, ' ').replace(COUNT_RE, ' ').replace(COUNT_RE, ' ')
 }
 
 const oneSpace = (text: string) => text.replace(/\s+/g, ' ')
 
 function plainNumbers(name: string): string {
-  return oneSpace(normalizeSeparators(stripMeasures(name), true))
+  return oneSpace(normalizeSeparators(stripMeasures(name.replace(/[–—]/g, '-')), true))
     .replace(SPACED_EPISODE_RE, (_, a, b) => `${a ?? b} E`)
     .replace(/ ?[,&+] ?/g, ',')
     .replace(/ (?:e|and) (?=[se]?\d|ep)/gi, ',')

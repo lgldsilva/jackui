@@ -113,7 +113,7 @@ const ASKS: readonly Ask[] = [
       { name: 'The.Office.US.2005.S01E01.1080p', verdict: 'serve' },
       { name: 'The.Office.US.S01E01.1080p.BluRay.x264', verdict: 'serve' },
     ],
-    // Without a catalog nothing tells the 2005 one apart: equal or later years are taken.
+    // Without a catalog the 2005 one cannot be refused, only ordered below.
     first: 'The.Office.UK.2001.S01E01.1080p',
   },
   {
@@ -401,11 +401,9 @@ describe('properties', () => {
     for (let seed = 1; seed <= 6; seed++) expect(shape(run(ask, shuffled(seed)))).toEqual(shape(base))
   })
 
-  it('never puts an "other" or an "uncertain" above a "serve"', () => {
+  it('puts every entry in the section of its verdict', () => {
     for (const ask of ASKS) {
       const out = run(ask)
-      const order = [...out.serve, ...out.uncertain, ...out.other].map(r => r.rank.verdict)
-      expect(order).toEqual([...order].sort((a, b) => ['serve', 'uncertain', 'other'].indexOf(a) - ['serve', 'uncertain', 'other'].indexOf(b)))
       expect(out.serve.every(r => r.rank.verdict === 'serve')).toBe(true)
       expect(out.uncertain.every(r => r.rank.verdict === 'uncertain' && r.rank.reason)).toBe(true)
       expect(out.other.every(r => r.rank.verdict === 'other' && r.rank.reason)).toBe(true)
@@ -1114,5 +1112,96 @@ describe('adversarial table: 40+ varied real release names', () => {
   it('adds at least 40 distinct release names', () => {
     const names = new Set(ATTACK_ASKS.flatMap(ask => ask.releases.map(r => r.name)))
     expect(names.size).toBeGreaterThanOrEqual(40)
+  })
+})
+
+describe('names a rule meant for another case used to hide', () => {
+  const TV = { categoryId: 5000 }
+  const only = (intent: Partial<RankIntent>, name: string) => run({ about: '', intent, releases: [{ name, verdict: 'serve', ...TV }], first: '' })
+
+  it.each([
+    ['The 100', { season: 1, episode: 1 }, 'The.100.S01E01.1080p.WEB-DL'],
+    ['The 100', { season: 1 }, 'The.100.S01.COMPLETE.1080p.BluRay.x264'],
+    ['The One', { season: 1 }, 'The.One.S01.COMPLETE.1080p.NF.WEB-DL'],
+    ['The Empress', { season: 1 }, 'The.Empress.S01.COMPLETE.1080p.NF.WEB-DL'],
+    ['The Empress', { season: 1, year: 2022 }, 'The.Empress.2022.S01.COMPLETE.1080p.NF.WEB-DL'],
+    ['Ruptura', { season: 2 }, 'Ruptura S02E01 a E10 2ª Temporada Completa 1080p WEB-DL DUAL'],
+    ['Ruptura', { season: 2 }, 'Ruptura S02E01–E10 2ª Temporada Completa 1080p WEB-DL DUAL'],
+    ['Ruptura', { season: 2 }, 'Ruptura S02E01– E10 2ª Temporada Completa 1080p WEB-DL DUAL'],
+    ['Ruptura', { season: 2 }, 'Ruptura S02 Completa – 10 de 10 episódios 1080p WEB-DL'],
+    ['Ruptura', { season: 2 }, 'Ruptura S02 Completa — 10 Arquivos 1080p WEB-DL'],
+  ] as const)('%s %o takes %s', (title, ask, name) => {
+    expect(only({ title, kind: 'tv', ...ask }, name).serve).toHaveLength(1)
+  })
+
+  it('still refuses another number, a game and a lone episode', () => {
+    expect(only({ title: 'The 100', kind: 'tv', season: 1 }, 'The.200.S01.1080p.WEB-DL').other).toHaveLength(1)
+    expect(only({ title: 'The 100', kind: 'tv', season: 1 }, 'The.Top.100.S01.1080p.WEB-DL').other).toHaveLength(1)
+    expect(only({ title: 'The Empress', kind: 'tv' }, 'The.Empress.FitGirl.Repack').other).toHaveLength(1)
+    expect(only({ title: 'Fallout', kind: 'tv' }, 'Fallout.4-EMPRESS').other).toHaveLength(1)
+    expect(only({ title: 'Ruptura', kind: 'tv', season: 2 }, 'Ruptura S02E01 a Completa 1080p').other).toHaveLength(1)
+  })
+
+  it.each([
+    ['The Office', 2001, 'The.Office.UK.2001.S01E01.1080p', 'The.Office.US.2005.S01E01.1080p', { season: 1, episode: 1 }],
+    ['The Office', 2001, 'The.Office.UK.2001.S01E01.1080p', 'The.Office.US.S01E01.1080p.BluRay.x264', { season: 1, episode: 1 }],
+    ['Cowboy Bebop', 1998, 'Cowboy.Bebop.1998.S01.1080p.BluRay', 'Cowboy.Bebop.2021.S01.1080p.NF.WEB-DL', { season: 1 }],
+  ] as const)('%s of %i comes before its remake, whatever the seeds', (title, year, right, wrong, ask) => {
+    const out = run({ about: '', intent: { title, year, kind: 'tv', ...ask }, first: '', releases: [
+      { name: wrong, verdict: 'serve', seeds: 40, ...TV }, { name: right, verdict: 'serve', seeds: 5, ...TV },
+    ] })
+    expect(out.serve[0].title).toBe(right)
+  })
+
+  it('prefers a live torrent without the year to a dead one that states it', () => {
+    const out = run({ about: '', intent: { title: 'Ruptura', year: 2022, kind: 'tv', season: 1 }, first: '', releases: [
+      { name: 'Ruptura.2022.S01.1080p.WEB-DL', verdict: 'serve', seeds: 0, ...TV },
+      { name: 'Ruptura.S01.1080p.WEB-DL', verdict: 'serve', seeds: 30, ...TV },
+    ] })
+    expect(out.serve[0].title).toBe('Ruptura.S01.1080p.WEB-DL')
+  })
+
+  it.each(['-', '–', '—'])('tells a season from one episode of it: %s', dash => {
+    const out = run({ about: '', intent: { title: 'Friends', kind: 'tv', season: 2 }, first: '', releases: [
+      { name: `Friends S02 ${dash} 05 [1080p].mkv`, verdict: 'other', seeds: 40, ...TV },
+      { name: 'Friends S02 Completa 1080p', verdict: 'serve', seeds: 5, ...TV },
+      { name: `Friends S01${dash}S10 Complete 1080p`, verdict: 'uncertain', ...TV },
+    ] })
+    expect([out.serve, out.uncertain, out.other].map(list => list.length)).toEqual([1, 1, 1])
+    expect(out.serve[0].title).toBe('Friends S02 Completa 1080p')
+  })
+
+  it('does not favour later seasons when the whole series was asked', () => {
+    const out = run({ about: '', intent: { title: 'Friends', year: 1994, kind: 'tv' }, first: '', releases: [
+      { name: 'Friends.S02.COMPLETE.720p.WEB-DL', verdict: 'serve', seeds: 1, ...TV },
+      { name: 'Friends.S01.COMPLETE.1080p.BluRay', verdict: 'serve', seeds: 100, ...TV },
+    ] })
+    expect(out.serve[0].title).toBe('Friends.S01.COMPLETE.1080p.BluRay')
+  })
+
+  it('never doubts the asked year because of an article', () => {
+    const intent: Partial<RankIntent> = { title: 'The Flash', aliases: ['Flash'], year: 1990, kind: 'tv', season: 1, episode: 1 }
+    const out = run({ about: '', intent, first: '', releases: [
+      { name: 'Flash.1990.S01E01.1080p', verdict: 'serve', seeds: 5, ...TV },
+      { name: 'The.Flash.2014.S01E01.1080p', verdict: 'serve', seeds: 40, ...TV },
+    ] })
+    expect(out.serve[0].title).toBe('Flash.1990.S01E01.1080p')
+  })
+
+  it('takes the year of a later season as it is', () => {
+    const out = run({ about: '', intent: { title: 'Ruptura', year: 2022, kind: 'tv', season: 2 }, first: '', releases: [
+      { name: 'Ruptura.S02.2025.1080p.WEB-DL', verdict: 'serve', seeds: 40, ...TV },
+      { name: 'Ruptura.S02.1080p.WEB-DL', verdict: 'serve', seeds: 5, ...TV },
+    ] })
+    expect(out.serve[0].title).toBe('Ruptura.S02.2025.1080p.WEB-DL')
+  })
+
+  it('doubts a film that matches only an alias when the asked title has a rival', () => {
+    const out = run({ about: '', intent: { title: 'The Batman', aliases: ['Batman'], kind: 'movie' }, first: '', releases: [
+      { name: 'Batman.1989.1080p.BluRay.x264', verdict: 'uncertain', seeds: 40 },
+      { name: 'The.Batman.2022.1080p.BluRay.x264', verdict: 'serve', seeds: 5 },
+    ] })
+    expect(out.serve.map(r => r.title)).toEqual(['The.Batman.2022.1080p.BluRay.x264'])
+    expect(out.uncertain.map(r => r.title)).toEqual(['Batman.1989.1080p.BluRay.x264'])
   })
 })

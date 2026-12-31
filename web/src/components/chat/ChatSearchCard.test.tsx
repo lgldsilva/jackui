@@ -64,7 +64,8 @@ describe('ChatSearchCard', () => {
       release('Severance.S01E03.1080p'),
       release('Severance.S02E05.1080p'),
     ])
-    expect(screen.getByRole('heading', { name: 'Matches' })).toBeInTheDocument()
+    expect(screen.getAllByRole('heading').map(h => h.textContent).filter(h => /^(Matches|Uncertain|Others)/.test(h ?? '')))
+      .toEqual(['Matches', 'Uncertain', 'Others (2)'])
     expect(screen.getByText('Ruptura.S02E03.2025.1080p.WEB-DL.DUAL')).toBeInTheDocument()
     expect(screen.getByText('dual audio, language not informed')).toBeInTheDocument()
     expect(screen.getByText('Season pack: it should be inside')).toBeInTheDocument()
