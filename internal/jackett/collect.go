@@ -52,29 +52,29 @@ func (c *Client) Collect(ctx context.Context, query, category string, indexers [
 		targets = c.withoutQuiet(targets)
 	}
 	started := time.Now()
-	late := map[string]bool{}
+	seen := map[string]sighting{}
 	silent := 0
 	c.searchEach(limited, query, category, targets, limits.Each, func(hit IndexerHit) {
 		if hit.Err != nil {
 			failures = append(failures, hit.Err)
 			switch {
 			case hit.Duration >= limits.Each:
-				late[hit.IndexerID] = true
+				seen[hit.IndexerID] = sighting{at: time.Now(), late: true}
 				silent++
 			case limited.Err() == nil:
-				late[hit.IndexerID] = false
+				seen[hit.IndexerID] = sighting{at: time.Now()}
 			}
 			return
 		}
 		answered = true
-		late[hit.IndexerID] = false
+		seen[hit.IndexerID] = sighting{at: time.Now()}
 		found = append(found, hit.Results...)
 	})
 	// With most of them silent the trouble is Jackett or the network.
-	if 2*silent > len(late) {
-		maps.DeleteFunc(late, func(_ string, isLate bool) bool { return isLate })
+	if !answered || 2*silent > len(seen) {
+		maps.DeleteFunc(seen, func(_ string, s sighting) bool { return s.late })
 	}
-	c.quiet.record(gen, started, late)
+	c.quiet.record(gen, started, seen)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

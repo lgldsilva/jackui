@@ -75,7 +75,9 @@ func TestCollectSkipsAnIndexerThatKeepsRunningOutOfTime(t *testing.T) {
 		t.Fatalf("slow was asked %d times, want 2 before it is skipped", n)
 	}
 	q.take("fast")
-	collect(t, client)
+	if _, err := client.Collect(t.Context(), "Show", "", nil, quickLimits); err != nil {
+		t.Fatal(err)
+	}
 	if slow, fast := q.take("slow"), q.take("fast"); slow != 0 || fast != 1 {
 		t.Fatalf("slow asked %d times, fast %d; want 0 and 1", slow, fast)
 	}
@@ -164,39 +166,74 @@ func TestCollectBlamesNoIndexerWhenJackettHangs(t *testing.T) {
 
 func TestQuietIndexers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var q quietIndexers
-		late := func(id string, started time.Time) { q.record(q.generation(), started, map[string]bool{id: true}) }
+		client := New("http://one", "k")
+		q := &client.quiet
+		see := func(started, at time.Time, late bool) {
+			q.record(q.generation(), started, map[string]sighting{"a": {at: at, late: late}})
+		}
+		late := func() { time.Sleep(time.Second); see(time.Now().Add(-time.Millisecond), time.Now(), true) }
+		want := func(skipped bool, why string) {
+			t.Helper()
+			if q.skip("a") != skipped {
+				t.Fatalf("skipped %v: %s", !skipped, why)
+			}
+		}
 		start := time.Now()
-		late("a", start)
-		late("a", start) // the same slow moment, seen by a parallel search
-		if q.skip("a") {
-			t.Fatal("one slow moment is not enough")
-		}
 		time.Sleep(time.Second)
-		late("a", time.Now())
-		if !q.skip("a") || q.skip("b") {
-			t.Fatal("want only a skipped after two slow searches")
-		}
-		time.Sleep(quietFor + time.Second)
-		if q.skip("a") {
-			t.Fatal("it must be tried again later")
-		}
-		late("a", time.Now())
-		if !q.skip("a") {
-			t.Fatal("still silent: skipped again at once")
-		}
-		q.record(q.generation(), time.Now(), map[string]bool{"a": false})
-		if q.skip("a") {
-			t.Fatal("it answered")
-		}
-		late("a", time.Now())
-		time.Sleep(time.Second)
-		late("a", time.Now())
+		see(start, time.Now(), true)
+		see(start, time.Now(), true)
+		want(false, "one slow moment, seen by two parallel searches")
+		late()
+		want(true, "two slow searches")
+		time.Sleep(29 * time.Minute)
+		want(true, "not yet half an hour")
+		time.Sleep(time.Minute)
+		want(false, "tried again after half an hour")
+		late()
+		want(true, "still silent: skipped at once")
+		see(time.Now(), time.Now().Add(time.Millisecond), false)
+		want(false, "it answered")
+
+		// A ran out at +1s and ends after B, which heard an answer at +2s.
+		start = time.Now().Add(time.Second)
+		time.Sleep(5 * time.Second)
+		see(start, start.Add(2*time.Second), false)
+		see(start, start.Add(time.Second), true)
+		late()
+		want(false, "the answer came between the two silences")
+		late()
+		want(true, "two in a row since the answer")
+		see(start, start.Add(3*time.Second), false)
+		want(true, "an answer older than the silence")
+
 		old := q.generation()
-		q.clear()
-		q.record(old, time.Now(), map[string]bool{"a": true})
-		if q.skip("a") || len(q.state) != 0 {
-			t.Fatal("another Jackett starts clean, whatever an older search saw")
+		client.SetEndpoint("http://two", "k")
+		want(false, "another Jackett")
+		time.Sleep(time.Second)
+		q.record(old, time.Now(), map[string]sighting{"a": {at: time.Now(), late: true}})
+		if len(q.state) != 0 {
+			t.Fatal("a search on the old Jackett says nothing of the new one")
 		}
 	})
+}
+
+// With nobody answering there is no proof that the silent one is to blame, and
+// skipping it would leave only the broken one.
+func TestCollectBlamesNoIndexerWhenNoneAnswers(t *testing.T) {
+	client := jackettWith(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadRequest) })
+	for range 3 {
+		if _, err := client.Collect(t.Context(), "Show", "", nil, quickLimits); err == nil {
+			t.Fatal("want an error")
+		}
+	}
+	if client.quiet.skip("slow") {
+		t.Fatal("slow is skipped")
+	}
+}
+
+func TestCollectWithoutALimitPerIndexer(t *testing.T) {
+	client := jackettWith(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, `{"Results":[{"Title":"Show"}]}`) })
+	if got, err := client.Collect(t.Context(), "Show", "", []string{"fast"}, Limits{Total: 5 * time.Second}); err != nil || len(got) != 1 {
+		t.Fatalf("got %v, err %v", got, err)
+	}
 }

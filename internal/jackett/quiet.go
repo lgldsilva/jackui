@@ -14,9 +14,16 @@ const (
 )
 
 type quietState struct {
-	strikes int
-	struck  time.Time
-	until   time.Time
+	strikes  int
+	struck   time.Time
+	until    time.Time
+	answered time.Time
+}
+
+// sighting is how one question to an indexer ended, and when.
+type sighting struct {
+	at   time.Time
+	late bool
 }
 
 // quietIndexers remembers the indexers that keep running out of time. Each one
@@ -39,9 +46,10 @@ func (q *quietIndexers) skip(id string) bool {
 	return time.Now().Before(q.state[id].until)
 }
 
-// record takes what one search saw: whether each indexer ran out of time. An
-// error is an answer too: it does not hold the search up.
-func (q *quietIndexers) record(gen int, started time.Time, late map[string]bool) {
+// record takes what one search saw of each indexer. An error is an answer too:
+// it does not hold the search up. Parallel searches report when they end, so an
+// older sighting can come after a newer one.
+func (q *quietIndexers) record(gen int, started time.Time, seen map[string]sighting) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if gen != q.gen {
@@ -50,23 +58,34 @@ func (q *quietIndexers) record(gen int, started time.Time, late map[string]bool)
 	if q.state == nil {
 		q.state = map[string]quietState{}
 	}
-	for id, isLate := range late {
-		if !isLate {
-			delete(q.state, id)
-			continue
-		}
-		s := q.state[id]
-		if !s.struck.IsZero() && !started.After(s.struck) {
-			continue // a parallel search already counted this moment
-		}
-		s.strikes++
-		s.struck = time.Now()
-		if s.strikes >= quietStrikes {
-			s.until = s.struck.Add(quietFor)
+	for id, sight := range seen {
+		q.state[id] = q.state[id].after(started, sight)
+		if s := q.state[id]; s.until.After(time.Now()) && s.struck.Equal(sight.at) {
 			slog.Info("jackett: skipping an indexer that does not answer", "indexer", id, "for", quietFor)
 		}
-		q.state[id] = s
 	}
+}
+
+func (s quietState) after(started time.Time, sight sighting) quietState {
+	if !sight.late {
+		if sight.at.After(s.answered) {
+			s.answered = sight.at
+		}
+		if sight.at.After(s.struck) {
+			s.strikes, s.until = 0, time.Time{}
+		}
+		return s
+	}
+	parallel := !s.struck.IsZero() && !started.After(s.struck)
+	if parallel || !sight.at.After(s.answered) {
+		return s
+	}
+	s.strikes++
+	s.struck = sight.at
+	if s.strikes >= quietStrikes {
+		s.until = s.struck.Add(quietFor)
+	}
+	return s
 }
 
 func (q *quietIndexers) clear() {
