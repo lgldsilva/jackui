@@ -2,6 +2,7 @@ import i18n from '../lib/i18n'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api, clearMediaToken, fetchMediaToken, type SearchResult } from '../api/client'
+import * as cast from '../api/cast'
 import { jwtExpiry } from '../api/jwtExp'
 import PlayerModal from './PlayerModal'
 import { changePreference } from './player/playbackPreference'
@@ -40,6 +41,8 @@ const files = [0, 1].map(index => ({
   index, path: 'Film' + index + '.mp4', isVideo: true, size: 100, downloaded: 100, progress: 1,
 }))
 const info = { infoHash: hash, name: 'Film', files, progress: 1, primaryFile: 0 }
+const film = { ...info, files: [files[0]] }
+const addStream = vi.fn(async () => info)
 const issue = vi.fn(async () => {
   const payload = btoa(JSON.stringify({ exp: (Date.now() + ttl) / 1000, scope: 'media' }))
   return { token: 'header.' + payload + '.sig' }
@@ -58,6 +61,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.setSystemTime(Date.UTC(2026, 0, 1))
   clearMediaToken()
+  addStream.mockReset()
   issue.mockReset()
   browser.url = ''
   vi.spyOn(globalThis, 'scrollTo').mockImplementation(() => {})
@@ -72,7 +76,7 @@ beforeEach(() => {
 
 async function answer(url: string) {
   if (url === '/auth/media-token') return issue()
-  if (url === '/stream/add') return info
+  if (url === '/stream/add') return addStream()
   if (url === '/stream/playback') return { status: 'active' }
   if (url.startsWith('/stream/probe/')) return { audio: [], subtitles: [] }
   if (url.startsWith('/stream/metadata/')) return null
@@ -89,12 +93,12 @@ afterEach(async () => {
 })
 
 const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(0) })
-const modal = (index: number) => <PlayerModal privatePlayback result={result} initialFileIndex={index} onClose={() => {}} />
+const modal = (index: number, privatePlayback = true) => <PlayerModal privatePlayback={privatePlayback} result={result} initialFileIndex={index} onClose={() => {}} />
 
-async function open(mode: Mode) {
+async function open(mode: Mode, privatePlayback = true) {
   browser.native = mode === 'Safari'
   changePreference(mode === 'Range' ? 'direct' : 'compatibility')
-  const view = render(modal(0))
+  const view = render(modal(0, privatePlayback))
   await settle()
   const video = view.container.querySelector('video')!
   if (video.preload === 'none' && !video.src) fireEvent.click(view.getByRole('button', { name: i18n.t('player.overlays.play') }))
@@ -292,6 +296,149 @@ it.each([2400, 0])('retries the current episode at %is after a failed renewal', 
   expect(retry.src).toContain('/0?token=')
   fireEvent.canPlay(retry)
   expect(retry.currentTime).toBe(target)
+})
+
+const retryButton = { name: i18n.t('player.modal.tryAgain') }
+
+async function failFilmRenewal(privatePlayback = true) {
+  addStream.mockResolvedValueOnce(film)
+  const view = await open('Range', privatePlayback)
+  expect(view.queryByTitle(files[0].path)).toBeNull()
+  const { video } = view
+  fireEvent.canPlay(video)
+  fireEvent.play(video)
+  fireEvent.playing(video)
+  video.currentTime = 2400
+  fireEvent.timeUpdate(video)
+  fireEvent.pause(video)
+  vi.setSystemTime(Date.now() + ttl)
+  issue.mockRejectedValueOnce(new Error('offline'))
+  fireEvent.error(video)
+  await settle()
+  expect(issue).toHaveBeenCalledTimes(2)
+  expect(view.container.querySelector('video')).toBeNull()
+  return view
+}
+
+it('retries a single film with a new token before attaching the source and restores 2400s', async () => {
+  const view = await failFilmRenewal()
+  const finish = holdToken()
+  fireEvent.click(view.getByRole('button', retryButton))
+  await settle()
+  expect(view.container.querySelector('video[src]')).toBeNull()
+  expect(issue).toHaveBeenCalledTimes(3)
+  await finish('fresh-film')
+  const retry = view.container.querySelector('video')!
+  expect(retry.src).toContain('/0?token=fresh-film')
+  expect(addStream).toHaveBeenCalledTimes(1)
+  fireEvent.canPlay(retry)
+  expect(retry.currentTime).toBe(2400)
+})
+
+it('keeps 2400s when the single film expires again before loading, then honors a manual zero', async () => {
+  const view = await failFilmRenewal()
+  fireEvent.click(view.getByRole('button', retryButton))
+  await settle()
+  const retry = view.container.querySelector('video')!
+  expect(retry.readyState).toBe(0)
+  expect(retry.currentTime).toBe(0)
+  fireEvent.timeUpdate(retry)
+  vi.setSystemTime(Date.now() + ttl)
+  fireEvent.error(retry)
+  await settle()
+  fireEvent.canPlay(retry)
+  expect(retry.currentTime).toBe(2400)
+  expect(issue).toHaveBeenCalledTimes(4)
+
+  vi.setSystemTime(Date.now() + ttl)
+  const finish = holdToken()
+  fireEvent.error(retry)
+  await settle()
+  retry.currentTime = 0
+  await finish('after-seek')
+  expect(retry.src).toContain('/0?token=after-seek')
+  fireEvent.canPlay(retry)
+  expect(retry.currentTime).toBe(0)
+})
+
+it('retains the pending film position across a source change before canplay', async () => {
+  const view = await failFilmRenewal()
+  fireEvent.click(view.getByRole('button', retryButton))
+  await settle()
+  fireEvent.timeUpdate(view.container.querySelector('video')!)
+  act(() => changePreference('compatibility'))
+  await settle()
+  expect(browser.url).toContain('index.m3u8')
+  const next = view.container.querySelector('video')!
+  fireEvent.canPlay(next)
+  expect(next.currentTime).toBe(2400)
+})
+
+it('sends the pending 2400s to the TV before the replacement film can play', async () => {
+  vi.spyOn(cast, 'castDevices').mockResolvedValue([{ id: 1, name: 'TV', busy: false }])
+  const start = vi.spyOn(cast, 'castStart').mockResolvedValue({
+    id: 'session', deviceId: 1, device: 'TV', infoHash: hash, fileIndex: 0,
+    title: 'Film', state: 'starting', position: 2400, duration: 7200,
+  })
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  const view = await failFilmRenewal(false)
+  fireEvent.click(view.getByRole('button', retryButton))
+  await settle()
+  fireEvent.timeUpdate(view.container.querySelector('video')!)
+  fireEvent.click(view.getByRole('button', { name: i18n.t('cast.button') }))
+  fireEvent.click(view.getByRole('menuitem', { name: 'TV' }))
+  await settle()
+  expect(start).toHaveBeenCalledWith(expect.objectContaining({ fileIndex: 0, position: 2400 }))
+})
+
+it('requests a new token on retry after an HLS 401 and a failed renewal', async () => {
+  addStream.mockResolvedValueOnce(film)
+  const view = await open('hls.js')
+  view.video.currentTime = 2400
+  issue.mockRejectedValueOnce(new Error('offline'))
+  act(() => browser.refuse())
+  await settle()
+  issue.mockResolvedValueOnce({ token: 'new-hls' })
+  fireEvent.click(view.getByRole('button', retryButton))
+  await settle()
+  expect(issue).toHaveBeenCalledTimes(3)
+  expect(browser.url).toContain('token=new-hls')
+  const retry = view.container.querySelector('video')!
+  fireEvent.canPlay(retry)
+  expect(retry.currentTime).toBe(2400)
+})
+
+it('retries a failed initial stream add even before a film has an info hash', async () => {
+  addStream.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(film)
+  changePreference('direct')
+  const movie = { ...result, infoHash: '', magnetUri: '', link: '/film.torrent' }
+  const view = render(<PlayerModal privatePlayback result={movie} onClose={() => {}} />)
+  await settle()
+  expect(view.queryByText('offline')).toBeTruthy()
+  fireEvent.click(view.getByRole('button', retryButton))
+  await settle()
+  expect(addStream).toHaveBeenCalledTimes(2)
+  expect(view.queryByText('offline')).toBeNull()
+  expect(view.container.querySelector('video')?.src).toContain('/0?token=')
+})
+
+it('retries the initial token from the session error for a single film', async () => {
+  addStream.mockResolvedValueOnce(film)
+  issue.mockRejectedValueOnce(new Error('offline'))
+  changePreference('direct')
+  const view = render(modal(0))
+  await settle()
+  const message = i18n.t('player.modal.streamStartFailed')
+  expect(view.queryByText(message)).toBeTruthy()
+  expect(view.queryByTitle(files[0].path)).toBeNull()
+  expect(view.container.querySelector('video[src]')).toBeNull()
+  fireEvent.click(view.getByRole('button', retryButton))
+  await settle()
+  expect(issue).toHaveBeenCalledTimes(2)
+  expect(addStream).toHaveBeenCalledTimes(1)
+  expect(view.queryByText(message)).toBeNull()
+  expect(view.queryByRole('button', retryButton)).toBeNull()
+  expect(view.container.querySelector('video')?.src).toContain('/0?token=')
 })
 
 it.each([681, 640, 0])('keeps a manual seek to %is through old and new Range canplay', async target => {

@@ -44,7 +44,7 @@ import { emptyWatched } from './player/watchedAccumulator'
 import { useResumePlayback } from './player/useResumePlayback'
 import { useCast } from './player/useCast'
 import { useVideoFallback } from './player/useVideoFallback'
-import { useTokenRenewal } from './player/useTokenRenewal'
+import { isMediaTokenExpired, isTokenFailure, useTokenRenewal } from './player/useTokenRenewal'
 import type { PlaybackFailure } from './player/playbackFailure'
 import { useFullscreen } from './player/useFullscreen'
 import { useFavorites } from './player/useFavorites'
@@ -53,6 +53,29 @@ import { usePlaybackProgress } from './player/usePlaybackProgress'
 import { popOutToNewTab } from './player/popOut'
 
 export type { PlaylistMeta } from './player/playerTypes'
+
+function SessionError({ streamError, tokenError, onRetry }: Readonly<{
+  streamError: string
+  tokenError: string
+  onRetry: () => void
+}>) {
+  const { t } = useTranslation()
+  return (
+    <div role="alert" className="m-5 p-4 bg-red-500/10 border border-red-500/30 rounded-xl">
+      <p className="flex items-center gap-2 text-red-400 font-medium">
+        <AlertCircle className="w-4 h-4" />
+        {t('player.modal.streamError')}
+      </p>
+      <p className="text-sm text-red-700 dark:text-red-300 mt-1">{streamError || tokenError}</p>
+      <p className="text-xs text-text-muted mt-3">
+        {streamError ? t('player.modal.streamErrorHint') : t('player.modal.tokenErrorHint')}
+      </p>
+      <button type="button" className="mt-4 text-sm text-green-400 hover:underline" onClick={onRetry}>
+        {t('player.modal.tryAgain')}
+      </button>
+    </div>
+  )
+}
 
 export default function PlayerModal({
   result,
@@ -156,7 +179,7 @@ export default function PlayerModal({
   const [mediaToken, setMediaToken] = useState('')
 
   // Frozen snapshot of the diagnostic at the moment onVideoError fired.
-  const [lastErrorDiag, setLastErrorDiag] = useState<Record<string, unknown> | null>(null)
+  const [lastErrorDiag, setLastErrorDiag] = useState<(Record<string, unknown> & { failure?: PlaybackFailure }) | null>(null)
   // Inline preview for non-playable files (txt/srt/nfo/pdf/jpg/etc).
   const [previewFileIdx, setPreviewFileIdx] = useState<number | null>(null)
 
@@ -336,7 +359,7 @@ export default function PlayerModal({
   // Play on a TV: while it lasts, the TV's position is the one that counts.
   const cast = useCast({
     info, selectedFile, videoRef, libraryEntryID, privatePlayback, audioMode, resumePosition,
-    getPlayhead: () => progressStore.getSnapshot().currentTime,
+    getPlayhead: () => retryPosition.current || progressStore.getSnapshot().currentTime,
     onStart: () => setShowResumePrompt(false),
     onReturn: position => {
       resumeFromTVRef.current = position !== null
@@ -367,17 +390,27 @@ export default function PlayerModal({
   const hls = computeIsTranscoded({ info, selectedFile, preference, transcodeAudio, forceH264, burnSubTrack, probe })
   const intent = usePlaybackIntent(source, authEnabled, hls, videoError, !automatic && !retryCopy)
   const playbackFailed = videoError || intent.blocked
-  const keepRetryPosition = () => { retryPosition.current ||= progressStore.getSnapshot().currentTime }
+  const keepRetryPosition = useCallback(() => {
+    retryPosition.current ||= progressStore.getSnapshot().currentTime
+  }, [progressStore])
   const retryHere = () => {
     keepRetryPosition()
     setVideoError(false)
     if (intent.blocked) intent.resume()
   }
+  const retryCurrent = () => {
+    retrySession()
+    retryHere()
+  }
+  const retryVideo = () => {
+    if (isTokenFailure(lastErrorDiag?.failure) || isMediaTokenExpired(mediaToken)) retryCurrent()
+    else retryHere()
+  }
 
   // In-torrent queue + transport + audio engine + keyboard/media-session.
   const transport = usePlayerTransport({
     info, selectedFile, privatePlayback, shuffle, repeat, audioMode, minimized, mediaToken, serverReady, playlist, sidebarOpen,
-    onAutoAdvance, playbackFailed, sessionFailed: !!error, retryCurrent: () => { retryHere(); retrySession() },
+    onAutoAdvance, playbackFailed, sessionFailed: !!error, retryCurrent,
     onPlaylistAdvance, onPlaylistPrevious, onProgress, videoRef, audioRef, handleRequestFullscreen,
     fileFilter, fileTypeFilter, fileSortBySize, fileSizeDesc, resetForFile, setCurrentTime, setDuration,
     chapters: probe?.chapters, playbackSpeed, setPlaybackSpeed,
@@ -404,9 +437,10 @@ export default function PlayerModal({
   const lastMedia = useRef(mediaKey)
   useEffect(() => {
     setVideoError(false)
-    retryPosition.current = lastMedia.current === mediaKey ? progressStore.getSnapshot().currentTime : 0
+    if (lastMedia.current === mediaKey) keepRetryPosition()
+    else retryPosition.current = 0
     lastMedia.current = mediaKey
-  }, [source, mediaKey, progressStore])
+  }, [source, mediaKey, keepRetryPosition])
   const videoUrls = computeMediaUrls({ preference, info, selectedFile, serverReady, mediaToken, transcodeAudio, forceH264, burnSubTrack, subActive, sidecarIdx, embeddedSub, customSubURL, localEmbeddedVttURL, autoSub: subs.autoSub, burnDefault: subtitleSettings?.burn_default === true, burnFailed, caps, authEnabled, probe, playbackID: intent.id })
   if (source && videoUrls.isTranscoded && !videoUrls.burnSubFileId && (!intent.id || intent.blocked)) videoUrls.streamURL = ''
   const { streamURL, isTranscoded, burnSubFileId } = videoUrls
@@ -483,9 +517,14 @@ export default function PlayerModal({
     setVideoError(true)
   }
 
+  const blockedMessage = () => {
+    if (intent.status === 'unavailable') return t('player.controlUnavailable')
+    if (intent.status === 'busy') return t('player.capacityBusy')
+    return t('player.replaced')
+  }
   const renderVideoError = () => intent.blocked ? (
     <div role="status" className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/85 text-white p-6 text-center">
-      <p>{t(intent.status === 'unavailable' ? 'player.controlUnavailable' : intent.status === 'busy' ? 'player.capacityBusy' : 'player.replaced')}</p>
+      <p>{blockedMessage()}</p>
       <button className="rounded-lg bg-green-700 px-4 py-2" onClick={retryHere}>{t('player.resumeHere')}</button>
     </div>
   ) : (
@@ -494,7 +533,7 @@ export default function PlayerModal({
       selectedFile={selectedFile}
       lastErrorDiag={lastErrorDiag}
       videoDiagnostic={videoDiagnostic}
-      onRetry={retryHere}
+      onRetry={retryVideo}
     />
   )
 
@@ -551,18 +590,7 @@ export default function PlayerModal({
           )}
 
           {/* Error state */}
-          {error && (
-            <div className="m-5 p-4 bg-red-500/10 border border-red-500/30 rounded-xl">
-              <p className="flex items-center gap-2 text-red-400 font-medium">
-                <AlertCircle className="w-4 h-4" />
-                {t('player.modal.streamError')}
-              </p>
-              <p className="text-sm text-red-700 dark:text-red-300 mt-1">{error}</p>
-              <p className="text-xs text-text-muted mt-3">
-                {t('player.modal.streamErrorHint')}
-              </p>
-            </div>
-          )}
+          {error && <SessionError streamError={streamError} tokenError={tokenError} onRetry={retrySession} />}
 
           {/* Active stream */}
           {info && (

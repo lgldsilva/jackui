@@ -78,7 +78,8 @@ export function useStreamSession(deps: {
   // Hash whose authoritative streamAdd failed: the torrent isn't active on the
   // server, so /stream/info can only 404 — the progress poll stays off for it
   // even when the metadata-cache preview already filled `info`.
-  const [addFailedHash, setAddFailedHash] = useState('')
+  // A torrent URL can fail before its hash is known (''). Only null means no failure.
+  const [addFailedHash, setAddFailedHash] = useState<string | null>(null)
   // Hash holding the active viewer lease. Set ONLY by the authoritative
   // streamAdd resolution — never by the metadata-cache preview, which fills
   // `info` before the torrent is active on the server: AcquireViewerFor
@@ -92,7 +93,7 @@ export function useStreamSession(deps: {
   const [tokenAttempt, setTokenAttempt] = useState(0)
   const [addAttempt, setAddAttempt] = useState(0)
   const retrySession = () => {
-    if (addFailedHash) setAddAttempt(n => n + 1)
+    if (addFailedHash !== null) setAddAttempt(n => n + 1)
     setMediaToken('')
     setTokenAttempt(n => n + 1)
   }
@@ -131,9 +132,9 @@ export function useStreamSession(deps: {
     // reset, no regression); cold start (1st track) also resets normally.
     const warmHold = everReadyRef.current && audioMode
     streamAddDoneRef.current = false
-    const retrying = addFailedHash && addFailedHash === result.infoHash?.toLowerCase()
-    const openingFile = retrying ? selectedFile : initialFileIndex
-    setAddFailedHash('')
+    const retrying = addFailedHash === (result.infoHash ?? '').toLowerCase()
+    const openingFile = retrying && selectedFile >= 0 ? selectedFile : initialFileIndex
+    setAddFailedHash(null)
     // A full reset tears the outgoing player down NOW, so its lease goes with
     // it. A warm hold keeps the outgoing torrent playing with its lease until
     // something moves the UI onto the new torrent: the metadata preview (see

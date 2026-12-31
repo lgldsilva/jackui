@@ -7,6 +7,15 @@ import type { PlaybackFailure } from './playbackFailure'
 // A token refused again this soon was not refused for being old.
 const RENEWAL_GAP_MS = 60_000
 
+export function isTokenFailure(failure?: PlaybackFailure) {
+  return failure?.status === 401 || failure?.tokenExpired === true
+}
+
+export function isMediaTokenExpired(token: string) {
+  const exp = jwtExpiry(token)
+  return exp !== null && Date.now() >= exp
+}
+
 type Playback = {
   mediaKey: string
   url: string
@@ -20,7 +29,9 @@ function capturePosition(playback: Playback, failure: PlaybackFailure) {
   const { videoRef, retryPosition, progressStore } = playback
   const saved = retryPosition.current || progressStore.getSnapshot().currentTime
   return () => {
-    const position = failure.tokenExpired ? videoRef.current?.currentTime ?? saved : saved
+    // Until the pending seek is applied, a replacement element still reads zero.
+    const nativeTime = failure.tokenExpired ? videoRef.current?.currentTime : undefined
+    const position = retryPosition.current || (nativeTime ?? saved)
     progressStore.setCurrentTime(position)
     return position
   }
@@ -42,7 +53,7 @@ export function useTokenRenewal(mediaToken: string, setMediaToken: (token: strin
   useEffect(() => () => { renewing.current = null }, [mediaKey, url, mediaToken])
 
   return async (failure: PlaybackFailure): Promise<boolean> => {
-    if (failure.status !== 401 && !failure.tokenExpired) return false
+    if (!isTokenFailure(failure)) return false
     if (renewing.current) return renewing.current
     if (Date.now() - renewedAt.current < RENEWAL_GAP_MS) return false
     const position = playback && capturePosition(playback, failure)
@@ -86,8 +97,7 @@ export function useNativeTokenRecovery({ videoRef, token, fileKey, onFailure, re
 
   const recover = () => {
     if (!token || !onFailure || videoRef.current?.error?.code === 1) return false
-    const exp = jwtExpiry(token)
-    if (exp === null || Date.now() < exp) return false
+    if (!isMediaTokenExpired(token)) return false
     pending.current = token
     onFailure({ reason: 'playback', tokenExpired: true })
     return true
