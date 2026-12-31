@@ -1226,6 +1226,28 @@ describe('chatPick', () => {
 
       const ruptura = makeMatch({ tmdbId: 95396, title: 'Ruptura', originalTitle: 'Severance', year: 2022, kind: 'tv' })
       expect(resolveUserYear({ title: 'Severance', year: 2022, kind: 'tv' }, makeYearOrigin(ruptura, 0))).toBe(0)
+      expect(resolveUserYear({ title: 'Breaking Bad', year: 2008, kind: 'tv' }, fromCatalog, 'procure Breaking Bad 2008')).toBe(2008)
+      expect(resolveUserYear({ title: 'Breaking Bad', year: 2008, kind: 'tv' }, fromCatalog, 'e em 4K?')).toBe(0)
+      expect(resolveUserYear({ title: 'Severance', year: 2022, kind: 'tv' }, makeYearOrigin(ruptura, 0), 'Severance 2022')).toBe(2022)
+    })
+
+    it('keeps season packs that include season 1 uncertain on another year while preserving later-season episodes', () => {
+      const officeUk = makeMatch({ tmdbId: 2996, title: 'The Office', originalTitle: 'The Office', year: 2001, kind: 'tv' })
+      const officeReq = { title: 'The Office', aliases: [] }
+      expect(identifyChosenTitle({
+        name: 'The.Office.2005.S01-S09', chosen: officeUk, candidates: [officeUk], request: officeReq, category: 'unknown',
+      })).toEqual({ identified: false, reason: 'oddYear' })
+      expect(identifyChosenTitle({
+        name: 'The.Office.2005.S01E01', chosen: officeUk, candidates: [officeUk], request: officeReq, category: 'unknown',
+      })).toEqual({ identified: false, reason: 'oddYear' })
+      expect(identifyChosenTitle({
+        name: 'The.Office.2005.S02E03', chosen: officeUk, candidates: [officeUk], request: officeReq, category: 'unknown',
+      })).toEqual({ identified: true })
+
+      const ruptura = makeMatch({ tmdbId: 95396, title: 'Ruptura', originalTitle: 'Severance', year: 2022, kind: 'tv' })
+      expect(identifyChosenTitle({
+        name: 'Severance.S02E03.2025.1080p', chosen: ruptura, candidates: [ruptura], request: { title: 'Severance', aliases: [] }, category: 'unknown',
+      })).toEqual({ identified: true })
     })
 
     it('maps category ids and enforces remake rule on S01 / 1ª temporada even with TV category', () => {

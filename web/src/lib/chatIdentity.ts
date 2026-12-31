@@ -117,6 +117,7 @@ function hasSeriesMarkers(name: string, phrases: readonly string[]): boolean {
 
 function hasLaterSeasonMarker(name: string): boolean {
   const { all } = extractSeasons(name)
+  if (all.size === 0 || all.has(1)) return false
   for (const season of all) {
     if (season > 1) return true
   }
