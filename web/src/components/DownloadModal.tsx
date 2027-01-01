@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
-import { Download, Server } from 'lucide-react'
+import { Download, Play, Server } from 'lucide-react'
 import { getClients, type DownloadClient, type SearchResult } from '../api/client'
 import type { FileIntent } from '../lib/chatFiles'
 import { selectedTotals } from '../lib/driveDirect'
@@ -23,6 +23,8 @@ type DownloadModalProps = {
   readonly initialFileIndices?: readonly number[]
   readonly chatIntent?: FileIntent
   readonly nested?: boolean
+  // Watch it instead: shown next to the title.
+  readonly onPlay?: () => void
 }
 
 type Opening = DownloadModalProps & {
@@ -107,13 +109,13 @@ function OpenDownload(props: Opening) {
         />
       }
     >
-      <DownloadBody modal={modal} result={props.result} renew={props.renew} />
+      <DownloadBody modal={modal} result={props.result} renew={props.renew} onPlay={props.onPlay} />
     </Sheet>
   )
 }
 
-function DownloadBody({ modal, result, renew }: {
-  readonly modal: Modal; readonly result: SearchResult; readonly renew: () => void
+function DownloadBody({ modal, result, renew, onPlay }: {
+  readonly modal: Modal; readonly result: SearchResult; readonly renew: () => void; readonly onPlay?: () => void
 }) {
   const { t } = useTranslation()
   const { clients, picker, actions, large, needsReload, setDest } = modal
@@ -123,6 +125,12 @@ function DownloadBody({ modal, result, renew }: {
       <div className="bg-surface rounded-lg p-3">
         <p className="text-sm text-text-primary line-clamp-2">{result.title}</p>
         <p className="text-xs text-text-muted mt-1">{result.tracker}</p>
+        {onPlay && !loading && !success && (
+          <button type="button" onClick={onPlay} className="btn-secondary min-h-[40px] text-xs inline-flex items-center gap-1.5 mt-2">
+            <Play className="w-3.5 h-3.5 fill-current" aria-hidden />
+            {t('chat.play.action')}
+          </button>
+        )}
       </div>
       <fieldset disabled={picker.chat && loading} className="contents">
         <ClientPicker {...clients} />

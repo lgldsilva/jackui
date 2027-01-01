@@ -1,12 +1,13 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { MessageSquare, Trash2 } from 'lucide-react'
 import NavHeader from '../components/NavHeader'
 import DownloadModal from '../components/DownloadModal'
 import ChatNotice from '../components/chat/ChatNotice'
 import ChatComposer from '../components/chat/ChatComposer'
+import ChatPlay from '../components/chat/ChatPlay'
 import ChatTurnView from '../components/chat/ChatTurnView'
-import { CHAT_EXAMPLES } from '../components/chat/types'
+import { CHAT_EXAMPLES, type ChatDownload } from '../components/chat/types'
 import { useChatSession } from '../components/chat/useChatSession'
 import { useAuth } from '../auth/AuthContext'
 import { usePermissions } from '../auth/permissions'
@@ -21,6 +22,7 @@ export default function ChatPage() {
   const [revealHidden] = useRevealHidden()
   const canDownloads = can('downloads')
   const canSearch = can('search')
+  const canPlay = can('play')
   const sessionKey = `${user?.id ?? 'anon'}|${incognito ? '1' : '0'}|${revealHidden ? '1' : '0'}`
   const composerInputRef = useRef<HTMLInputElement | null>(null)
   const focusComposerAfterAcceptRef = useRef(false)
@@ -32,6 +34,14 @@ export default function ChatPage() {
     canSearch,
     refreshAuthConfig,
   })
+
+  // It belongs to the conversation on screen, like the download window.
+  const [playing, setPlaying] = useState<{ target: ChatDownload; session: string } | null>(null)
+  const playTarget = playing?.session === sessionKey ? playing.target : null
+  const openPlay = (target: ChatDownload) => {
+    chat.setDownloadTarget(null)
+    setPlaying({ target, session: sessionKey })
+  }
 
   useEffect(() => {
     if (!chat.noticeAccepted || !focusComposerAfterAcceptRef.current) return
@@ -98,6 +108,7 @@ export default function ChatPage() {
                 onExample={handleExample}
                 onSearchSources={(intent, resolved) => void chat.runDirectAction({ ...intent, action: 'search' }, intent.title, resolved)}
                 onDownload={chat.setDownloadTarget}
+                onPlay={canPlay ? openPlay : undefined}
                 onCheckLibrary={(s, originYear) => void chat.runDirectAction(chat.intentFromSuggestion('library', s, originYear), s.title)}
                 onSearchSuggestion={(s, originYear) => void chat.runDirectAction(chat.intentFromSuggestion('search', s, originYear), s.title)}
                 onPick={(turnId, key) => void chat.choosePick(turnId, key)}
@@ -125,7 +136,15 @@ export default function ChatPage() {
         <DownloadModal
           result={chat.downloadTarget.result}
           chatIntent={chat.downloadTarget.intent}
+          onPlay={canPlay && (chat.downloadTarget.result.playable ?? true) ? () => openPlay(chat.downloadTarget!) : undefined}
           onClose={() => chat.setDownloadTarget(null)}
+        />
+      )}
+      {playTarget && (
+        <ChatPlay
+          target={playTarget}
+          onClose={() => setPlaying(null)}
+          onDownload={canDownloads ? () => { setPlaying(null); chat.setDownloadTarget(playTarget) } : undefined}
         />
       )}
     </div>

@@ -70,10 +70,20 @@ vi.mock('../lib/reveal', () => ({
 }))
 vi.mock('../components/NavHeader', () => ({ default: () => <nav aria-label="nav" /> }))
 vi.mock('../components/DownloadModal', () => ({
-  default: ({ result, onClose }: { result: SearchResult; onClose: () => void }) => (
+  default: ({ result, onClose, onPlay }: { result: SearchResult; onClose: () => void; onPlay?: () => void }) => (
     <div data-testid="download-modal">
       <span>{result.title}</span>
+      {onPlay && <button type="button" onClick={onPlay}>Watch from modal</button>}
       <button type="button" onClick={onClose}>Close modal</button>
+    </div>
+  ),
+}))
+
+vi.mock('../components/chat/ChatPlay', () => ({
+  default: ({ target, onDownload }: { target: { result: SearchResult; intent: ChatIntent }; onDownload?: () => void }) => (
+    <div data-testid="chat-play">
+      <span>{`${target.result.title} E${target.intent.episode}`}</span>
+      {onDownload && <button type="button" onClick={onDownload}>Download instead</button>}
     </div>
   ),
 }))
@@ -164,6 +174,33 @@ describe('ChatPage', () => {
   })
 
   afterEach(cleanup)
+
+  it('plays a result, straight from the list or from the download window', async () => {
+    m.interpret.mockResolvedValue(intent({ action: 'search', title: 'Ruptura', kind: 'tv', season: 2, episode: 3 }))
+    m.search.mockResolvedValue([result({ title: 'Ruptura.S02E03.1080p' })])
+    renderChat()
+    await acceptNotice()
+    await send('ruptura s02e03')
+    fireEvent.click(await screen.findByRole('button', { name: 'Watch' }))
+    expect(screen.getByTestId('chat-play')).toHaveTextContent('Ruptura.S02E03.1080p E3')
+    fireEvent.click(screen.getByText('Download instead'))
+    expect(screen.queryByTestId('chat-play')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByText('Watch from modal'))
+    expect(screen.queryByTestId('download-modal')).not.toBeInTheDocument()
+    expect(screen.getByTestId('chat-play')).toHaveTextContent('Ruptura.S02E03.1080p E3')
+  })
+
+  it('offers no playback without the permission', async () => {
+    m.can.mockImplementation((key: string) => key !== 'play')
+    m.interpret.mockResolvedValue(intent({ action: 'search', title: 'Ruptura', kind: 'tv', season: 2, episode: 3 }))
+    m.search.mockResolvedValue([result({ title: 'Ruptura.S02E03.1080p' })])
+    renderChat()
+    await acceptNotice()
+    await send('ruptura s02e03')
+    fireEvent.click(await screen.findByRole('button', { name: 'Download' }))
+    expect(screen.queryByRole('button', { name: 'Watch' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Watch from modal')).not.toBeInTheDocument()
+  })
 
   it('requires accepting the privacy notice before sending and re-shows it in incognito', async () => {
     const view = renderChat()

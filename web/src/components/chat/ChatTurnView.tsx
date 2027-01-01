@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { sameTitle } from '../../lib/chatRank'
+import { sameTitle, type RankedResult } from '../../lib/chatRank'
 import type { TFunction } from 'i18next'
 import { AlertCircle, AlertTriangle, Loader2, RefreshCw } from 'lucide-react'
 import type { ChatIntent, ChatSuggestion } from '../../api/chat'
@@ -22,6 +22,7 @@ type ChatTurnViewProps = {
   readonly onExample: (text: string) => void
   readonly onSearchSources: (intent: ChatIntent, resolved?: ResolvedTitle) => void
   readonly onDownload: (target: ChatDownload) => void
+  readonly onPlay?: (target: ChatDownload) => void
   readonly onCheckLibrary: (suggestion: ChatSuggestion, originYear?: number) => void
   readonly onSearchSuggestion: (suggestion: ChatSuggestion, originYear?: number) => void
   readonly onPick: (turnId: number, choiceKey: string) => void
@@ -70,6 +71,7 @@ export default function ChatTurnView({
   onExample,
   onSearchSources,
   onDownload,
+  onPlay,
   onCheckLibrary,
   onSearchSuggestion,
   onPick,
@@ -92,6 +94,7 @@ export default function ChatTurnView({
     onExample,
     onSearchSources,
     onDownload,
+    onPlay,
     onCheckLibrary,
     onSearchSuggestion,
     onPick,
@@ -145,7 +148,7 @@ function renderTurnBody(args: RenderBodyArgs) {
     )
   }
   if (turn.kind === 'library') return renderLibraryTurn(turn, args.onSearchSources)
-  if (turn.kind === 'search') return renderSearchTurn(turn, args.canDownloads, args.onDownload)
+  if (turn.kind === 'search') return renderSearchTurn(turn, args.canDownloads, args.onDownload, args.onPlay)
   if (turn.kind === 'suggest') {
     return (
       <ChatSuggestCard
@@ -219,7 +222,9 @@ function renderSearchTurn(
   turn: Extract<ChatTurn, { kind: 'search' }>,
   canDownload: boolean,
   onDownload: (target: ChatDownload) => void,
+  onPlay?: (target: ChatDownload) => void,
 ) {
+  const target = (result: RankedResult): ChatDownload => ({ result, intent: { ...turn.intent, doubtful: !sameTitle(result.rank) } })
   return (
     <div className="space-y-2">
       <CatalogMeta
@@ -235,7 +240,8 @@ function renderSearchTurn(
         canDownload={canDownload}
         secondQueryFailed={turn.secondQueryFailed}
         resultQueries={turn.resultQueries}
-        onDownload={result => onDownload({ result, intent: { ...turn.intent, doubtful: !sameTitle(result.rank) } })}
+        onDownload={result => onDownload(target(result))}
+        onPlay={onPlay && (result => onPlay(target(result)))}
       />
     </div>
   )

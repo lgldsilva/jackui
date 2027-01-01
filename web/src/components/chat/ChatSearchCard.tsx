@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle, Download, ExternalLink } from 'lucide-react'
+import { AlertTriangle, Download, ExternalLink, Play } from 'lucide-react'
 import type { ChatIntent } from '../../api/chat'
 import { formatBytes } from '../../lib/format'
 import { searchHref } from '../../lib/cardNav'
@@ -16,11 +16,13 @@ type ChatSearchCardProps = {
   readonly secondQueryFailed?: string
   readonly resultQueries?: readonly string[]
   readonly onDownload: (result: RankedResult) => void
+  readonly onPlay?: (result: RankedResult) => void
 }
 
 type RowProps = {
   readonly canDownload: boolean
   readonly onDownload: (result: RankedResult) => void
+  readonly onPlay?: (result: RankedResult) => void
 }
 
 type ListProps = RowProps & { readonly items: readonly RankedResult[] }
@@ -71,6 +73,7 @@ export default function ChatSearchCard({
   secondQueryFailed,
   resultQueries,
   onDownload,
+  onPlay,
 }: ChatSearchCardProps) {
   const { t } = useTranslation()
   const { serve, uncertain, other, total } = ranked
@@ -91,9 +94,9 @@ export default function ChatSearchCard({
       {found > 0 && total.serve + total.uncertain === 0 && (
         <p className="text-sm text-text-secondary">{t('chat.search.noneMatched')}</p>
       )}
-      <Section heading={t('chat.search.section.serve')} items={serve} total={total.serve} {...queryLinks} canDownload={canDownload} onDownload={onDownload} />
-      <Section heading={t('chat.search.section.uncertain')} items={uncertain} total={total.uncertain} {...queryLinks} canDownload={canDownload} onDownload={onDownload} />
-      <OthersSection items={other} total={total.other} {...queryLinks} canDownload={canDownload} onDownload={onDownload} />
+      <Section heading={t('chat.search.section.serve')} items={serve} total={total.serve} {...queryLinks} canDownload={canDownload} onDownload={onDownload} onPlay={onPlay} />
+      <Section heading={t('chat.search.section.uncertain')} items={uncertain} total={total.uncertain} {...queryLinks} canDownload={canDownload} onDownload={onDownload} onPlay={onPlay} />
+      <OthersSection items={other} total={total.other} {...queryLinks} canDownload={canDownload} onDownload={onDownload} onPlay={onPlay} />
     </div>
   )
 }
@@ -132,7 +135,7 @@ type QueryLinksProps = {
   readonly resultQueries?: readonly string[]
 }
 
-function Section({ heading, items, total, primaryQuery, resultQueries, canDownload, onDownload }: ListProps & QueryLinksProps & {
+function Section({ heading, items, total, primaryQuery, resultQueries, canDownload, onDownload, onPlay }: ListProps & QueryLinksProps & {
   readonly heading: string
   readonly total: number
 }) {
@@ -140,14 +143,14 @@ function Section({ heading, items, total, primaryQuery, resultQueries, canDownlo
   return (
     <section className="space-y-1">
       <SectionHeading>{heading}</SectionHeading>
-      <ResultList items={items} canDownload={canDownload} onDownload={onDownload} />
+      <ResultList items={items} canDownload={canDownload} onDownload={onDownload} onPlay={onPlay} />
       <MoreLine shown={items.length} total={total} primaryQuery={primaryQuery} resultQueries={resultQueries} />
     </section>
   )
 }
 
 // Collapsed by default: the person asked for one thing, these are others.
-function OthersSection({ items, total, primaryQuery, resultQueries, canDownload, onDownload }: ListProps & QueryLinksProps & { readonly total: number }) {
+function OthersSection({ items, total, primaryQuery, resultQueries, canDownload, onDownload, onPlay }: ListProps & QueryLinksProps & { readonly total: number }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   if (total === 0) return null
@@ -166,7 +169,7 @@ function OthersSection({ items, total, primaryQuery, resultQueries, canDownload,
       </div>
       {open && (
         <>
-          <ResultList items={items} canDownload={canDownload} onDownload={onDownload} />
+          <ResultList items={items} canDownload={canDownload} onDownload={onDownload} onPlay={onPlay} />
           <MoreLine shown={items.length} total={total} primaryQuery={primaryQuery} resultQueries={resultQueries} />
         </>
       )}
@@ -215,17 +218,17 @@ function MoreLine({ shown, total, primaryQuery, resultQueries }: QueryLinksProps
   )
 }
 
-function ResultList({ items, canDownload, onDownload }: ListProps) {
+function ResultList({ items, canDownload, onDownload, onPlay }: ListProps) {
   return (
     <ul className="divide-y divide-default">
       {items.map((item) => (
-        <SearchResultRow key={resultIdentity(item)} item={item} canDownload={canDownload} onDownload={onDownload} />
+        <SearchResultRow key={resultIdentity(item)} item={item} canDownload={canDownload} onDownload={onDownload} onPlay={onPlay} />
       ))}
     </ul>
   )
 }
 
-function SearchResultRow({ item, canDownload, onDownload }: RowProps & { readonly item: RankedResult }) {
+function SearchResultRow({ item, canDownload, onDownload, onPlay }: RowProps & { readonly item: RankedResult }) {
   const { t } = useTranslation()
   return (
     <li className="py-2.5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -238,7 +241,10 @@ function SearchResultRow({ item, canDownload, onDownload }: RowProps & { readonl
           </p>
         )}
       </div>
-      {canDownload && <DownloadButton onClick={() => onDownload(item)} />}
+      <div className="flex gap-2 self-start sm:self-center">
+        {onPlay && (item.playable ?? true) && <PlayButton onClick={() => onPlay(item)} />}
+        {canDownload && <DownloadButton onClick={() => onDownload(item)} />}
+      </div>
     </li>
   )
 }
@@ -278,13 +284,27 @@ const Chip = ({ label, className = '' }: { readonly label: string; readonly clas
   </span>
 )
 
+function PlayButton({ onClick }: { readonly onClick: () => void }) {
+  const { t } = useTranslation()
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="btn-secondary min-h-[40px] text-xs inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+    >
+      <Play className="w-3.5 h-3.5 fill-current" aria-hidden />
+      {t('chat.play.action')}
+    </button>
+  )
+}
+
 function DownloadButton({ onClick }: { readonly onClick: () => void }) {
   const { t } = useTranslation()
   return (
     <button
       type="button"
       onClick={onClick}
-      className="btn-primary min-h-[40px] text-xs inline-flex items-center justify-center gap-1.5 whitespace-nowrap self-start sm:self-center"
+      className="btn-primary min-h-[40px] text-xs inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
     >
       <Download className="w-3.5 h-3.5" aria-hidden />
       {t('chat.search.download')}

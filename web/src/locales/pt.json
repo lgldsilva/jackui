@@ -3142,6 +3142,13 @@
     }
   },
   "chat": {
+    "play": {
+      "action": "Assistir",
+      "title": "Abrir no player",
+      "opening": "Procurando o arquivo certo…",
+      "notYet": "O torrent ainda não mandou a lista de arquivos. Tente de novo em instantes.",
+      "failed": "Não foi possível abrir este torrent agora."
+    },
     "title": "Chat",
     "subtitle": "Pergunte com suas palavras o que já tem, o que buscar ou o que assistir.",
     "clear": "Limpar",
