@@ -216,13 +216,16 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
       // still works.
       return
     }
+    // The same item again is not a request for its file: what plays goes on.
+    const stay = (list: PlaylistState) => setCurrent({
+      ...playlistItemToResult(list.items[list.order[list.position]]), passive, request: requestRef.current, picked: pickedRef.current,
+    })
     let next = pl.position + delta
     const len = pl.order.length
 
     // Repeat-one short-circuits with the same item (caller may use this to replay)
     if (repeatRef.current === 'one' && delta > 0) {
-      const same = playlistItemToResult(pl.items[pl.order[pl.position]])
-      setCurrent({ ...same, passive, request: requestRef.current })
+      stay(pl)
       return
     }
     if (next >= len) {
@@ -238,13 +241,17 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
       if (repeatRef.current === 'all') next = len - 1
       else next = 0
     }
+    if (next === pl.position) {
+      stay(pl)
+      return
+    }
     const updated = { ...pl, position: next }
     setPlaylist(updated)
     playlistRef.current = updated
     // DIAGNOSTIC: every item change by advance (gesture OR onEnded) lands in the
     // server log — to pin down "ghost" track switches on the iPhone.
     clientLog('info', 'player', 'goTo item change', { delta, from: pl.position, to: next, item: pl.order[next], repeat: repeatRef.current })
-    setCurrent({ ...playlistItemToResult(pl.items[pl.order[next]]), passive, request: next === pl.position ? requestRef.current : ++requestRef.current })
+    setCurrent({ ...playlistItemToResult(pl.items[pl.order[next]]), passive, request: ++requestRef.current })
   }, [])
 
   const next = useCallback(() => goTo(1), [goTo])
@@ -324,7 +331,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
     setForcedKind(null)
     lastTimeRef.current = current?.initialSeek ?? 0
     pickedRef.current = undefined
-  }, [current?.result.infoHash, current?.fileIdx])
+  }, [playbackKey(current?.result), current?.fileIdx])
 
   // Memoized so it keeps a stable identity while `playlist` doesn't change —
   // otherwise a fresh object every render invalidated the `api` value memo

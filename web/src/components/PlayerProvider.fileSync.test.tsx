@@ -81,7 +81,13 @@ describe('PlayerProvider ?f= sync within one torrent (#200)', () => {
     expect(new URLSearchParams(loc).get('f')).toBe('2')
   })
 
-  it('keeps the picked file when Previous has no item to go to', async () => {
+  it.each([
+    ['Previous has no item to go to', false, 'none'],
+    ['Previous has no item to go to, after Cinema/Music', true, 'none'],
+    ['the item repeats', false, 'one'],
+    ['the item repeats, after Cinema/Music', true, 'one'],
+  ])('keeps the picked file when %s', async (_, switched, repeat) => {
+    setMediaMode('video')
     mount()
     const item = (id: number, fileIndex: number) => ({
       id, playlistId: 1, position: id, title: 'Show', infoHash: HASH, fileIndex, magnet: `magnet:?xt=urn:btih:${HASH}`, addedAt: '',
@@ -90,12 +96,29 @@ describe('PlayerProvider ?f= sync within one torrent (#200)', () => {
     await screen.findByTestId('player')
     const first = modal.props!.fileRequest
     await act(async () => { modal.props!.onFileSelected?.(0) })
-    await act(async () => { modal.props!.onPlaylistPrevious?.() })
+    if (switched) await act(async () => { setMediaMode('audio') })
+    while (modal.props!.repeat !== repeat) await act(async () => { api!.cycleRepeat() })
+    await act(async () => { repeat === 'one' ? modal.props!.onPlaylistAdvance?.() : modal.props!.onPlaylistPrevious?.() })
     expect(modal.props!.fileRequest).toBe(first)
+    expect(modal.props!.initialFileIndex).toBe(0)
+    expect(new URLSearchParams(loc).get('f')).toBe('0')
 
+    while (modal.props!.repeat !== 'none') await act(async () => { api!.cycleRepeat() })
     await act(async () => { modal.props!.onPlaylistAdvance?.() })
     expect(modal.props!.initialFileIndex).toBe(5)
     expect(modal.props!.fileRequest).not.toBe(first)
+  })
+
+  it('does not carry the picked file to another source without a hash', async () => {
+    setMediaMode('video')
+    mount()
+    const link = (n: number) => ({ title: 'Show', infoHash: '', magnetUri: '', link: `https://example.test/${n}.torrent` }) as never
+    await act(async () => { api!.playSingle(link(1), 2) })
+    await screen.findByTestId('player')
+    await act(async () => { modal.props!.onFileSelected?.(3) })
+    await act(async () => { api!.playSingle(link(2), 2) })
+    await act(async () => { setMediaMode('audio') })
+    expect(modal.props!.initialFileIndex).toBe(2)
   })
 
   it('keeps the file picked inside the player when switching between Cinema and Music', async () => {
