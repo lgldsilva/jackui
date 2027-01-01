@@ -61,8 +61,7 @@ export default function ChatPage() {
   }
 
   return (
-    // The player sits between the conversation and the composer: the room for it goes there, not below.
-    <div className="min-h-[calc(100dvh-var(--tab-bar-h,0px))] mb-[calc(-1*var(--mini-player-h,0px))] flex flex-col bg-surface">
+    <div className="min-h-[calc(100dvh-var(--tab-bar-h,0px))] flex flex-col bg-surface">
       <NavHeader />
       <main id="main-content" tabIndex={-1} className="flex-1 flex flex-col min-w-0">
         <div className="flex-1 w-full max-w-3xl mx-auto px-3 sm:px-6 py-4 sm:py-6 flex flex-col gap-4">
@@ -121,6 +120,7 @@ export default function ChatPage() {
               />
             ))}
           </section>
+          {/* The minimized player sits above the composer: room to scroll the end out from behind it. */}
           <div className="h-[var(--mini-player-h,0px)] flex-shrink-0" aria-hidden />
         </div>
 

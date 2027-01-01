@@ -107,10 +107,14 @@ test('phone: what plays minimized goes on from screen to screen, above the bars'
   const bottom = (at: string) => page.locator(at).evaluate(el => el.getBoundingClientRect().bottom)
   expect(await bottom('[data-mini-player]')).toBeLessThanOrEqual(await top('form:has(#chat-message-input)') + 1)
   expect(await bottom('form:has(#chat-message-input)')).toBeLessThanOrEqual(await top('.tab-bar') + 1)
-  // And the end of the conversation scrolls out from behind it.
-  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight))
-  expect(await bottom('#main-content section[aria-live]')).toBeLessThanOrEqual(await top('[data-mini-player]') + 1)
-  expect(await bottom('form:has(#chat-message-input)')).toBeLessThanOrEqual(await top('.tab-bar') + 1)
-  expect(await top('form:has(#chat-message-input)')).toBeGreaterThanOrEqual(await bottom('[data-mini-player]') - 1)
+  // And the end of the conversation scrolls out from behind it, long or short.
+  await page.locator('#main-content button', { hasText: /Got it|Entendi/ }).click()
+  for (const size of [{ width: 390, height: 844 }, { width: 390, height: 1200 }, { width: 390, height: 600 }]) {
+    await page.setViewportSize(size)
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight))
+    expect(await bottom('#main-content section[aria-live]')).toBeLessThanOrEqual(await top('[data-mini-player]') + 1)
+    expect(await bottom('form:has(#chat-message-input)')).toBeLessThanOrEqual(await top('.tab-bar') + 1)
+    expect(await top('form:has(#chat-message-input)')).toBeGreaterThanOrEqual(await bottom('[data-mini-player]') - 1)
+  }
   await shot(page, 'phone', '/chat-playing-end')
 })

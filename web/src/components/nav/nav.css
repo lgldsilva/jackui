@@ -22,6 +22,8 @@
 
 /* Room at the end of a screen for what stays fixed at the bottom. */
 body { padding-bottom: calc(var(--tab-bar-h, 0px) + var(--mini-player-h, 0px)); }
+/* The chat leaves that room above its message box instead. */
+body:has(#chat-message-input) { padding-bottom: var(--tab-bar-h, 0px); }
 
 .tab-bar { display: none; }
 @media (max-width: 767.98px) {

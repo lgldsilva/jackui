@@ -25,8 +25,10 @@ function reserveHeight(ref: RefObject<HTMLElement>, name: string, height: (el: H
   reserve()
   const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(reserve)
   watch?.observe(el)
+  addEventListener('resize', reserve)
   return () => {
     watch?.disconnect()
+    removeEventListener('resize', reserve)
     root.style.setProperty(name, '0px')
   }
 }

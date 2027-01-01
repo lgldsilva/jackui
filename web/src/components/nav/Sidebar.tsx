@@ -57,7 +57,7 @@ function SidebarPanel({ active }: { readonly active: string }) {
   useEffect(close, [pathname, close])
   useEffect(() => close, [close])
   // Edge swipe opens the drawer; off while open so it does not fight the backdrop.
-  useSwipe('document', { onRight: () => setDrawerOpen(true) }, { edge: 'left', enabled: !desktop && !drawerOpen })
+  useSwipe('document', { onRight: () => { if (!document.querySelector('[data-player-shell]')) setDrawerOpen(true) } }, { edge: 'left', enabled: !desktop && !drawerOpen })
 
   const toggle = () => {
     localStorage.setItem(STORAGE_KEY, stored ? '0' : '1')

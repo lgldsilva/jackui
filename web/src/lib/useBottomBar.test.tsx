@@ -31,3 +31,20 @@ it.each([[1000, '60px'], [300, '0px']])('a minimized player %i px wide asks the 
   expect(asked()).toBe('0px')
   height.mockRestore(); wide.mockRestore()
 })
+
+it('asks again when the phone turns, even if the player keeps its size', () => {
+  const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(200)
+  const wide = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(360)
+  const before = innerWidth
+  const asked = () => document.documentElement.style.getPropertyValue('--mini-player-h')
+  const turn = (width: number) => { vi.stubGlobal('innerWidth', width); dispatchEvent(new Event('resize')) }
+  turn(844)
+  const { unmount } = render(<Mini on />)
+  expect(asked()).toBe('0px')
+  turn(390)
+  expect(asked()).toBe('200px')
+  unmount()
+  turn(before)
+  expect(asked()).toBe('0px')
+  height.mockRestore(); wide.mockRestore(); vi.unstubAllGlobals()
+})
