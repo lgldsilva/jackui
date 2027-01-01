@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -103,6 +105,33 @@ func findFreshMatch(orig *history.CachedResult, fresh []jackett.Result) *jackett
 	return nil
 }
 
+// freshMatch looks for the row in the source it came from, whose empty answer
+// means that the release is gone. A source no longer configured leaves only the
+// others: they can find the release, but not tell that it is gone.
+func freshMatch(ctx context.Context, jck *jackett.Client, row *history.CachedResult, query string) (*jackett.Result, error) {
+	ctx, cancel := context.WithTimeout(ctx, partialLimits.Total)
+	defer cancel()
+	indexers, err := jck.ListIndexersContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var source []string
+	for _, idx := range indexers {
+		if row.Tracker != "" && strings.EqualFold(idx.Name, row.Tracker) {
+			source = append(source, idx.ID)
+		}
+	}
+	fresh, err := jck.Collect(ctx, query, "", source, partialLimits)
+	if err != nil {
+		return nil, err
+	}
+	match := findFreshMatch(row, fresh)
+	if len(source) != 1 && (match == nil || match.Seeders == 0) {
+		return nil, errors.New("the source of this result is not configured and no other seeds it")
+	}
+	return match, nil
+}
+
 // HistoryRefresh handles POST /api/history/:id/refresh — re-polls Jackett for
 // the original title and returns the latest seeders/leechers. Per-row TTL
 // cache (5min) avoids hammering Jackett when the user spams the button across
@@ -149,13 +178,12 @@ func historyRefreshHandler(c *gin.Context, store *history.Store, jck *jackett.Cl
 		httpshared.RespondError(c, http.StatusUnprocessableEntity, qerr)
 		return
 	}
-	fresh, err := jck.Search(queryStr, "", nil)
+	match, err := freshMatch(c.Request.Context(), jck, row, queryStr)
 	if err != nil {
 		httpshared.RespondErrorMessage(c, http.StatusBadGateway, "jackett search failed: "+err.Error())
 		return
 	}
 
-	match := findFreshMatch(row, fresh)
 	seeders, leechers := seedersFromMatch(match)
 
 	now := time.Now()

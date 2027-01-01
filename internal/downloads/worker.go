@@ -21,7 +21,7 @@ import (
 // sourceSearcher is the subset of the Jackett client the worker needs for source
 // rotation (Phase 2). An interface keeps the worker testable without a live client.
 type sourceSearcher interface {
-	Search(query, category string, indexers []string) ([]jackett.Result, error)
+	Collect(ctx context.Context, query, category string, indexers []string, limits jackett.Limits) ([]jackett.Result, error)
 }
 
 // logFmtSetFilePathFailed is the shared log format for a failed SetFilePath

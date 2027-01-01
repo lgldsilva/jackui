@@ -15,7 +15,7 @@ type fakeSearcher struct {
 	err     error
 }
 
-func (f *fakeSearcher) Search(_, _ string, _ []string) ([]jackett.Result, error) {
+func (f *fakeSearcher) Collect(context.Context, string, string, []string, jackett.Limits) ([]jackett.Result, error) {
 	f.calls++
 	return f.results, f.err
 }
