@@ -3142,6 +3142,13 @@
     }
   },
   "chat": {
+    "play": {
+      "action": "Watch",
+      "title": "Open in the player",
+      "opening": "Looking for the right file…",
+      "notYet": "The torrent has not sent its file list yet. Try again in a moment.",
+      "failed": "This torrent cannot be opened right now."
+    },
     "title": "Chat",
     "subtitle": "Ask in plain words what you already have, what to search, or what to watch.",
     "clear": "Clear",

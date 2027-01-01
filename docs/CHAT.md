@@ -143,6 +143,9 @@ responde `404`. Ao receber `404`, a tela relê `/api/auth/config`.
   pedido sem temporada vale para qualquer temporada no acervo e S01 nas fontes.
 - **Sugestões (`suggest`):** até 6 títulos com pôster via `tmdbMatch` (somente
   com permissão `play`). **Tenho?** só aparece com permissão `downloads`.
+- **Assistir:** cada resultado, e a janela de download aberta por ele, toca sem
+  baixar antes (permissão `play`). O chat lê a lista de arquivos e abre o filme ou
+  o episódio pedido com as mesmas regras do download; em dúvida, mostra a lista.
 - **Conversa em memória:** até 50 turnos. Trocar de conta, alternar modo
   incógnito ou alterar a cortina de ocultos cancela requisições em voo e limpa
   toda a conversa, a intenção anterior e o modal aberto.
