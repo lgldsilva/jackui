@@ -394,7 +394,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
   const timeUrlParam = searchParams.get('t')
 
   // The session's end closes the player, minimized or not.
-  const signedIn = useAuthOptional()?.isAuthenticated ?? false
+  const signedIn = useAuthOptional()?.isAuthenticated ?? true
   const wasSignedInRef = useRef(signedIn)
   useEffect(() => {
     const ended = wasSignedInRef.current && !signedIn
@@ -433,7 +433,8 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
     }
     // Minimized, it stays above the screens: opening another one, or going back
     // to an address that held an earlier playback, leaves it as it is.
-    if ((!hash || navigationType === 'POP') && document.querySelector('[data-mini-player]')) return
+    // Not without a session: a list restored before sign-in was settled ends at /login.
+    if (signedIn && (!hash || navigationType === 'POP') && document.querySelector('[data-mini-player]')) return
     if (hash === lastSyncedHashRef.current) {
       const f = urlFileSwitch(hash, fileUrlParam, { hash: lastSyncedHashRef.current, file: lastSyncedFileRef.current })
       lastSyncedFileRef.current = fileUrlParam

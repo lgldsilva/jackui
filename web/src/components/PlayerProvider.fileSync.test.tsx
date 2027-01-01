@@ -177,6 +177,26 @@ describe('PlayerProvider ?f= sync within one torrent (#200)', () => {
     expect(screen.queryByTestId('player')).not.toBeInTheDocument()
   })
 
+  it('does not keep a list restored before sign-in on the login screen', async () => {
+    savePlaylistSnapshot('saved', [{
+      id: 1, playlistId: 1, position: 0, title: 'Film.mp4', infoHash: HASH, fileIndex: 0,
+      magnet: 'magnet:?xt=urn:btih:' + HASH, addedAt: new Date().toISOString(),
+    }], 0)
+    auth.isAuthenticated = false
+    const mini = document.createElement('div')
+    mini.setAttribute('data-mini-player', '')
+    try {
+      mount()
+      await screen.findByTestId('player')
+      document.body.append(mini)
+      await act(async () => { navigate('/login', { replace: true }) })
+      expect(screen.queryByTestId('player')).not.toBeInTheDocument()
+    } finally {
+      auth.isAuthenticated = true
+      mini.remove()
+    }
+  })
+
   it('closes the minimized player when the session ends', async () => {
     const mini = document.createElement('div')
     mini.setAttribute('data-mini-player', '')

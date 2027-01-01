@@ -1,3 +1,4 @@
+import { useMiniPlayerRoom } from '../lib/useBottomBar'
 import { savePlayhead, useCopyFallback, usePlaybackIntent } from './player/usePlaybackIntent'
 import { PrivateSettings, usePlaybackSettings, usePlayerSetting, useSidebar, useSpeed } from './player/playerSettings'
 import { useCallback, useState, useEffect, useRef, lazy, Suspense } from 'react'
@@ -123,6 +124,7 @@ export default function PlayerModal({
   // minimized (PiP) so the user can still browse the page behind the card.
   useScrollLock(!minimized)
   const shellRef = usePlayerShellFocus(minimized)
+  useMiniPlayerRoom(shellRef, minimized)
   // Mobile: secondary controls collapsed behind an "Options" toggle.
   // Subtitles backend configured? (feature flag; the rest of the subtitle
   // cluster lives in useSubtitles.)

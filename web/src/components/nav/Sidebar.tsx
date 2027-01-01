@@ -67,12 +67,12 @@ function SidebarPanel({ active }: { readonly active: string }) {
   const CollapseIcon = collapsed ? PanelLeftOpen : PanelLeftClose
   return (
     <>
-      {drawerOpen && !desktop && <div className="fixed inset-0 z-[35] bg-black/60" onClick={close} aria-hidden />}
+      {drawerOpen && !desktop && <div className="fixed inset-0 z-[55] bg-black/60" onClick={close} aria-hidden />}
       <aside
         ref={panelRef}
         // A closed drawer is off-screen: keep it out of Tab order and the a11y tree.
         {...(!desktop && !drawerOpen ? { inert: '' } : {})}
-        className={`fixed top-0 left-0 z-40 h-full bg-surface-secondary border-r border-default
+        className={`fixed top-0 left-0 z-[56] md:z-40 h-full bg-surface-secondary border-r border-default
           flex flex-col safe-top safe-left transition-transform md:transition-[width]
           w-60 ${collapsed ? 'md:w-16' : 'md:w-60'} ${drawerOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}
       >

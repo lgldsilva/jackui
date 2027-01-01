@@ -20,6 +20,9 @@
 .nav-menu[data-collapsed] .nav-heading { padding: .5rem .25rem; }
 .nav-menu[data-collapsed] .nav-heading > span { display: block; height: 1px; overflow: hidden; background: var(--border-color); color: transparent; }
 
+/* Room at the end of a screen for what stays fixed at the bottom. */
+body { padding-bottom: calc(var(--tab-bar-h, 0px) + var(--mini-player-h, 0px)); }
+
 .tab-bar { display: none; }
 @media (max-width: 767.98px) {
   /* data-tab-bar is set while the bar is mounted. Whatever sits at the bottom
@@ -27,7 +30,6 @@
   html[data-tab-bar]:not(.tv-mode) {
     --tab-bar-h: calc(3.5rem + env(safe-area-inset-bottom, 0px));
     & .tab-bar { display: flex; }
-    & body { padding-bottom: var(--tab-bar-h); }
     & body .min-h-screen { min-height: calc(100vh - var(--tab-bar-h)); }
   }
   .tab-bar {

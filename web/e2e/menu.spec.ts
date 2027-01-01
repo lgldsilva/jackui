@@ -96,6 +96,10 @@ test('phone: what plays minimized goes on from screen to screen, above the bars'
   await expect(mini).toBeVisible()
 
   await page.locator('.tab-bar button').click()
+  // The open menu is above the player: its last entry answers.
+  await page.locator('#route-root > aside a[href="/settings"]').click()
+  await expect(page).toHaveURL(/\/settings$/)
+  await page.locator('.tab-bar button').click()
   await page.locator('#route-root > aside a[href="/chat"]').click()
   await expect(page.locator('#chat-message-input')).toBeVisible()
   await shot(page, 'phone', '/chat-playing')
@@ -103,4 +107,10 @@ test('phone: what plays minimized goes on from screen to screen, above the bars'
   const bottom = (at: string) => page.locator(at).evaluate(el => el.getBoundingClientRect().bottom)
   expect(await bottom('[data-mini-player]')).toBeLessThanOrEqual(await top('form:has(#chat-message-input)') + 1)
   expect(await bottom('form:has(#chat-message-input)')).toBeLessThanOrEqual(await top('.tab-bar') + 1)
+  // And the end of the conversation scrolls out from behind it.
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight))
+  expect(await bottom('#main-content section[aria-live]')).toBeLessThanOrEqual(await top('[data-mini-player]') + 1)
+  expect(await bottom('form:has(#chat-message-input)')).toBeLessThanOrEqual(await top('.tab-bar') + 1)
+  expect(await top('form:has(#chat-message-input)')).toBeGreaterThanOrEqual(await bottom('[data-mini-player]') - 1)
+  await shot(page, 'phone', '/chat-playing-end')
 })
