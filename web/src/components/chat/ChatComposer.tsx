@@ -49,7 +49,7 @@ export default function ChatComposer({
   return (
     <form
       onSubmit={handleSubmit}
-      className="sticky bottom-0 z-20 border-t border-default bg-surface/95 backdrop-blur px-3 py-3 sm:px-6 safe-bottom"
+      className="sticky bottom-[var(--tab-bar-h,0px)] z-20 border-t border-default bg-surface/95 backdrop-blur px-3 py-3 sm:px-6 safe-bottom"
     >
       <div className="max-w-3xl mx-auto flex flex-col gap-1.5">
         <div className="flex gap-2 items-center">

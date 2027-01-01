@@ -61,7 +61,7 @@ export default function ChatPage() {
   }
 
   return (
-    <div className="min-h-[100dvh] flex flex-col bg-surface">
+    <div className="min-h-[calc(100dvh-var(--tab-bar-h,0px))] flex flex-col bg-surface">
       <NavHeader />
       <main id="main-content" tabIndex={-1} className="flex-1 flex flex-col min-w-0">
         <div className="flex-1 w-full max-w-3xl mx-auto px-3 sm:px-6 py-4 sm:py-6 flex flex-col gap-4">

@@ -1,8 +1,8 @@
 import { useState, useEffect, lazy, Suspense } from 'react'
-import { Link } from 'react-router-dom'
+import NavHeader from '../components/NavHeader'
 import { useTranslation } from 'react-i18next'
 import {
-  ArrowLeft, Plus, Trash2, Save, Loader2, CheckCircle, XCircle,
+  Plus, Trash2, Save, Loader2, CheckCircle, XCircle,
   Settings, Download, Server, BrainCircuit, Shield,
 } from 'lucide-react'
 import {
@@ -230,13 +230,10 @@ export default function SettingsPage() {
 
   return (
     <div className="min-h-screen bg-surface">
-      {/* Header */}
-      <header className="bg-surface-secondary border-b border-default px-4 py-3 safe-top">
+      <NavHeader />
+      <header className="bg-surface-secondary border-b border-default px-4 py-3">
         <div className="max-w-5xl xl:max-w-6xl 2xl:max-w-[min(95vw,1600px)] mx-auto flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link to="/" className="text-text-secondary hover:text-text-primary transition-colors">
-              <ArrowLeft className="w-5 h-5" />
-            </Link>
             <h1 className="text-xl font-bold text-text-primary">{t('settings.title')}</h1>
           </div>
           {isAdmin && (

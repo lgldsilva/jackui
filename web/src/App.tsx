@@ -41,6 +41,7 @@ import { ToastProvider } from './components/Toast'
 import ErrorBoundary from './components/ErrorBoundary'
 import { TransfersProvider } from './lib/transfers'
 import { TransferPlacement } from './components/TransferPlacement'
+import Sidebar from './components/nav/Sidebar'
 import { DegradedBanner } from './components/DegradedBanner'
 import SkipLink from './components/SkipLink'
 import TvNavigation from './components/TvNavigation'
@@ -180,6 +181,7 @@ function App() {
               <ErrorBoundary title={t('common.errorTitle')} onReset={() => { globalThis.location.href = '/' }}>
                 <SkipLink />
                 <div id="route-root">
+                  <Sidebar />
                   <AppRoutes />
                 </div>
               </ErrorBoundary>

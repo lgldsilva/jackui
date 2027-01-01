@@ -16,7 +16,7 @@ type MultiSelectBarProps = {
 export default function MultiSelectBar(p: MultiSelectBarProps) {
   const { t } = useTranslation()
   return (
-    <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 bg-surface-secondary border border-default rounded-full shadow-2xl px-4 py-2 safe-bottom">
+    <div className="fixed bottom-[calc(1rem+var(--tab-bar-h,0px))] left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 bg-surface-secondary border border-default rounded-full shadow-2xl px-4 py-2 safe-bottom">
       <span className="text-sm text-text-primary whitespace-nowrap">{t('favorites.selectedCount', { count: p.count })}</span>
       <ConfirmSelect
         value=""

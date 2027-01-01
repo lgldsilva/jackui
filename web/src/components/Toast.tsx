@@ -112,7 +112,7 @@ function ToastViewport({ items }: { readonly items: readonly Toast[] }) {
       aria-live="polite"
       data-tv-skip
       aria-atomic="false"
-      className="fixed bottom-4 right-4 z-[100] flex flex-col gap-2 w-80 max-w-[calc(100vw-2rem)] pointer-events-none"
+      className="fixed bottom-[calc(1rem+var(--tab-bar-h,0px))] right-4 z-[100] flex flex-col gap-2 w-80 max-w-[calc(100vw-2rem)] pointer-events-none"
     >
       {items.map(t => <ToastItem key={t.id} toast={t} />)}
     </div>

@@ -36,7 +36,7 @@ export default function TransfersDock({ inline = false }: { readonly inline?: bo
     <div
       data-transfer-dock=""
       className={inline ? 'home-transfers' : 'fixed left-3 z-50 w-[340px] max-w-[calc(100vw-1.5rem)]'}
-      style={inline ? undefined : { bottom: 'calc(0.75rem + env(safe-area-inset-bottom, 0px))' }}
+      style={inline ? undefined : { bottom: 'calc(0.75rem + max(var(--tab-bar-h, 0px), env(safe-area-inset-bottom, 0px)))' }}
     >
       <div className="rounded-xl border border-strong/60 bg-card dark:bg-gray-900/95 backdrop-blur-md shadow-xl overflow-hidden">
         <button

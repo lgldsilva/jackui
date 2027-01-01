@@ -421,7 +421,7 @@ export default function LocalPage() {
     : focusedEntry
 
   return (
-    <div className="h-screen bg-surface flex flex-col overflow-hidden">
+    <div className="h-[calc(100dvh-var(--tab-bar-h,0px))] bg-surface flex flex-col overflow-hidden">
       <NavHeader />
       <main id="main-content" tabIndex={-1} className="flex-1 min-h-0 max-w-7xl 2xl:max-w-[min(96vw,1760px)] mx-auto w-full px-4 py-5 flex flex-col md:flex-row gap-4 md:gap-5">
         <LocalSidebar
