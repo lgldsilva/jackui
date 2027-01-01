@@ -30,6 +30,7 @@ type Session = {
   privatePlayback: boolean
   audioMode: boolean
   initialFileIndex?: number
+  fileRequest?: number
   resetForFile?: (index: number) => void
   fileGeneration?: number
   authEnabled?: boolean
@@ -209,7 +210,7 @@ function useOpening(deps: Session, key: string | null, showToken: () => void, st
   }, [key, addAttempt, pollHash])
   useEffect(() => {
     selectRequestedFile(latest.current.deps, opening.current)
-  }, [deps.initialFileIndex])
+  }, [deps.initialFileIndex, deps.fileRequest])
   return opening
 }
 

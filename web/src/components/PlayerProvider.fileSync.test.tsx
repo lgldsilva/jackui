@@ -66,6 +66,31 @@ describe('PlayerProvider ?f= sync within one torrent (#200)', () => {
     expect(q.get('f')).toBe('3')
   })
 
+  it('asks for the opening file again after another one was picked inside the player', async () => {
+    mount()
+    await act(async () => { api!.playSingle(result, 2) })
+    await screen.findByTestId('player')
+    const first = modal.props!.fileRequest
+    await act(async () => { modal.props!.onFileSelected?.(3) })
+    expect(modal.props!.fileRequest).toBe(first)
+
+    await act(async () => { api!.playSingle(result, 2) })
+    expect(modal.props!.initialFileIndex).toBe(2)
+    expect(modal.props!.fileRequest).not.toBe(first)
+    expect(new URLSearchParams(loc).get('f')).toBe('2')
+  })
+
+  it('goes back to the opening file when the address asks for it', async () => {
+    mount()
+    await act(async () => { api!.playSingle(result, 2) })
+    await screen.findByTestId('player')
+    const first = modal.props!.fileRequest
+    await act(async () => { modal.props!.onFileSelected?.(3) })
+    await act(async () => { navigate(`/?play=${HASH}&f=2`) })
+    expect(modal.props!.initialFileIndex).toBe(2)
+    expect(modal.props!.fileRequest).not.toBe(first)
+  })
+
   it('switches the open player to a ?f= changed externally for the same torrent', async () => {
     mount()
     await act(async () => { api!.playSingle(result, 0) })
