@@ -190,6 +190,20 @@ describe('ChatPage', () => {
     expect(screen.getByTestId('chat-play')).toHaveTextContent('Ruptura.S02E03.1080p E3')
   })
 
+  it('does not bring the play window back after incognito was turned on and off', async () => {
+    m.interpret.mockResolvedValue(intent({ action: 'search', title: 'Ruptura', kind: 'tv', season: 2, episode: 3 }))
+    m.search.mockResolvedValue([result({ title: 'Ruptura.S02E03.1080p' })])
+    const view = renderChat()
+    await acceptNotice()
+    await send('ruptura s02e03')
+    fireEvent.click(await screen.findByRole('button', { name: 'Watch' }))
+    for (const on of [true, false]) {
+      m.incognito = on
+      view.rerender(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>)
+      expect(screen.queryByTestId('chat-play')).not.toBeInTheDocument()
+    }
+  })
+
   it('offers no playback without the permission', async () => {
     m.can.mockImplementation((key: string) => key !== 'play')
     m.interpret.mockResolvedValue(intent({ action: 'search', title: 'Ruptura', kind: 'tv', season: 2, episode: 3 }))

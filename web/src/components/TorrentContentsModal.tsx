@@ -23,6 +23,8 @@ type Props = {
   // When present, "Download all" routes to the unified modal (destination +
   // file selection) instead of enqueuing the whole torrent directly.
   readonly onDownload?: (result: SearchResult) => void
+  // False hides the download action, for people without that permission.
+  readonly canDownload?: boolean
 }
 
 function parseEpisode(path: string): string | null {
@@ -164,7 +166,7 @@ function DownloadAllButton({ info, result, onDownload }: { readonly info: Torren
   )
 }
 
-export default function TorrentContentsModal({ result, onClose, onPlayFile, onAddFileToPlaylist, onDownload }: Props) {
+export default function TorrentContentsModal({ result, onClose, onPlayFile, onAddFileToPlaylist, onDownload, canDownload = true }: Props) {
   const { t } = useTranslation()
   const [info, setInfo] = useState<TorrentInfo | null>(null)
   const [loading, setLoading] = useState(false)
@@ -268,7 +270,7 @@ export default function TorrentContentsModal({ result, onClose, onPlayFile, onAd
               <span>
                 {t('downloads.torrentContents.filesSize', { count: info.files.length, size: formatBytesOrDash(info.totalSize) })}
               </span>
-              <DownloadAllButton info={info} result={result} onDownload={onDownload} />
+              {canDownload && <DownloadAllButton info={info} result={result} onDownload={onDownload} />}
             </div>
           )}
 

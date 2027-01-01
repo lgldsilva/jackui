@@ -42,6 +42,7 @@ export default function ChatPage() {
     chat.setDownloadTarget(null)
     setPlaying({ target, session: sessionKey })
   }
+  useEffect(() => setPlaying(null), [sessionKey])
 
   useEffect(() => {
     if (!chat.noticeAccepted || !focusComposerAfterAcceptRef.current) return

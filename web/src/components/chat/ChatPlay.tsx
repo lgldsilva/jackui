@@ -12,10 +12,8 @@ import type { ChatDownload } from './types'
 
 /** The one video to open for the request; undefined when the person must choose. */
 export function videoToPlay(files: readonly StreamFile[], intent: FileIntent, release: string): number | undefined {
-  const videos = files.filter(file => file.isVideo)
-  if (videos.length === 1) return videos[0].index
   const { indices } = pickChatFiles(files, intent, release)
-  const asked = videos.filter(file => indices.has(file.index))
+  const asked = files.filter(file => file.isVideo && indices.has(file.index))
   return asked.length === 1 ? asked[0].index : undefined
 }
 
@@ -42,7 +40,7 @@ export default function ChatPlay({ target, onClose, onDownload }: Props) {
     },
   )
   if (choosing) {
-    return <TorrentContentsModal result={result} onClose={onClose} onPlayFile={(_, index) => play(index)} onDownload={onDownload} />
+    return <TorrentContentsModal result={result} onClose={onClose} onPlayFile={(_, index) => play(index)} onDownload={onDownload} canDownload={!!onDownload} />
   }
   const failed = files.error || (files.invalidated ? t('chat.play.failed') : '')
   return (

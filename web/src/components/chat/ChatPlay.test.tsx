@@ -8,7 +8,7 @@ vi.mock('../PlayerProvider', () => ({ usePlayer: () => ({ playSingle: m.play }) 
 vi.mock('../files/resolveTorrentFiles', () => ({ resolveTorrentFiles: (...a: unknown[]) => m.resolve(...a) }))
 vi.mock('../TorrentContentsModal', () => ({
   default: ({ onPlayFile, result }: { onPlayFile: (r: SearchResult, i: number) => void; result: SearchResult }) => (
-    <button type="button" onClick={() => onPlayFile(result, 9)}>choose 9</button>
+    <button type="button" onClick={() => onPlayFile(result, 5)}>choose 5</button>
   ),
 }))
 
@@ -43,10 +43,22 @@ describe('ChatPlay', () => {
     expect(onClose).toHaveBeenCalledOnce()
   })
 
-  it('opens the film and not its sample list', async () => {
-    const wanted = target('Duna.2021.1080p', { title: 'Duna', aliases: ['Dune'], kind: 'movie', season: 0, episode: 0, year: 2021, doubtful: true })
-    await open([extra(0, 'Dune/poster.jpg'), video(1, 'Dune/Dune.2021.1080p.mkv')], wanted)
-    expect(m.play.mock.calls).toEqual([[wanted.result, 1]])
+  const film = { title: 'Duna', aliases: ['Dune'], kind: 'movie' as const, season: 0, episode: 0, year: 2021 }
+
+  it('opens the film and not its sample', async () => {
+    const wanted = target('Duna.2021.1080p', film)
+    await open([extra(0, 'Dune/poster.jpg'), video(1, 'Dune/Sample/Dune.2021.sample.mkv'), video(2, 'Dune/Dune.2021.1080p.mkv')], wanted)
+    expect(m.play.mock.calls).toEqual([[wanted.result, 2]])
+  })
+
+  it.each([
+    ['another episode', {}, 'Severance.S02E04.1080p.mkv'],
+    ['a sample', film, 'Dune.2021/Sample/Dune.2021.sample.mkv'],
+    ['a result that may be another title', { ...film, doubtful: true }, 'Dune.2021.1080p.mkv'],
+  ])('does not play the only video by itself when it is %s', async (_, intent, path) => {
+    await open([video(0, path)], target(path, intent))
+    expect(m.play).not.toHaveBeenCalled()
+    expect(screen.getByText('choose 5')).toBeInTheDocument()
   })
 
   it.each([
@@ -56,8 +68,8 @@ describe('ChatPlay', () => {
     const wanted = target('Severance.S02.1080p', intent)
     await open(pack, wanted)
     expect(m.play).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByText('choose 9'))
-    expect(m.play.mock.calls).toEqual([[wanted.result, 9]])
+    fireEvent.click(screen.getByText('choose 5'))
+    expect(m.play.mock.calls).toEqual([[wanted.result, 5]])
   })
 
   it('says that the list did not come and tries again', async () => {
