@@ -35,7 +35,11 @@ export function BatchActionBar({
   }, [])
   const actionBtn = 'flex items-center justify-center gap-1.5 px-3 min-h-[44px] rounded-lg text-sm font-medium transition-colors disabled:opacity-40'
   return (
-    <div className="fixed bottom-0 inset-x-0 z-40 bg-surface-secondary border-t border-default px-3 pt-2 safe-bottom shadow-2xl">
+    <div
+      className="fixed inset-x-0 z-40 bg-surface-secondary border-t border-default px-3 pt-2 shadow-2xl"
+      // The phone's tab bar, when there, already clears the home indicator.
+      style={{ bottom: 'var(--tab-bar-h, 0px)', paddingBottom: 'max(0px, calc(env(safe-area-inset-bottom, 0px) - var(--tab-bar-h, 0px)))' }}
+    >
       <div className="max-w-7xl mx-auto flex items-center gap-2">
         <button onClick={onCancel} aria-label={t('downloads.batchBar.cancelSelection')} className={`${actionBtn} text-text-primary hover:bg-surface-tertiary`}>
           <X className="w-4 h-4" />

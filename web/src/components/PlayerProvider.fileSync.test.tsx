@@ -147,6 +147,24 @@ describe('PlayerProvider ?f= sync within one torrent (#200)', () => {
     expect(modal.props!.fileRequest).not.toBe(first)
   })
 
+  it('goes on playing while minimized when another screen is opened, and closes otherwise', async () => {
+    mount()
+    await act(async () => { api!.playSingle(result, 2) })
+    await screen.findByTestId('player')
+    const mini = document.createElement('div')
+    mini.setAttribute('data-mini-player', '')
+    document.body.append(mini)
+    await act(async () => { navigate('/library') })
+    expect(screen.getByTestId('player')).toBeInTheDocument()
+    expect(loc).toBe('')
+    await act(async () => { navigate(`/?play=${HASH}&f=2`) })
+    expect(screen.getByTestId('player')).toBeInTheDocument()
+
+    mini.remove()
+    await act(async () => { navigate('/library') })
+    expect(screen.queryByTestId('player')).not.toBeInTheDocument()
+  })
+
   it('switches the open player to a ?f= changed externally for the same torrent', async () => {
     mount()
     await act(async () => { api!.playSingle(result, 0) })

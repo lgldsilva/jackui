@@ -63,6 +63,9 @@ test('phone: the shortcuts stay at the bottom and nothing hides under them', asy
   }
   await page.locator('.tab-bar button').click()
   await expect(page.locator('#route-root > aside')).toBeInViewport()
+  // Outside the open menu a tap only closes it: nothing behind answers.
+  const behind = await page.evaluate(() => document.elementFromPoint(370, 24)?.closest('header, button') ?? null)
+  expect(behind).toBeNull()
   await shot(page, 'phone', '/menu')
   await page.locator('aside nav a[href="/favorites"]').click()
   await expect(page.locator('#route-root > aside')).not.toBeInViewport()

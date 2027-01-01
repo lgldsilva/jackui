@@ -12,10 +12,10 @@ describe('menu entries', () => {
   })
 
   it.each([
-    ['/', '/'], ['/library', '/library'], ['/playlists/42', '/playlists'], ['/series/7', '/discover'], ['/Settings', '/settings'],
+    ['/', '/'], ['/library', '/library'], ['/playlists/42', '/playlists'], ['/series/7', '/discover'], ['/Settings', '/settings'], ['/library/', '/library'],
   ])('marks %s as %s', (path, link) => { expect(activeLink(path)).toBe(link) })
 
-  it.each(['/login', '/link', '/incoming', '/nothing', '/librarything'])('has no menu on %s', path => {
+  it.each(['/login', '/link', '/incoming', '/nothing', '/librarything', '/library/nothing', '/playlists/1/2', '/series'])('has no menu on %s', path => {
     expect(activeLink(path)).toBeUndefined()
   })
 })

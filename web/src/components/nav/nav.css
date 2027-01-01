@@ -22,9 +22,9 @@
 
 .tab-bar { display: none; }
 @media (max-width: 767.98px) {
-  /* The bar steps aside for the full player and TV mode only. Whatever sits at
-     the bottom of a screen uses --tab-bar-h to stay above it. */
-  html:not(.tv-mode):has(.tab-bar):not(:has([data-player-shell]:not([data-mini-player]))) {
+  /* data-tab-bar is set while the bar is mounted. Whatever sits at the bottom
+     of a screen uses --tab-bar-h to stay above it; the full player covers it. */
+  html[data-tab-bar]:not(.tv-mode) {
     --tab-bar-h: calc(3.5rem + env(safe-area-inset-bottom, 0px));
     & .tab-bar { display: flex; }
     & body { padding-bottom: var(--tab-bar-h); }

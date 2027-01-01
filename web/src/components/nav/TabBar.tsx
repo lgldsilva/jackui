@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { Download, Home, Library, Menu, Search } from 'lucide-react'
@@ -18,6 +19,10 @@ export function TabBar({ active }: { readonly active: string }) {
   const { can } = usePermissions()
   const drawerOpen = useDrawerOpen()
   const tabs = TABS.filter(tab => routeAllowed(tab.to, can))
+  useEffect(() => {
+    document.documentElement.dataset.tabBar = ''
+    return () => { delete document.documentElement.dataset.tabBar }
+  }, [])
   const elsewhere = !tabs.some(tab => tab.to === active)
   return (
     <nav className="tab-bar" aria-label={t('nav.shortcuts')} {...(drawerOpen ? { inert: '' } : {})}>

@@ -26,7 +26,7 @@ export function BulkActionBar(props: {
   const live = !archivedView
   return (
     <div
-      style={{ bottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))' }}
+      style={{ bottom: 'calc(1rem + max(var(--tab-bar-h, 0px), env(safe-area-inset-bottom, 0px)))' }}
       className="fixed left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 bg-surface-secondary border border-cyan-500/40 shadow-2xl rounded-full px-4 py-2 backdrop-blur"
     >
       <span className="text-sm text-text-primary font-medium whitespace-nowrap">{t('downloads.page.selectedCount', { count: selectedCount })}</span>

@@ -40,12 +40,12 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   },
 ]
 
-// Screens reached from another one: the menu marks where they belong.
-const BELONGS_TO: Readonly<Record<string, string>> = { series: '/discover' }
+// Screens with an id in the address, and the entry each one belongs to.
+const DETAILS: Readonly<Record<string, string>> = { series: '/discover', playlists: '/playlists' }
 
 /** The menu entry a screen belongs to; undefined on screens without the menu. */
 export function activeLink(pathname: string): string | undefined {
-  const segment = pathname.split('/')[1]?.toLowerCase() ?? ''
-  const to = BELONGS_TO[segment] ?? `/${segment}`
+  const [segment = '', ...rest] = pathname.toLowerCase().split('/').filter(Boolean)
+  const to = rest.length === 0 ? `/${segment}` : rest.length === 1 ? DETAILS[segment] : undefined
   return NAV_GROUPS.some(group => group.links.some(link => link.to === to)) ? to : undefined
 }

@@ -67,7 +67,7 @@ function SidebarPanel({ active }: { readonly active: string }) {
   const CollapseIcon = collapsed ? PanelLeftOpen : PanelLeftClose
   return (
     <>
-      {drawerOpen && !desktop && <div className="fixed inset-0 z-30 bg-black/60" onClick={close} aria-hidden />}
+      {drawerOpen && !desktop && <div className="fixed inset-0 z-[35] bg-black/60" onClick={close} aria-hidden />}
       <aside
         ref={panelRef}
         // A closed drawer is off-screen: keep it out of Tab order and the a11y tree.

@@ -46,9 +46,9 @@ export function shellProps(opts: {
     // — the real music "mini-player". Video: PiP card in the corner (a video in a
     // thin bar makes no sense).
     if (audioMode) {
-      return { className: 'fixed inset-x-0 z-50', style: { bottom: 'max(var(--bottom-bar-h, 0px), var(--tab-bar-h, 0px))' } }
+      return { className: 'fixed inset-x-0 z-50', style: { bottom: 'calc(var(--bottom-bar-h, 0px) + var(--tab-bar-h, 0px))' } }
     }
-    return { className: 'fixed right-3 z-50 w-[360px] max-w-[calc(100vw-1.5rem)]', style: { bottom: 'calc(0.75rem + max(var(--bottom-bar-h, 0px) + env(safe-area-inset-bottom, 0px), var(--tab-bar-h, 0px)))' } }
+    return { className: 'fixed right-3 z-50 w-[360px] max-w-[calc(100vw-1.5rem)]', style: { bottom: 'calc(0.75rem + var(--bottom-bar-h, 0px) + max(var(--tab-bar-h, 0px), env(safe-area-inset-bottom, 0px)))' } }
   }
   // Full-viewport (deep-link tab): fill the whole browser window — solid black,
   // no padding, no backdrop-click-to-minimize (the tab is dedicated to playback;
