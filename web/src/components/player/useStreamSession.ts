@@ -30,6 +30,7 @@ type Session = {
   privatePlayback: boolean
   audioMode: boolean
   initialFileIndex?: number
+  fileRequest?: number
   resetForFile?: (index: number) => void
   fileGeneration?: number
   authEnabled?: boolean
@@ -52,6 +53,7 @@ type Session = {
 
 type Opening = {
   file?: number
+  previewFile?: number
   cancelled: boolean
   phase: 'waiting' | 'preview' | 'ready'
   showToken: () => void
@@ -66,7 +68,9 @@ function showItem(deps: Session, opening: Opening, info: TorrentInfo, ready: boo
   opening.phase = ready ? 'ready' : 'preview'
   opening.showToken()
   deps.setInfo(info)
-  deps.setSelectedFile(chooseInitialFile(info, opening.file))
+  const file = chooseInitialFile(info, opening.file)
+  opening.previewFile = ready ? undefined : file
+  deps.setSelectedFile(file)
   deps.setServerReady(ready)
   opening.setLeaseHash(ready ? info.infoHash : '')
 }
@@ -209,7 +213,14 @@ function useOpening(deps: Session, key: string | null, showToken: () => void, st
   }, [key, addAttempt, pollHash])
   useEffect(() => {
     selectRequestedFile(latest.current.deps, opening.current)
-  }, [deps.initialFileIndex])
+  }, [deps.initialFileIndex, deps.fileRequest])
+  // A file picked over the preview is the one to open once the torrent connects.
+  useEffect(() => {
+    const current = opening.current
+    if (current?.phase === 'preview' && deps.selectedFile >= 0 && deps.selectedFile !== current.previewFile) {
+      current.file = current.previewFile = deps.selectedFile
+    }
+  }, [deps.selectedFile])
   return opening
 }
 

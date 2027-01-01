@@ -80,6 +80,7 @@ export default function PlayerModal({
   result,
   onClose,
   initialFileIndex,
+  fileRequest,
   onFileSelected,
   initialSeek,
   playlist = null,
@@ -333,7 +334,7 @@ export default function PlayerModal({
   // Session lifecycle: media-token, streamAdd (+cache preview), Cinema↔Music
   // re-send, 2s poll, viewer lease. handlePlaybackStarted marks iOS "blessed".
   const { handlePlaybackStarted, retrySession, tokenError } = useStreamSession({
-    result, privatePlayback: openingPrivate, audioMode, initialFileIndex, fileGeneration, authEnabled, t, info, selectedFile, caps, blessed,
+    result, privatePlayback: openingPrivate, audioMode, initialFileIndex, fileRequest, fileGeneration, authEnabled, t, info, selectedFile, caps, blessed,
     setLoading, setError: setStreamError, setInfo, setSelectedFile, setServerReady, setMediaToken,
     setSubEnabled, setCaps, setBlessed, resetForNewResult,
     resetForFile: index => resetForFile(index, passive),

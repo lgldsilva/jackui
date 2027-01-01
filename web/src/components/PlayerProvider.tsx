@@ -95,7 +95,10 @@ export function usePlayer(): PlayerAPI {
 }
 
 export default function PlayerProvider({ children }: { readonly children: ReactNode }) {
-  const [current, setCurrent] = useState<{ passive?: boolean; result: SearchResult; fileIdx?: number; initialSeek?: number } | null>(null)
+  const [current, setCurrent] = useState<{ passive?: boolean; result: SearchResult; fileIdx?: number; initialSeek?: number; request?: number; picked?: number } | null>(null)
+  // The file picked inside the open player: switching Cinema/Music remounts it.
+  const pickedRef = useRef<number>()
+  const requestRef = useRef(0)
   const privatePlayback = usePrivatePlayback(playbackKey(current?.result), current?.passive)
   const privateAudio = useRef<AudioState | null>(null)
   useEffect(() => { if (!current) privateAudio.current = null }, [current])
@@ -145,7 +148,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
   const playSingle = useCallback((result: SearchResult, initialFileIndex?: number, initialSeek?: number, expand = false, passive = false) => {
     setStartExpanded(expand)
     setPlaylist(null)
-    setCurrent({ result, fileIdx: initialFileIndex, initialSeek, passive })
+    setCurrent({ result, fileIdx: initialFileIndex, initialSeek, passive, request: ++requestRef.current })
   }, [])
 
   const playPlaylist = useCallback((name: string, items: PlaylistItem[], startIndex = 0, expand = false, passive = false) => {
@@ -158,7 +161,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
     const position = shuffle ? 0 : safeStart
     setPlaylist({ name, items: [...items], order, position }) // a copy tells this opening from another
     const first = playlistItemToResult(items[order[position]])
-    setCurrent({ ...first, passive })
+    setCurrent({ ...first, passive, request: ++requestRef.current })
   }, [shuffle])
 
   // Jump to an arbitrary item (and file) of the active playlist. Used by the
@@ -178,7 +181,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
     // DIAGNOSTIC: explicit item jump (aggregate list click or engine).
     clientLog('info', 'player', 'playlist jump', { itemIndex, pos, fileIndex })
     const base = playlistItemToResult(pl.items[itemIndex])
-    setCurrent({ result: base.result, fileIdx: fileIndex ?? base.fileIdx })
+    setCurrent({ result: base.result, fileIdx: fileIndex ?? base.fileIdx, request: ++requestRef.current })
   }, [])
 
   const close = useCallback(() => {
@@ -213,13 +216,16 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
       // still works.
       return
     }
+    // The same item again is not a request for its file: what plays goes on.
+    const stay = (list: PlaylistState) => setCurrent({
+      ...playlistItemToResult(list.items[list.order[list.position]]), passive, request: requestRef.current, picked: pickedRef.current,
+    })
     let next = pl.position + delta
     const len = pl.order.length
 
     // Repeat-one short-circuits with the same item (caller may use this to replay)
     if (repeatRef.current === 'one' && delta > 0) {
-      const same = playlistItemToResult(pl.items[pl.order[pl.position]])
-      setCurrent({ ...same, passive })
+      stay(pl)
       return
     }
     if (next >= len) {
@@ -235,13 +241,17 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
       if (repeatRef.current === 'all') next = len - 1
       else next = 0
     }
+    if (next === pl.position) {
+      stay(pl)
+      return
+    }
     const updated = { ...pl, position: next }
     setPlaylist(updated)
     playlistRef.current = updated
     // DIAGNOSTIC: every item change by advance (gesture OR onEnded) lands in the
     // server log — to pin down "ghost" track switches on the iPhone.
     clientLog('info', 'player', 'goTo item change', { delta, from: pl.position, to: next, item: pl.order[next], repeat: repeatRef.current })
-    setCurrent({ ...playlistItemToResult(pl.items[pl.order[next]]), passive })
+    setCurrent({ ...playlistItemToResult(pl.items[pl.order[next]]), passive, request: ++requestRef.current })
   }, [])
 
   const next = useCallback(() => goTo(1), [goTo])
@@ -309,7 +319,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
     // change (below), so it's always a valid playhead — even before the first
     // onProgress tick. No `> 0` guard: that would drop a legit resume position
     // (e.g. 0 vs. a Continue-Watching seek) when toggling in the first moments.
-    setCurrent(c => (c ? { ...c, initialSeek: lastTimeRef.current } : c))
+    setCurrent(c => (c ? { ...c, initialSeek: lastTimeRef.current, picked: pickedRef.current } : c))
   }, [mediaMode, current])
 
   // A new item (or file) clears the explicit override so the detection /
@@ -320,7 +330,8 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
   useEffect(() => {
     setForcedKind(null)
     lastTimeRef.current = current?.initialSeek ?? 0
-  }, [current?.result.infoHash, current?.fileIdx])
+    pickedRef.current = undefined
+  }, [playbackKey(current?.result), current?.fileIdx])
 
   // Memoized so it keeps a stable identity while `playlist` doesn't change —
   // otherwise a fresh object every render invalidated the `api` value memo
@@ -409,7 +420,10 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
       const f = urlFileSwitch(hash, fileUrlParam, { hash: lastSyncedHashRef.current, file: lastSyncedFileRef.current })
       lastSyncedFileRef.current = fileUrlParam
       // PlayerModal applies a changed initialFileIndex to the open player.
-      if (f !== undefined) setCurrent(c => (c ? { ...c, fileIdx: f, passive: true } : c))
+      if (f !== undefined) {
+        const request = ++requestRef.current
+        setCurrent(c => (c ? { ...c, fileIdx: f, passive: true, request, picked: undefined } : c))
+      }
       return
     }
     lastSyncedFileRef.current = fileUrlParam
@@ -429,7 +443,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
     // A private playback leaves nothing a restored tab could open again as a normal one.
     const shown = privatePlayback ? null : current
     const newHash = shown?.result?.infoHash || null
-    const newFile = fileParam(shown?.fileIdx)
+    const newFile = fileParam(shown?.picked ?? shown?.fileIdx)
     if (newHash === lastSyncedHashRef.current && newFile === lastSyncedFileRef.current) return
     lastSyncedHashRef.current = newHash
     lastSyncedFileRef.current = newFile
@@ -458,6 +472,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
   // player → URL: a file picked inside the open player (same torrent) updates
   // ?f= without touching `current` (that would re-init the stream session).
   const onFileSelected = useCallback((idx: number) => {
+    pickedRef.current = idx
     const f = fileParam(idx)
     if (!current || privatePlayback || f === lastSyncedFileRef.current) return
     lastSyncedFileRef.current = f
@@ -514,7 +529,8 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
         <PlayerModal
           key={currentKind === 'audio' ? 'audio' : 'video'}
           result={current.result}
-          initialFileIndex={current.fileIdx}
+          initialFileIndex={current.picked ?? current.fileIdx}
+          fileRequest={current.request}
           onFileSelected={onFileSelected}
           initialSeek={current.initialSeek}
           onClose={close}

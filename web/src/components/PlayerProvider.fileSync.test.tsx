@@ -1,3 +1,4 @@
+import { setMediaMode } from '../lib/mediaMode'
 import { savePlaylistSnapshot } from './player/playlistSnapshot'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from 'react-router-dom'
@@ -64,6 +65,86 @@ describe('PlayerProvider ?f= sync within one torrent (#200)', () => {
     const q = new URLSearchParams(loc)
     expect(q.get('play')).toBe(HASH)
     expect(q.get('f')).toBe('3')
+  })
+
+  it('asks for the opening file again after another one was picked inside the player', async () => {
+    mount()
+    await act(async () => { api!.playSingle(result, 2) })
+    await screen.findByTestId('player')
+    const first = modal.props!.fileRequest
+    await act(async () => { modal.props!.onFileSelected?.(3) })
+    expect(modal.props!.fileRequest).toBe(first)
+
+    await act(async () => { api!.playSingle(result, 2) })
+    expect(modal.props!.initialFileIndex).toBe(2)
+    expect(modal.props!.fileRequest).not.toBe(first)
+    expect(new URLSearchParams(loc).get('f')).toBe('2')
+  })
+
+  it.each([
+    ['Previous has no item to go to', false, 'none'],
+    ['Previous has no item to go to, after Cinema/Music', true, 'none'],
+    ['the item repeats', false, 'one'],
+    ['the item repeats, after Cinema/Music', true, 'one'],
+  ])('keeps the picked file when %s', async (_, switched, repeat) => {
+    setMediaMode('video')
+    mount()
+    const item = (id: number, fileIndex: number) => ({
+      id, playlistId: 1, position: id, title: 'Show', infoHash: HASH, fileIndex, magnet: `magnet:?xt=urn:btih:${HASH}`, addedAt: '',
+    })
+    await act(async () => { api!.playPlaylist('list', [item(1, 2), item(2, 5)]) })
+    await screen.findByTestId('player')
+    const first = modal.props!.fileRequest
+    await act(async () => { modal.props!.onFileSelected?.(0) })
+    if (switched) await act(async () => { setMediaMode('audio') })
+    while (modal.props!.repeat !== repeat) await act(async () => { api!.cycleRepeat() })
+    await act(async () => { repeat === 'one' ? modal.props!.onPlaylistAdvance?.() : modal.props!.onPlaylistPrevious?.() })
+    expect(modal.props!.fileRequest).toBe(first)
+    expect(modal.props!.initialFileIndex).toBe(0)
+    expect(new URLSearchParams(loc).get('f')).toBe('0')
+
+    while (modal.props!.repeat !== 'none') await act(async () => { api!.cycleRepeat() })
+    await act(async () => { modal.props!.onPlaylistAdvance?.() })
+    expect(modal.props!.initialFileIndex).toBe(5)
+    expect(modal.props!.fileRequest).not.toBe(first)
+  })
+
+  it('does not carry the picked file to another source without a hash', async () => {
+    setMediaMode('video')
+    mount()
+    const link = (n: number) => ({ title: 'Show', infoHash: '', magnetUri: '', link: `https://example.test/${n}.torrent` }) as never
+    await act(async () => { api!.playSingle(link(1), 2) })
+    await screen.findByTestId('player')
+    await act(async () => { modal.props!.onFileSelected?.(3) })
+    await act(async () => { api!.playSingle(link(2), 2) })
+    await act(async () => { setMediaMode('audio') })
+    expect(modal.props!.initialFileIndex).toBe(2)
+  })
+
+  it('keeps the file picked inside the player when switching between Cinema and Music', async () => {
+    setMediaMode('video')
+    mount()
+    await act(async () => { api!.playSingle(result, 2) })
+    await screen.findByTestId('player')
+    await act(async () => { modal.props!.onFileSelected?.(3) })
+    await act(async () => { setMediaMode('audio') })
+    expect(modal.props!.audioMode).toBe(true)
+    expect(modal.props!.initialFileIndex).toBe(3)
+    expect(new URLSearchParams(loc).get('f')).toBe('3')
+
+    await act(async () => { api!.playSingle(result, 2) })
+    expect(modal.props!.initialFileIndex).toBe(2)
+  })
+
+  it('goes back to the opening file when the address asks for it', async () => {
+    mount()
+    await act(async () => { api!.playSingle(result, 2) })
+    await screen.findByTestId('player')
+    const first = modal.props!.fileRequest
+    await act(async () => { modal.props!.onFileSelected?.(3) })
+    await act(async () => { navigate(`/?play=${HASH}&f=2`) })
+    expect(modal.props!.initialFileIndex).toBe(2)
+    expect(modal.props!.fileRequest).not.toBe(first)
   })
 
   it('switches the open player to a ?f= changed externally for the same torrent', async () => {

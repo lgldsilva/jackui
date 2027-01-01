@@ -18,6 +18,8 @@ export type PlayerModalProps = {
   readonly result: SearchResult | null
   readonly onClose: () => void
   readonly initialFileIndex?: number
+  // Changes with each request to play, so asking again for the same index works.
+  readonly fileRequest?: number
   // Reports the file actually playing (user pick inside the player) so the
   // provider can mirror it into `?f=`.
   readonly onFileSelected?: (fileIndex: number) => void

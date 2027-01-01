@@ -664,6 +664,46 @@ describe('useStreamSession — retry after failed streamAdd', () => {
   })
 })
 
+it.each([
+  { label: 'keeps a file picked', picked: 2, expected: 2 },
+  { label: 'follows the final list when nothing was picked', picked: 0, expected: 1 },
+])('$label while the torrent was still connecting', async ({ picked, expected }) => {
+  let answer: (info: TorrentInfo) => void = () => {}
+  mocks.streamMetadata.mockReset().mockResolvedValueOnce(album(HASH_A, 6, 0)).mockResolvedValue(null)
+  mocks.streamAdd.mockReset().mockReturnValueOnce(new Promise<TorrentInfo>(r => { answer = r }))
+  const deps = { ...makeDeps(), result: makeResult(HASH_A), selectedFile: -1 }
+  const { rerender } = renderHook((d: Deps) => useStreamSession(d), { initialProps: deps as Deps })
+  await flushMicrotasks()
+  rerender({ ...deps, info: album(HASH_A, 6, 0), selectedFile: 0 })
+  rerender({ ...deps, info: album(HASH_A, 6, 0), selectedFile: picked })
+  await flushMicrotasks()
+  await act(async () => { answer(album(HASH_A, 6, 1)) })
+  expect(deps.setSelectedFile).toHaveBeenLastCalledWith(expected)
+})
+
+it('opens the requested file again only for a new request', async () => {
+  const resetForFile = vi.fn()
+  const info = album(HASH_A)
+  const deps = { ...makeDeps(), result: makeResult(HASH_A), initialFileIndex: 1, fileRequest: 1, resetForFile }
+  mocks.streamAdd.mockReset().mockResolvedValue(info)
+  const { rerender } = renderHook((d: Deps) => useStreamSession(d), { initialProps: deps as Deps })
+  await flushMicrotasks()
+  // Another file was picked inside the player.
+  rerender({ ...deps, info, selectedFile: 2 })
+  await flushMicrotasks()
+  expect(resetForFile).not.toHaveBeenCalled()
+
+  rerender({ ...deps, info, selectedFile: 2, fileRequest: 2 })
+  await flushMicrotasks()
+  expect(resetForFile.mock.calls).toEqual([[1]])
+  expect(mocks.streamAdd).toHaveBeenCalledTimes(1)
+
+  // Asking for what is already playing does not restart it.
+  rerender({ ...deps, info, selectedFile: 1, fileRequest: 3 })
+  await flushMicrotasks()
+  expect(resetForFile).toHaveBeenCalledTimes(1)
+})
+
 it('keeps the selected file and private request when switching the same torrent to video with a fresh token', async () => {
   const deps = { ...makeDeps(), privatePlayback: true, result: makeResult(HASH_A), initialFileIndex: 1 }
   const info = album(HASH_A)
