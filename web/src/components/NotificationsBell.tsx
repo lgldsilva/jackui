@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { BellRing, Copy, Loader2 } from 'lucide-react'
+import { useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { AppNotification, notificationsList, notificationsMarkRead } from '../api/client'
 import { useAuthOptional } from '../auth/AuthContext'
 import { enablePush, isPushEnabled, isPushSupported, PUSH_CHANGED_EVENT } from '../lib/push'
+
+const REFRESH_EVERY_MS = 30_000
 
 // NotificationsBell shows the in-app feed (watchlist hits) with an unread
 // badge, and hosts the "enable Web Push for this browser" CTA. Lives in the
@@ -26,8 +29,16 @@ export default function NotificationsBell() {
     } catch { /* feed is best-effort */ }
   }
 
+  // The bell outlives the screens: look for news when one changes, not too often.
+  const { pathname } = useLocation()
+  const checkedAt = useRef(0)
   useEffect(() => {
-    refresh()
+    if (Date.now() - checkedAt.current < REFRESH_EVERY_MS) return
+    checkedAt.current = Date.now()
+    void refresh()
+  }, [pathname])
+
+  useEffect(() => {
     const checkPush = () => { void isPushEnabled().then(setPushOn) }
     checkPush()
     globalThis.addEventListener(PUSH_CHANGED_EVENT, checkPush)

@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, lazy, Suspense, ReactNode } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useNavigationType, useSearchParams } from 'react-router-dom'
 import ErrorBoundary from './ErrorBoundary'
 import i18n from '../lib/i18n'
+import { useAuthOptional } from '../auth/AuthContext'
 import { SearchResult, PlaylistItem, streamAdd, isLocalHash, parseLocalHash } from '../api/client'
 import { detectKind } from '../lib/playable'
 import { clientLog } from '../lib/diag'
@@ -392,6 +393,20 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
   const fileUrlParam = searchParams.get('f')
   const timeUrlParam = searchParams.get('t')
 
+  // The session's end closes the player, minimized or not.
+  const signedIn = useAuthOptional()?.isAuthenticated ?? false
+  const wasSignedInRef = useRef(signedIn)
+  useEffect(() => {
+    const ended = wasSignedInRef.current && !signedIn
+    wasSignedInRef.current = signedIn
+    if (!ended) return
+    lastSyncedHashRef.current = null
+    lastSyncedFileRef.current = null
+    close()
+  }, [signedIn, close])
+
+  const navigationType = useNavigationType()
+
   // URL → state (branching lives in providerHelpers to keep cognitive complexity down)
   useEffect(() => {
     const hash = playUrlParam
@@ -416,6 +431,9 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
       bootRestoredRef.current = true
       if (tryBootRestorePlaylist(hash, realHash(), deps)) return
     }
+    // Minimized, it stays above the screens: opening another one, or going back
+    // to an address that held an earlier playback, leaves it as it is.
+    if ((!hash || navigationType === 'POP') && document.querySelector('[data-mini-player]')) return
     if (hash === lastSyncedHashRef.current) {
       const f = urlFileSwitch(hash, fileUrlParam, { hash: lastSyncedHashRef.current, file: lastSyncedFileRef.current })
       lastSyncedFileRef.current = fileUrlParam

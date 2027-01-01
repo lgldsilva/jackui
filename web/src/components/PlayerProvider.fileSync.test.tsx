@@ -15,6 +15,9 @@ vi.mock('../api/client', async (orig) => ({
   libraryList: vi.fn().mockResolvedValue([]),
 }))
 
+const auth = vi.hoisted(() => ({ isAuthenticated: true }))
+vi.mock('../auth/AuthContext', () => ({ useAuthOptional: () => ({ ...auth }) }))
+
 import PlayerProvider, { usePlayer } from './PlayerProvider'
 
 const HASH = 'a'.repeat(40)
@@ -157,12 +160,38 @@ describe('PlayerProvider ?f= sync within one torrent (#200)', () => {
     await act(async () => { navigate('/library') })
     expect(screen.getByTestId('player')).toBeInTheDocument()
     expect(loc).toBe('')
-    await act(async () => { navigate(`/?play=${HASH}&f=2`) })
-    expect(screen.getByTestId('player')).toBeInTheDocument()
+    // Back to the address where it started: the same playback, not a new request.
+    const request = modal.props!.fileRequest
+    await act(async () => { navigate(-1) })
+    expect(modal.props!.fileRequest).toBe(request)
+    expect(modal.props!.passive).toBe(false)
+
+    // Nor does going back bring an earlier file over the one playing now.
+    await act(async () => { navigate('/library') })
+    await act(async () => { api!.playSingle(result, 4) })
+    await act(async () => { navigate(-1) })
+    expect(modal.props!.initialFileIndex).toBe(4)
 
     mini.remove()
     await act(async () => { navigate('/library') })
     expect(screen.queryByTestId('player')).not.toBeInTheDocument()
+  })
+
+  it('closes the minimized player when the session ends', async () => {
+    const mini = document.createElement('div')
+    mini.setAttribute('data-mini-player', '')
+    document.body.append(mini)
+    try {
+      mount()
+      await act(async () => { api!.playSingle(result, 2) })
+      await screen.findByTestId('player')
+      auth.isAuthenticated = false
+      await act(async () => { navigate('/login') })
+      expect(screen.queryByTestId('player')).not.toBeInTheDocument()
+    } finally {
+      auth.isAuthenticated = true
+      mini.remove()
+    }
   })
 
   it('switches the open player to a ?f= changed externally for the same torrent', async () => {

@@ -1,3 +1,4 @@
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import NotificationsBell from './NotificationsBell'
@@ -29,7 +30,7 @@ afterEach(() => {
 })
 
 it('turns push on for the signed-in user and follows later changes', async () => {
-  render(<NotificationsBell />)
+  render(<MemoryRouter><NotificationsBell /></MemoryRouter>)
   await act(async () => { screen.getByRole('button').click() })
   await act(async () => { screen.getByRole('button', { name: /push/i }).click() })
   expect(screen.queryByRole('button', { name: /push/i })).toBeNull()

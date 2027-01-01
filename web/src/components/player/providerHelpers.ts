@@ -253,8 +253,6 @@ export function handleClearedPlayUrl(
   deps: Pick<PlayUrlDeps, 'hasCurrent' | 'close' | 'setLastSynced'>,
 ): void {
   if (realHash) return // router lag — real location still has ?play
-  // Minimized, it stays above the screens: opening another one is not closing it.
-  if (document.querySelector('[data-mini-player]')) return
   if (deps.hasCurrent) deps.close()
   deps.setLastSynced(null)
 }

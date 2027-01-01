@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useBottomBar } from '../lib/useBottomBar'
 import { useTranslation } from 'react-i18next'
 import { Trash2, FolderInput, ArrowUpCircle, X, Loader2 } from 'lucide-react'
 import { SelectAllButton } from './SelectAllButton'
@@ -25,17 +25,11 @@ export function BatchActionBar({
   count, onCancel, onSelectAll, allSelected = false, canMove, canPromote, onDelete, onMove, onPromote, running = false,
 }: BatchActionBarProps) {
   const { t } = useTranslation()
-  // Reserves footer space while the bar is mounted (CSS var on :root) so
-  // the player's floating dock (bottom-right, z-50) rises above it instead of
-  // covering the right-hand buttons. Cleared on unmount (leaving selection mode).
-  useEffect(() => {
-    const root = document.documentElement
-    root.style.setProperty('--bottom-bar-h', '4.5rem')
-    return () => { root.style.setProperty('--bottom-bar-h', '0px') }
-  }, [])
+  const ref = useBottomBar<HTMLDivElement>()
   const actionBtn = 'flex items-center justify-center gap-1.5 px-3 min-h-[44px] rounded-lg text-sm font-medium transition-colors disabled:opacity-40'
   return (
     <div
+      ref={ref}
       className="fixed inset-x-0 z-40 bg-surface-secondary border-t border-default px-3 pt-2 shadow-2xl"
       // The phone's tab bar, when there, already clears the home indicator.
       style={{ bottom: 'var(--tab-bar-h, 0px)', paddingBottom: 'max(0px, calc(env(safe-area-inset-bottom, 0px) - var(--tab-bar-h, 0px)))' }}

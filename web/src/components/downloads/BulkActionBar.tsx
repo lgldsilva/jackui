@@ -1,3 +1,4 @@
+import { useBottomBar } from '../../lib/useBottomBar'
 import { useTranslation } from 'react-i18next'
 import { Pause, Play, Trash2, ArrowUpCircle, Archive, ArchiveRestore } from 'lucide-react'
 import { SelectAllButton } from '../SelectAllButton'
@@ -24,8 +25,10 @@ export function BulkActionBar(props: {
   } = props
   const { t } = useTranslation()
   const live = !archivedView
+  const ref = useBottomBar<HTMLDivElement>(16)
   return (
     <div
+      ref={ref}
       style={{ bottom: 'calc(1rem + max(var(--tab-bar-h, 0px), env(safe-area-inset-bottom, 0px)))' }}
       className="fixed left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 bg-surface-secondary border border-cyan-500/40 shadow-2xl rounded-full px-4 py-2 backdrop-blur"
     >

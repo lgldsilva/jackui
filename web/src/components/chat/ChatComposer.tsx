@@ -1,3 +1,4 @@
+import { useBottomBar } from '../../lib/useBottomBar'
 import type { RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Send, Square } from 'lucide-react'
@@ -42,12 +43,14 @@ export default function ChatComposer({
     if (canSend) onSubmit()
   }
 
+  const barRef = useBottomBar<HTMLFormElement>()
   const buttonClass = busy
     ? 'min-h-[44px] min-w-[44px] px-4 rounded-lg font-medium flex items-center justify-center gap-2 bg-red-600 text-white hover:bg-red-500 transition-colors'
     : 'btn-primary min-h-[44px] min-w-[44px] flex items-center justify-center gap-2 aria-disabled:opacity-50 aria-disabled:cursor-not-allowed'
 
   return (
     <form
+      ref={barRef}
       onSubmit={handleSubmit}
       className="sticky bottom-[var(--tab-bar-h,0px)] z-20 border-t border-default bg-surface/95 backdrop-blur px-3 py-3 sm:px-6 safe-bottom"
     >

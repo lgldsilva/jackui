@@ -70,3 +70,37 @@ test('phone: the shortcuts stay at the bottom and nothing hides under them', asy
   await page.locator('aside nav a[href="/favorites"]').click()
   await expect(page.locator('#route-root > aside')).not.toBeInViewport()
 })
+
+test('phone: what plays minimized goes on from screen to screen, above the bars', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await signIn(page)
+  await page.goto('/')
+  await expect(page.locator('.tab-bar')).toBeVisible()
+  // A list left open in an earlier visit: it comes back by itself, with no peers needed.
+  await page.evaluate(hash => {
+    localStorage.setItem('jackui:player.playlistSnapshot', JSON.stringify({
+      name: 'list', currentItemIndex: 0, savedAt: Date.now(),
+      items: [{ id: 1, playlistId: 1, position: 0, title: 'Song.mp3', infoHash: hash, fileIndex: 0, magnet: `magnet:?xt=urn:btih:${hash}`, addedAt: '2027-01-01T00:00:00Z' }],
+    }))
+  }, 'c'.repeat(40))
+  await page.goto('/')
+  const mini = page.locator('[data-mini-player]')
+  await expect(page.locator('[data-player-shell]').or(mini).first()).toBeVisible()
+  if (!(await mini.count())) await page.keyboard.press('Escape')
+  await expect(mini).toBeVisible()
+
+  await page.locator('.tab-bar a[href="/library"]').click()
+  await expect(page).toHaveURL(/\/library$/)
+  await expect(mini).toBeVisible()
+  await page.goBack()
+  await expect(mini).toBeVisible()
+
+  await page.locator('.tab-bar button').click()
+  await page.locator('#route-root > aside a[href="/chat"]').click()
+  await expect(page.locator('#chat-message-input')).toBeVisible()
+  await shot(page, 'phone', '/chat-playing')
+  const top = (at: string) => page.locator(at).evaluate(el => el.getBoundingClientRect().top)
+  const bottom = (at: string) => page.locator(at).evaluate(el => el.getBoundingClientRect().bottom)
+  expect(await bottom('[data-mini-player]')).toBeLessThanOrEqual(await top('form:has(#chat-message-input)') + 1)
+  expect(await bottom('form:has(#chat-message-input)')).toBeLessThanOrEqual(await top('.tab-bar') + 1)
+})
