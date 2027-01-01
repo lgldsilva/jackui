@@ -36,24 +36,7 @@
 [data-density=compact] .home-feature > .relative { width: 72%; gap: .5rem; }
 [data-density=compact] .home-feature h1 { font-size: 1.125rem; line-height: 1.25; }
 @media (max-width: 767px) {
-  .home-hub main { padding-bottom: calc(6rem + env(safe-area-inset-bottom, 0px)); }
+  .home-hub main { padding-bottom: 2rem; }
   [data-density=cinematic] .home-feature { margin-inline: -1rem; border-radius: 0; }
   [data-density=cinematic] main:has(.home-feature) { padding-top: 0; }
-  .home-shortcuts {
-    display: flex;
-    position: fixed;
-    z-index: 25;
-    inset: auto 0 0;
-    background: var(--bg-secondary);
-    padding: .35rem 0 calc(.35rem + env(safe-area-inset-bottom, 0px));
-    border-top: 1px solid var(--border-color);
-  }
-  .home-shortcuts > * {
-    flex: 1; display: flex; flex-direction: column; align-items: center;
-    justify-content: center; min-height: 48px; gap: .2rem; font-size: .75rem;
-    color: var(--text-secondary);
-  }
-  .home-shortcuts [aria-current] { color: var(--accent); font-weight: 600; }
-  body:has([data-player-shell], [data-mini-player], [data-transfer-dock]) .home-shortcuts,
-  html.tv-mode .home-shortcuts { display: none; }
 }

@@ -465,7 +465,8 @@
     "ia_tab": "IA",
     "stats": "Estatísticas",
     "primary_navigation": "Navegação principal",
-    "more": "Mais",
+    "menu": "Menu",
+    "shortcuts": "Atalhos",
     "library_group": "Sua biblioteca",
     "server_group": "Servidor"
   },

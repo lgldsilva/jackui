@@ -29,9 +29,6 @@
   }
   html:not(.tv-mode) .home-hub {
     main { max-width: 2440px; padding: 0 var(--gutter) 24px; }
-    aside nav a[aria-current=page] { background: var(--accent-wash); color: var(--accent); font-weight: 600; }
-    .desktop-group { display: block; font-size: .7rem; text-transform: uppercase; letter-spacing: .12em;
-      padding: 1.25rem .75rem .4rem; font-weight: 700; color: var(--text-muted); }
     .home-feature { min-height: var(--hero-height); padding: clamp(24px, 2.5vw, 48px); align-items: center; }
     .home-feature::after { background: linear-gradient(90deg, #031315ef 0%, #051618cf 38%, transparent 86%); }
     .home-feature > .relative { width: 60%; }
@@ -68,7 +65,6 @@
   .home-toolbar { top: 0; min-height: 76px; margin-inline: calc(-1 * var(--gutter)); border-bottom: 1px solid var(--border-color); }
   .home-toolbar form { min-width: 0; max-width: 660px; }
   .home-toolbar label { min-width: 0; }
-  .home-toolbar .notifications-panel { left: auto; right: 0; top: 100%; bottom: auto; margin-top: .5rem; }
   .desktop-appearance { padding: 0 14px; height: 44px; }
   .home-status { bottom: 0; min-height: 44px; border-top: 1px solid var(--border-color); }
   .home-status .header-link { font-size: .875rem; gap: .5rem; }

@@ -71,7 +71,7 @@ export default function HomePage() {
   const scope = [reveal, can('play'), can('search'), can('downloads')].join('-')
   return (
     <div data-density={density} className="home-hub min-h-screen bg-surface flex flex-col">
-      <NavHeader desktopHome={desktop} />
+      <NavHeader />
       <HomeContent key={scope} desktop={desktop} />
     </div>
   )

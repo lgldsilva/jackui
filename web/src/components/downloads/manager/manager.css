@@ -1,4 +1,4 @@
-.dm-root {container-type:inline-size;min-width:0;display:flex;flex-direction:column;height:calc(100dvh - var(--dm-chrome,0px));min-height:0;overflow:hidden}
+.dm-root {container-type:inline-size;min-width:0;display:flex;flex-direction:column;height:calc(100dvh - var(--dm-chrome,0px) - var(--tab-bar-h,0px));min-height:0;overflow:hidden}
 /* Mobile: the sticky navbar (h-12 row + border + safe-area padding) is in flow
    above <main>, so the manager page reserves exactly that much chrome. */
 @media (max-width:767.98px) { .dm-root {--dm-chrome:calc(3rem + 1px + env(safe-area-inset-top))} }
