@@ -1,3 +1,4 @@
+import { setMediaMode } from '../lib/mediaMode'
 import { savePlaylistSnapshot } from './player/playlistSnapshot'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from 'react-router-dom'
@@ -78,6 +79,38 @@ describe('PlayerProvider ?f= sync within one torrent (#200)', () => {
     expect(modal.props!.initialFileIndex).toBe(2)
     expect(modal.props!.fileRequest).not.toBe(first)
     expect(new URLSearchParams(loc).get('f')).toBe('2')
+  })
+
+  it('keeps the picked file when Previous has no item to go to', async () => {
+    mount()
+    const item = (id: number, fileIndex: number) => ({
+      id, playlistId: 1, position: id, title: 'Show', infoHash: HASH, fileIndex, magnet: `magnet:?xt=urn:btih:${HASH}`, addedAt: '',
+    })
+    await act(async () => { api!.playPlaylist('list', [item(1, 2), item(2, 5)]) })
+    await screen.findByTestId('player')
+    const first = modal.props!.fileRequest
+    await act(async () => { modal.props!.onFileSelected?.(0) })
+    await act(async () => { modal.props!.onPlaylistPrevious?.() })
+    expect(modal.props!.fileRequest).toBe(first)
+
+    await act(async () => { modal.props!.onPlaylistAdvance?.() })
+    expect(modal.props!.initialFileIndex).toBe(5)
+    expect(modal.props!.fileRequest).not.toBe(first)
+  })
+
+  it('keeps the file picked inside the player when switching between Cinema and Music', async () => {
+    setMediaMode('video')
+    mount()
+    await act(async () => { api!.playSingle(result, 2) })
+    await screen.findByTestId('player')
+    await act(async () => { modal.props!.onFileSelected?.(3) })
+    await act(async () => { setMediaMode('audio') })
+    expect(modal.props!.audioMode).toBe(true)
+    expect(modal.props!.initialFileIndex).toBe(3)
+    expect(new URLSearchParams(loc).get('f')).toBe('3')
+
+    await act(async () => { api!.playSingle(result, 2) })
+    expect(modal.props!.initialFileIndex).toBe(2)
   })
 
   it('goes back to the opening file when the address asks for it', async () => {

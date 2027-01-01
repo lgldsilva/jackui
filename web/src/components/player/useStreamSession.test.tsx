@@ -664,6 +664,23 @@ describe('useStreamSession — retry after failed streamAdd', () => {
   })
 })
 
+it.each([
+  { label: 'keeps a file picked', picked: 2, expected: 2 },
+  { label: 'follows the final list when nothing was picked', picked: 0, expected: 1 },
+])('$label while the torrent was still connecting', async ({ picked, expected }) => {
+  let answer: (info: TorrentInfo) => void = () => {}
+  mocks.streamMetadata.mockReset().mockResolvedValueOnce(album(HASH_A, 6, 0)).mockResolvedValue(null)
+  mocks.streamAdd.mockReset().mockReturnValueOnce(new Promise<TorrentInfo>(r => { answer = r }))
+  const deps = { ...makeDeps(), result: makeResult(HASH_A), selectedFile: -1 }
+  const { rerender } = renderHook((d: Deps) => useStreamSession(d), { initialProps: deps as Deps })
+  await flushMicrotasks()
+  rerender({ ...deps, info: album(HASH_A, 6, 0), selectedFile: 0 })
+  rerender({ ...deps, info: album(HASH_A, 6, 0), selectedFile: picked })
+  await flushMicrotasks()
+  await act(async () => { answer(album(HASH_A, 6, 1)) })
+  expect(deps.setSelectedFile).toHaveBeenLastCalledWith(expected)
+})
+
 it('opens the requested file again only for a new request', async () => {
   const resetForFile = vi.fn()
   const info = album(HASH_A)

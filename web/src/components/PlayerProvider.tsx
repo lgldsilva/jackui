@@ -95,7 +95,9 @@ export function usePlayer(): PlayerAPI {
 }
 
 export default function PlayerProvider({ children }: { readonly children: ReactNode }) {
-  const [current, setCurrent] = useState<{ passive?: boolean; result: SearchResult; fileIdx?: number; initialSeek?: number; request?: number } | null>(null)
+  const [current, setCurrent] = useState<{ passive?: boolean; result: SearchResult; fileIdx?: number; initialSeek?: number; request?: number; picked?: number } | null>(null)
+  // The file picked inside the open player: switching Cinema/Music remounts it.
+  const pickedRef = useRef<number>()
   const requestRef = useRef(0)
   const privatePlayback = usePrivatePlayback(playbackKey(current?.result), current?.passive)
   const privateAudio = useRef<AudioState | null>(null)
@@ -242,7 +244,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
     // DIAGNOSTIC: every item change by advance (gesture OR onEnded) lands in the
     // server log — to pin down "ghost" track switches on the iPhone.
     clientLog('info', 'player', 'goTo item change', { delta, from: pl.position, to: next, item: pl.order[next], repeat: repeatRef.current })
-    setCurrent({ ...playlistItemToResult(pl.items[pl.order[next]]), passive, request: ++requestRef.current })
+    setCurrent({ ...playlistItemToResult(pl.items[pl.order[next]]), passive, request: next === pl.position ? requestRef.current : ++requestRef.current })
   }, [])
 
   const next = useCallback(() => goTo(1), [goTo])
@@ -310,7 +312,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
     // change (below), so it's always a valid playhead — even before the first
     // onProgress tick. No `> 0` guard: that would drop a legit resume position
     // (e.g. 0 vs. a Continue-Watching seek) when toggling in the first moments.
-    setCurrent(c => (c ? { ...c, initialSeek: lastTimeRef.current } : c))
+    setCurrent(c => (c ? { ...c, initialSeek: lastTimeRef.current, picked: pickedRef.current } : c))
   }, [mediaMode, current])
 
   // A new item (or file) clears the explicit override so the detection /
@@ -321,6 +323,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
   useEffect(() => {
     setForcedKind(null)
     lastTimeRef.current = current?.initialSeek ?? 0
+    pickedRef.current = undefined
   }, [current?.result.infoHash, current?.fileIdx])
 
   // Memoized so it keeps a stable identity while `playlist` doesn't change —
@@ -412,7 +415,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
       // PlayerModal applies a changed initialFileIndex to the open player.
       if (f !== undefined) {
         const request = ++requestRef.current
-        setCurrent(c => (c ? { ...c, fileIdx: f, passive: true, request } : c))
+        setCurrent(c => (c ? { ...c, fileIdx: f, passive: true, request, picked: undefined } : c))
       }
       return
     }
@@ -433,7 +436,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
     // A private playback leaves nothing a restored tab could open again as a normal one.
     const shown = privatePlayback ? null : current
     const newHash = shown?.result?.infoHash || null
-    const newFile = fileParam(shown?.fileIdx)
+    const newFile = fileParam(shown?.picked ?? shown?.fileIdx)
     if (newHash === lastSyncedHashRef.current && newFile === lastSyncedFileRef.current) return
     lastSyncedHashRef.current = newHash
     lastSyncedFileRef.current = newFile
@@ -462,6 +465,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
   // player → URL: a file picked inside the open player (same torrent) updates
   // ?f= without touching `current` (that would re-init the stream session).
   const onFileSelected = useCallback((idx: number) => {
+    pickedRef.current = idx
     const f = fileParam(idx)
     if (!current || privatePlayback || f === lastSyncedFileRef.current) return
     lastSyncedFileRef.current = f
@@ -518,7 +522,7 @@ export default function PlayerProvider({ children }: { readonly children: ReactN
         <PlayerModal
           key={currentKind === 'audio' ? 'audio' : 'video'}
           result={current.result}
-          initialFileIndex={current.fileIdx}
+          initialFileIndex={current.picked ?? current.fileIdx}
           fileRequest={current.request}
           onFileSelected={onFileSelected}
           initialSeek={current.initialSeek}
