@@ -75,6 +75,9 @@ func (f *copiedFolder) publish(src, scratch, dst string, stat os.FileInfo) error
 	if err := f.job.Context().Err(); err != nil { // the last moment to cancel
 		return err
 	}
+	if err := f.job.Placing(); err != nil {
+		return err
+	}
 	return renameNew(scratch, dst)
 }
 
@@ -171,10 +174,10 @@ func (f *copiedFolder) copy(src, dir, rel string, stat os.FileInfo) error {
 	if err := f.sync(dir); err != nil {
 		return err
 	}
-	if missing := 0o700 &^ stat.Mode(); missing != 0 { // given only for the copy
-		if made, err := os.Lstat(dir); err == nil {
-			_ = os.Chmod(dir, made.Mode()&^missing)
-		}
+	// The owner's bits may have been given only for the copy, and the source of a
+	// folder copied before may be more private by now.
+	if made, err := os.Lstat(dir); err == nil && made.Mode()&^stat.Mode() != 0 {
+		_ = os.Chmod(dir, made.Mode()&stat.Mode())
 	}
 	_ = os.Chtimes(dir, stat.ModTime(), stat.ModTime())
 	return nil
@@ -222,7 +225,15 @@ func (f *copiedFolder) copyFileTo(from, to string, info os.FileInfo) error {
 		if err != nil {
 			return err
 		}
+		now, err := os.Lstat(to)
+		if err != nil {
+			return err
+		}
+		if same && !isCopy(there, now, f.remote) {
+			return ErrMoveChangedMeanwhile // read one file, and another has its name
+		}
 		if same {
+			_ = os.Chmod(to, now.Mode()&info.Mode())           // the source may be more private by now
 			_ = os.Chtimes(to, info.ModTime(), info.ModTime()) // may have been cut off before it
 			f.job.AddSkipped(info.Size())
 			f.job.FileDone()

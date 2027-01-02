@@ -553,6 +553,66 @@ func TestMoves_LookAtTheSourceLast(t *testing.T) {
 	}
 }
 
+// The owner hears of a copy right before it takes its name, once; when that cannot
+// be recorded, nothing is moved.
+func TestCopyNew_TellsBeforeItTakesTheDestination(t *testing.T) {
+	for _, kind := range []string{"file", "folder"} {
+		for _, fails := range []bool{false, true} {
+			dir := t.TempDir()
+			src, dst := filepath.Join(dir, "show"), filepath.Join(dir, "to")
+			first := src
+			if kind == "folder" {
+				first = filepath.Join(src, "1.mkv")
+				put(t, filepath.Join(src, "2.mkv"), 10)
+			}
+			put(t, first, 10)
+			job := transfer.New(1).Start("x", "promote", 1, 0)
+			told := 0
+			job.OnPlace(func() error {
+				told++
+				if absent(dst) != nil || absent(ScratchOf(src, dst)) == nil || sizeOf(first) != 10 {
+					t.Errorf("%s: told at the wrong moment", kind)
+				}
+				if fails {
+					return syscall.EIO
+				}
+				return nil
+			})
+			err := copyNew(src, dst, mustStat(t, src), job)
+			if told != 1 || fails != errors.Is(err, syscall.EIO) || fails != (absent(dst) == nil) || fails != (sizeOf(first) == 10) {
+				t.Errorf("%s, fails = %v: told %d times, err = %v", kind, fails, told, err)
+			}
+			if got := names(t, dir); len(got) != 1 {
+				t.Errorf("%s: left %v", kind, got)
+			}
+		}
+	}
+}
+
+// A copy reused after a restart is no more open than its source is by now.
+func TestCopiedFolder_ReusesNoWiderPermissions(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "show"), filepath.Join(dir, "to")
+	file := filepath.Join(src, "1.nfo")
+	put(t, file, 10)
+	if err := errors.Join(os.Chmod(src, 0o755), os.Chmod(file, 0o644)); err != nil { // #nosec G302 -- what the test is about
+		t.Fatal(err)
+	}
+	cut := copiedFolder{left: map[string]bool{}}
+	if err := cut.copy(src, ScratchOf(src, dst), ".", mustStat(t, src)); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.Chmod(src, 0o700), os.Chmod(file, 0o600)); err != nil { // #nosec G302 -- a folder
+		t.Fatal(err)
+	}
+	if err := copyNew(src, dst, mustStat(t, src), nil); err != nil {
+		t.Fatal(err)
+	}
+	if a, b := mustStat(t, dst).Mode().Perm(), mustStat(t, filepath.Join(dst, "1.nfo")).Mode().Perm(); a != 0o700 || b != 0o600 {
+		t.Errorf("modes = %v, %v", a, b)
+	}
+}
+
 func mustStat(t *testing.T, name string) os.FileInfo {
 	t.Helper()
 	info, err := os.Stat(name)

@@ -202,7 +202,7 @@ func (r TransferResume) resumePromote(pt transfer.Pending) {
 		return
 	}
 	if r.permitted(pt) {
-		r.reconcilePromote(pt, !free && !decodePromote(pt).Queued)
+		r.reconcilePromote(pt, !free && decodePromote(pt).ownsDestination(pt.Src, pt.Dst))
 	}
 }
 
@@ -239,6 +239,7 @@ func (r TransferResume) reconcilePromote(pt transfer.Pending, resume bool) {
 		log.Printf("transfer reconcile: pending entry #%d kept for the next start: %v", pt.ID, err)
 		return
 	}
+	resume = resume && pl.ownsDestination(pt.Src, dst)
 	// Guarantees the destination directory (in the normal flow ensureTargetDir
 	// handles this in the preparation phase; here we re-submit the copy directly).
 	// #nosec G301 -- media/cache dir; 0755 intentional so the media server can read it

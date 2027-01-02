@@ -458,6 +458,10 @@ type promotePayload struct {
 	// does not own whatever is there. Absent in entries written before this
 	// field, which are read as started.
 	Queued bool `json:"queued,omitempty"`
+	// Staged: this version wrote the entry, whose copy gets its name at the
+	// destination only once complete; Published: it was about to (ownsDestination).
+	Staged    bool `json:"staged,omitempty"`
+	Published bool `json:"published,omitempty"`
 	// Refused: a resume found other content at the destination (settleResumed).
 	Refused bool `json:"refused,omitempty"`
 	// Revealed: the request had hidden items revealed, so it may move them.
@@ -480,6 +484,8 @@ type promotePlan struct {
 	// its own earlier artifact at dst.
 	pid    int64
 	resume bool
+	// published: what is at dst is this move's own copy.
+	published bool
 	// unhold ends the hold on src taken before there was a job; nil for none.
 	unhold func()
 }
@@ -586,6 +592,8 @@ func runPromotePlan(o *promoteOpts, p *promotePlan, job *transfer.Job) error {
 		o.releaseDestination(p)
 		return unlessCanceled(p, job, err)
 	}
+	o.recordPlacing(p, job)
+	defer job.OnPlace(nil)
 	if err := p.move(job); err != nil {
 		o.releaseDestination(p)
 		return err
@@ -771,7 +779,7 @@ func hasPendingPromoteIntent(pending *transfer.Store, src, dst string) bool {
 		if p.Kind != "promote" || p.Src != src || p.Dst != dst {
 			continue
 		}
-		if pl := decodePromote(p); !pl.Queued && !pl.Refused {
+		if pl := decodePromote(p); !pl.Refused && pl.ownsDestination(src, dst) {
 			return true
 		}
 	}

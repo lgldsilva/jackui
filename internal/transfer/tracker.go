@@ -72,7 +72,8 @@ type Job struct {
 	cancel   context.CancelFunc
 	onChange func(userID int)
 	tracker  *Tracker
-	hold     *hold // paths it moves (moves.go)
+	hold     *hold        // paths it moves (moves.go)
+	onPlace  func() error // placing.go; guarded by mu
 
 	mu         sync.Mutex
 	id         string

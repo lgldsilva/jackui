@@ -441,7 +441,7 @@ func copyNew(src, dst string, stat os.FileInfo, job *transfer.Job) error {
 			return err
 		}
 	} else {
-		err = c.copyFile(src, dst, stat)
+		err = c.copyFirst(src, dst, stat)
 	}
 	if err != nil && job.Canceled() {
 		return ErrMoveCanceled

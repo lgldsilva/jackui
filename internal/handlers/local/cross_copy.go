@@ -159,6 +159,20 @@ func (c crossCopy) copyFile(src, dst string, stat os.FileInfo) error {
 	return c.copyTo(src, dst, stat, placeFile)
 }
 
+// copyFirst is copyFile for the one file of a move: it gets the destination as
+// soon as it has its name.
+func (c crossCopy) copyFirst(src, dst string, stat os.FileInfo) error {
+	if err := absent(dst); err != nil {
+		return err
+	}
+	return c.copyTo(src, dst, stat, func(partial, dst string) error {
+		if err := c.job.Placing(); err != nil {
+			return err
+		}
+		return placeFile(partial, dst)
+	})
+}
+
 func (c crossCopy) copyTo(src, dst string, stat os.FileInfo, place func(partial, dst string) error) error {
 	// Atomic copy: write to a scratch file, fsync, close, THEN give it the final
 	// name. A kill -9 / power loss mid-copy can only ever leave the scratch file,
@@ -197,6 +211,9 @@ func scratchPath(src, dst string) string {
 	sum := sha256.Sum256([]byte(filepath.Clean(src) + "\x00" + filepath.Clean(dst)))
 	return filepath.Join(filepath.Dir(dst), fmt.Sprintf(".jackui-%x.partial", sum[:16]))
 }
+
+// ScratchOf is where a move from src to dst keeps its copy until that is complete.
+func ScratchOf(src, dst string) string { return scratchPath(src, dst) }
 
 func isScratch(path string) bool {
 	name := filepath.Base(path)
