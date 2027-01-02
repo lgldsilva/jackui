@@ -30,8 +30,12 @@ func (b *Browser) ResolvePathFor(mountName, relPath, username string) (string, e
 	}
 	// A path on a mount split by user may come with the user's folder in it
 	// (UserScopedPath): no link leads from there to someone else's.
-	if own := userFolderOf(abs, mountAbs); username == "" && own != "" && b.IsUserSubpath(mountName) {
-		if err := checkSymlinkContainment(abs, own); err != nil {
+	if b.IsUserSubpath(mountName) {
+		own := mountAbs
+		if username == "" {
+			own = userFolderOf(abs, mountAbs)
+		}
+		if err := checkOwnFolder(abs, own); err != nil {
 			return "", err
 		}
 	}
@@ -39,6 +43,19 @@ func (b *Browser) ResolvePathFor(mountName, relPath, username string) (string, e
 		return "", err
 	}
 	return abs, nil
+}
+
+// checkOwnFolder keeps abs inside own, a user's folder, which may itself be a link,
+// but not to another folder of the same mount.
+func checkOwnFolder(abs, own string) error {
+	if own == "" {
+		return nil // the mount itself
+	}
+	root := symlinkOrSelf(filepath.Dir(own))
+	if real := symlinkOrSelf(own); real != own && real != filepath.Join(root, filepath.Base(own)) && isUnderDir(real, root) {
+		return fmt.Errorf("path traversal rejected (symlink escape)")
+	}
+	return checkSymlinkContainment(abs, own)
 }
 
 // userFolderOf is the folder right below mountAbs that abs is in; "" for the mount itself.

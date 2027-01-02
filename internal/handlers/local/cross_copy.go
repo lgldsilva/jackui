@@ -104,6 +104,10 @@ func (c crossCopy) copyTo(src, dst string, stat os.FileInfo, place func(partial,
 	if err := c.writeScratch(src, partial, stat); err != nil {
 		return err
 	}
+	if err := c.job.Context().Err(); err != nil { // canceled while it was flushed
+		_ = os.Remove(partial)
+		return err
+	}
 	// The scratch file lives in dst's directory: always the same filesystem.
 	if err := place(partial, dst); err != nil {
 		_ = os.Remove(partial)
@@ -214,7 +218,7 @@ func (c crossCopy) dir(src, dst string, stat os.FileInfo) error {
 // removeEmptied removes a folder whose entries were all moved. What reached it
 // meanwhile (a download that finished there) was never copied, so it stays.
 func removeEmptied(dir string) error {
-	err := os.Remove(dir)
+	err := removeDir(dir)
 	if errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, fs.ErrExist) {
 		log.Printf("local: folder kept after its move: new files arrived in it")
 		return nil

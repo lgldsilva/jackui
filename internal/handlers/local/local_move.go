@@ -415,16 +415,24 @@ func MoveNewPathJob(src, dst string, stat os.FileInfo, job *transfer.Job, files 
 }
 
 // copyNew copies to a destination that must be free, and removes the source.
+// Until the copy is complete the source is whole: whatever stops a canceled move,
+// it is one that moved nothing.
 func copyNew(src, dst string, stat os.FileInfo, job *transfer.Job) error {
 	c := crossCopy{job: job}
-	if !stat.IsDir() {
-		return canceled(taken(c.file(src, dst, stat)))
+	var err error
+	if stat.IsDir() {
+		folder := copiedFolder{crossCopy: c}
+		err = folder.move(src, dst, stat)
+	} else {
+		err = c.copyFile(src, dst, stat)
 	}
-	if err := os.Mkdir(dst, stat.Mode()); err != nil {
+	if err != nil && job.Canceled() {
+		return ErrMoveCanceled
+	}
+	if err != nil || stat.IsDir() {
 		return taken(err)
 	}
-	folder := copiedFolder{crossCopy: c}
-	return folder.move(src, dst, stat)
+	return os.Remove(src)
 }
 
 func canceled(err error) error {

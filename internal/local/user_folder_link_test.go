@@ -22,6 +22,9 @@ func TestResolve_NoLinkIntoAnotherUsersFolder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := os.Symlink("bob", filepath.Join(root, "eve")); err != nil {
+		t.Fatal(err)
+	}
 	split := NewBrowser([]config.ExternalMount{{Name: "m", Path: root, UserSubpath: true}})
 	whole := NewBrowser([]config.ExternalMount{{Name: "m", Path: root}})
 	for _, c := range []struct {
@@ -34,6 +37,8 @@ func TestResolve_NoLinkIntoAnotherUsersFolder(t *testing.T) {
 		{"another's folder", split, "ana/peek", "", false},
 		{"something new in it", split, "ana/peek/new", "", false},
 		{"by user", split, "peek", "ana", false},
+		{"a whole folder that is another's", split, "eve/private", "", false},
+		{"the same, by user", split, "private", "eve", false},
 		{"own folder", split, "ana/own", "", true},
 		{"the user's folder", split, "ana", "", true},
 		{"the root", split, "", "", true},
