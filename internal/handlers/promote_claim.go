@@ -227,6 +227,6 @@ func (o *promoteOpts) settleResumed(p *promotePlan, err error) {
 func (o *promoteOpts) dropSettled(pid int64, err error) {
 	if err == nil || slices.ContainsFunc([]error{errPromoteDestTaken, errPromoteCanceled, errPromoteStale, errPromoteNotFound, errPromoteNotWhole},
 		func(final error) bool { return errors.Is(err, final) }) {
-		_ = o.pending.Remove(pendingCtx(), pid)
+		o.pending.Forget(pendingCtx(), pid)
 	}
 }

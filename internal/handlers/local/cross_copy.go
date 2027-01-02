@@ -77,7 +77,21 @@ func (c crossCopy) file(src, dst string, stat os.FileInfo) error {
 	} else if err := absent(dst); err != nil {
 		return err
 	}
+	if err := c.copyTo(src, dst, stat, place); err != nil {
+		return err
+	}
+	return os.Remove(src)
+}
 
+// copyFile copies src to a free dst and leaves src alone.
+func (c crossCopy) copyFile(src, dst string, stat os.FileInfo) error {
+	if err := absent(dst); err != nil {
+		return err
+	}
+	return c.copyTo(src, dst, stat, placeFile)
+}
+
+func (c crossCopy) copyTo(src, dst string, stat os.FileInfo, place func(partial, dst string) error) error {
 	// Atomic copy: write to a scratch file, fsync, close, THEN give it the final
 	// name. A kill -9 / power loss mid-copy can only ever leave the scratch file,
 	// never a truncated dst that a later same-size resume check could pass off as
@@ -99,7 +113,7 @@ func (c crossCopy) file(src, dst string, stat os.FileInfo) error {
 	// would otherwise stamp "now", breaking date sort and mtime-based scans.
 	_ = os.Chtimes(dst, stat.ModTime(), stat.ModTime())
 	c.job.FileDone()
-	return os.Remove(src)
+	return nil
 }
 
 var scratchInUse sync.Map
@@ -142,7 +156,7 @@ func (c crossCopy) writeScratch(src, partial string, stat os.FileInfo) error {
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(out, transfer.ProgressReader(in, c.job.AddBytesFunc()))
+	_, err = io.Copy(out, transfer.ProgressReaderCtx(c.job.Context(), in, c.job.AddBytesFunc()))
 	if err == nil {
 		// Flush BEFORE the rename: once dst exists under its final name the
 		// source is about to go away, so every byte must already be durable.
@@ -185,6 +199,9 @@ func (c crossCopy) dir(src, dst string, stat os.FileInfo) error {
 		return err
 	}
 	for _, entry := range entries {
+		if err := c.job.Context().Err(); err != nil {
+			return err
+		}
 		if err := c.entry(src, dst, entry); err != nil {
 			return err
 		}

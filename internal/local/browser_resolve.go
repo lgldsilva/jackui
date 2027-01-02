@@ -28,10 +28,27 @@ func (b *Browser) ResolvePathFor(mountName, relPath, username string) (string, e
 	if err := checkSymlinkContainment(abs, mountAbs); err != nil {
 		return "", err
 	}
+	// A path on a mount split by user may come with the user's folder in it
+	// (UserScopedPath): no link leads from there to someone else's.
+	if own := userFolderOf(abs, mountAbs); username == "" && own != "" && b.IsUserSubpath(mountName) {
+		if err := checkSymlinkContainment(abs, own); err != nil {
+			return "", err
+		}
+	}
 	if err := checkPrivate(abs, relPath, b.IsPrivate(mountName)); err != nil {
 		return "", err
 	}
 	return abs, nil
+}
+
+// userFolderOf is the folder right below mountAbs that abs is in; "" for the mount itself.
+func userFolderOf(abs, mountAbs string) string {
+	rel, err := filepath.Rel(mountAbs, abs)
+	if err != nil || rel == "." {
+		return ""
+	}
+	first, _, _ := strings.Cut(rel, string(os.PathSeparator))
+	return filepath.Join(mountAbs, first)
 }
 
 // checkPrivate follows the links: into a private folder from another mount, or

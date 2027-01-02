@@ -1,6 +1,7 @@
 package local
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -364,7 +365,8 @@ var ErrMoveSourceChanged = errors.New("move source changed")
 // ErrMoveDestTaken: something is at the destination; nothing was moved.
 var ErrMoveDestTaken = errors.New("destination already exists")
 
-// ErrMoveCanceled: the job was canceled before anything was moved by this call.
+// ErrMoveCanceled: the job was canceled and this call left nothing moved, or, when it
+// was finishing an earlier run, stopped before the rest of it.
 var ErrMoveCanceled = errors.New("move canceled")
 
 // MovePathJob is movePath with transfer-progress reporting. files/bytes are the
@@ -388,9 +390,9 @@ func MovePathJob(src, dst string, stat os.FileInfo, job *transfer.Job, files int
 	}
 	// If rename fails (e.g. cross-device link), copy and delete (metered).
 	if stat.IsDir() {
-		return copyDirAndRemoveJob(src, dst, stat, job)
+		return canceled(copyDirAndRemoveJob(src, dst, stat, job))
 	}
-	return copyFileAndRemoveJob(src, dst, stat, job)
+	return canceled(copyFileAndRemoveJob(src, dst, stat, job))
 }
 
 // MoveNewPathJob is MovePathJob for a move that never started: whatever is at dst,
@@ -416,12 +418,20 @@ func MoveNewPathJob(src, dst string, stat os.FileInfo, job *transfer.Job, files 
 func copyNew(src, dst string, stat os.FileInfo, job *transfer.Job) error {
 	c := crossCopy{job: job}
 	if !stat.IsDir() {
-		return taken(c.file(src, dst, stat))
+		return canceled(taken(c.file(src, dst, stat)))
 	}
 	if err := os.Mkdir(dst, stat.Mode()); err != nil {
 		return taken(err)
 	}
-	return c.dir(src, dst, stat)
+	folder := copiedFolder{crossCopy: c}
+	return folder.move(src, dst, stat)
+}
+
+func canceled(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return ErrMoveCanceled
+	}
+	return err
 }
 
 func taken(err error) error {
