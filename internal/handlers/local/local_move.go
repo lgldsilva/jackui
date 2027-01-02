@@ -362,6 +362,10 @@ var movingSources sync.Map
 // ErrMoveSourceChanged means the path no longer identifies the planned file.
 var ErrMoveSourceChanged = errors.New("move source changed")
 
+// ErrMoveChangedMeanwhile: the source, or its finished copy, changed while the move
+// ran. The source stays; what was moved before it is at the destination.
+var ErrMoveChangedMeanwhile = errors.New("file changed while it was being moved")
+
 // ErrMoveDestTaken: something is at the destination; nothing was moved.
 var ErrMoveDestTaken = errors.New("destination already exists")
 
@@ -372,9 +376,9 @@ var ErrMoveCanceled = errors.New("move canceled")
 // MovePathJob is movePath with transfer-progress reporting. files/bytes are the
 // item's precomputed totals, reported in one shot for the instant same-fs rename;
 // the cross-device copy fallback meters itself, so those counts are ignored there.
-// What is at dst when it starts is taken for an earlier run of the same move and
-// may be replaced, so the caller proves it first (Resumable); with nothing there
-// it is MoveNewPathJob.
+// What is at dst when it starts is taken for an earlier run of the same move, which
+// the caller proves first (Resumable); what differs by then is refused. With
+// nothing there it is MoveNewPathJob.
 func MovePathJob(src, dst string, stat os.FileInfo, job *transfer.Job, files int, bytes int64) error {
 	if absent(dst) == nil {
 		return MoveNewPathJob(src, dst, stat, job, files, bytes)
@@ -445,7 +449,11 @@ func copyNew(src, dst string, stat os.FileInfo, job *transfer.Job) error {
 	if err != nil {
 		return taken(err)
 	}
-	return c.removeSource(src, dst, was)
+	put, err := os.Stat(dst)
+	if err != nil {
+		return err
+	}
+	return c.removeSource(src, dst, was, put)
 }
 
 func canceled(err error) error {

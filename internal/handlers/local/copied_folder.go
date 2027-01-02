@@ -195,7 +195,21 @@ func (f *copiedFolder) copyEntry(src, dir, rel string, entry os.DirEntry) error 
 	if entry.IsDir() {
 		return f.copy(from, to, rel, info)
 	}
-	f.files = append(f.files, copiedFile{src: from, rel: rel, was: info})
+	if err := f.copyFileTo(from, to, info); err != nil {
+		return err
+	}
+	// From here on it has to stay what it is now.
+	put, err := os.Lstat(to)
+	if err != nil {
+		return err
+	}
+	f.files = append(f.files, copiedFile{src: from, rel: rel, was: info, put: put})
+	return nil
+}
+
+// copyFileTo copies a file to its place in the scratch copy, or keeps the same one
+// that an interrupted run left there.
+func (f *copiedFolder) copyFileTo(from, to string, info os.FileInfo) error {
 	there, err := f.takeOver(to)
 	if err != nil {
 		return err
@@ -243,10 +257,14 @@ func (f *copiedFolder) unchanged(dir string) error {
 		if err != nil {
 			return err
 		}
-		f.files[i].was = now
-		if f.files[i].put, err = os.Lstat(filepath.Join(dir, c.rel)); err != nil {
+		there, err := os.Lstat(filepath.Join(dir, c.rel))
+		if err != nil {
 			return err
 		}
+		if !isCopy(c.put, there, f.remote) || there.Size() != now.Size() {
+			return ErrMoveSourceChanged
+		}
+		f.files[i].was = now
 	}
 	return nil
 }

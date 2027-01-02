@@ -81,10 +81,12 @@ func TestFolderCopyNeverReplacesAFileThatAppeared(t *testing.T) {
 	}
 }
 
-// A resumed folder move still replaces the truncated copy it left behind.
-func TestFolderCopyReplacesItsOwnLeftover(t *testing.T) {
+// A resumed move never replaces what differs at the destination: a copy gets its
+// name there only once it is whole, so that is no leftover.
+func TestFolderCopyRefusesWhatDiffers(t *testing.T) {
 	src, dst := t.TempDir(), t.TempDir()
-	for path, body := range map[string]string{filepath.Join(src, "a.mkv"): "whole", filepath.Join(dst, "a.mkv"): "wh"} {
+	bodies := map[string]string{filepath.Join(src, "a.mkv"): "whole", filepath.Join(dst, "a.mkv"): "wh"}
+	for path, body := range bodies {
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -93,10 +95,12 @@ func TestFolderCopyReplacesItsOwnLeftover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := copyDirAndRemove(src, dst, info); err != nil {
-		t.Fatal(err)
+	if err := copyDirAndRemove(src, dst, info); !errors.Is(err, ErrMoveDestTaken) {
+		t.Errorf("err = %v, want %v", err, ErrMoveDestTaken)
 	}
-	if got, err := os.ReadFile(filepath.Join(dst, "a.mkv")); err != nil || string(got) != "whole" {
-		t.Errorf("destination = %q, %v", got, err)
+	for path, body := range bodies {
+		if got, err := os.ReadFile(path); err != nil || string(got) != body {
+			t.Errorf("%s = %q, %v", path, got, err)
+		}
 	}
 }

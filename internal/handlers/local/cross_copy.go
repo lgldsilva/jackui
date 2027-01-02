@@ -20,7 +20,7 @@ import (
 // crossCopy moves across filesystems by copying and removing the source.
 // before holds the files that were already at the destination when the move
 // started: what an interrupted run left, and the only ones it may take as
-// copied or replace. Anything that shows up later belongs to someone else.
+// copied. Anything that shows up later belongs to someone else.
 type crossCopy struct {
 	job    *transfer.Job
 	before map[string]bool
@@ -42,11 +42,7 @@ func (c crossCopy) context() context.Context {
 // removeSource deletes src, which was copied to dst, once the name of that is
 // stored. Waiting for it may take long, so both are looked at again after it: src
 // has to be as it was before its copy, and dst that copy.
-func (c crossCopy) removeSource(src, dst string, was os.FileInfo) error {
-	put, err := os.Stat(dst)
-	if err != nil {
-		return err
-	}
+func (c crossCopy) removeSource(src, dst string, was, put os.FileInfo) error {
 	if err := c.sync(filepath.Dir(dst)); err != nil {
 		return err
 	}
@@ -59,7 +55,7 @@ func (c crossCopy) removeSource(src, dst string, was os.FileInfo) error {
 		return err
 	}
 	if !sameState(was, now) || !isCopy(put, there, c.remote) || put.Size() != was.Size() {
-		return ErrMoveSourceChanged
+		return ErrMoveChangedMeanwhile
 	}
 	c.begin()
 	return os.Remove(src)
@@ -118,24 +114,41 @@ func (c crossCopy) file(src, dst string, stat os.FileInfo) error {
 	if err != nil {
 		return err
 	}
-	// Resume: a destination left by an earlier run with the SAME size was
-	// already copied (it was interrupted later, midway through the batch). Skip
-	// the copy, count it in the progress and remove the source.
-	place := placeFile
 	if c.before[dst] {
-		if di, err := os.Stat(dst); err == nil && !di.IsDir() && di.Size() == stat.Size() {
-			c.job.AddSkipped(stat.Size())
-			c.job.FileDone()
-			return c.removeSource(src, dst, was)
+		put, err := c.copiedBefore(src, dst, was)
+		if err != nil {
+			return err
 		}
-		place = os.Rename // a truncated leftover is replaced
-	} else if err := absent(dst); err != nil {
+		c.job.AddSkipped(was.Size())
+		c.job.FileDone()
+		return c.removeSource(src, dst, was, put)
+	}
+	if err := c.copyFile(src, dst, stat); err != nil {
 		return err
 	}
-	if err := c.copyTo(src, dst, stat, place); err != nil {
+	put, err := os.Stat(dst)
+	if err != nil {
 		return err
 	}
-	return c.removeSource(src, dst, was)
+	return c.removeSource(src, dst, was, put)
+}
+
+// copiedBefore is what an earlier run copied to dst. The caller compared the two
+// sides before the move began, but that may be long ago: the bytes are compared
+// again here, and what differs is neither replaced nor taken for the copy.
+func (c crossCopy) copiedBefore(src, dst string, was os.FileInfo) (os.FileInfo, error) {
+	put, err := os.Lstat(dst)
+	if err != nil {
+		return nil, err
+	}
+	same := put.Mode().IsRegular() && put.Size() == was.Size()
+	if same {
+		same, err = sameBytes(c.context(), src, dst)
+	}
+	if err == nil && !same {
+		err = ErrMoveDestTaken
+	}
+	return put, err
 }
 
 // copyFile copies src to a free dst and leaves src alone.

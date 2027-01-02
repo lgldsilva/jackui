@@ -498,7 +498,7 @@ func TestCrossCopy_LooksAgainAfterTheDiskConfirmed(t *testing.T) {
 				if err != nil || sizeOf(src) >= 0 || sizeOf(dst) != 10 {
 					t.Errorf("%s: err = %v, sizes = %d, %d", name, err, sizeOf(src), sizeOf(dst))
 				}
-			} else if err == nil || sizeOf(src) != 10 {
+			} else if err == nil || errors.Is(err, ErrMoveSourceChanged) || sizeOf(src) != 10 { // that one drops a pending move
 				t.Errorf("%s, %s: err = %v, source size = %d", name, what, err, sizeOf(src))
 			}
 		}
@@ -578,6 +578,58 @@ func TestCopiedFolder_KeepsPermissions(t *testing.T) {
 	}
 	openFolder(filepath.Join(dst, "closed"))
 	openFolder(filepath.Join(src, "closed"))
+}
+
+// Nor does a copy changed before the folder had its name pass for the one made.
+func TestCopiedFolder_SeesACopyChangedBeforeItShows(t *testing.T) {
+	for _, how := range []string{"edited", "cut"} {
+		f, _, dst := copiedOnce(t)
+		name := filepath.Join(dst, "1.nfo")
+		if how == "edited" {
+			edit(t, name)
+		} else if err := os.Truncate(name, 3); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.unchanged(dst); !errors.Is(err, ErrMoveSourceChanged) {
+			t.Errorf("%s: err = %v, want %v", how, err, ErrMoveSourceChanged)
+		}
+	}
+}
+
+// A resumed merge compared both sides before it began. An edit since then, on
+// either side, is neither deleted nor replaced, whatever its size.
+func TestCrossCopy_ComparesAgainWhatWasCopiedBefore(t *testing.T) {
+	old := syncFolder
+	defer func() { syncFolder = old }()
+	for _, side := range []string{"show", "to"} {
+		for _, text := range []string{"new values", "longer than before"} {
+			dir := t.TempDir()
+			src, dst := filepath.Join(dir, "show"), filepath.Join(dir, "to")
+			for _, at := range []string{src, dst} {
+				put(t, filepath.Join(at, "1.srt"), 10)
+				put(t, filepath.Join(at, "2.srt"), 10)
+			}
+			if same, err := Resumable(src, dst); err != nil || !same {
+				t.Fatal(same, err)
+			}
+			edited := filepath.Join(dir, side, "2.srt")
+			syncFolder = func(name string) error { // while the first file is stored
+				if name != dst {
+					return nil
+				}
+				return os.WriteFile(edited, []byte(text), 0o600)
+			}
+			if err := copyDirAndRemoveJob(src, dst, mustStat(t, src), nil); !errors.Is(err, ErrMoveDestTaken) {
+				t.Errorf("%s: err = %v, want %v", side, err, ErrMoveDestTaken)
+			}
+			if got, err := os.ReadFile(edited); err != nil || string(got) != text { // #nosec G304 -- test folder
+				t.Errorf("%s: the edit is lost: %q, %v", side, got, err)
+			}
+			if sizeOf(filepath.Join(src, "2.srt")) < 0 || sizeOf(filepath.Join(dst, "2.srt")) < 0 {
+				t.Errorf("%s: one side is gone", side)
+			}
+		}
+	}
 }
 
 // The same on a remote mount, by size and date, which may be rounded.

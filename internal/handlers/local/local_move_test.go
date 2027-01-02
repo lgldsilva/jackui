@@ -2,6 +2,7 @@ package local
 
 import (
 	"bytes"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -296,70 +297,28 @@ func TestCopyFileAndRemoveJob_StalePartialFromCrashIsRecovered(t *testing.T) {
 	}
 }
 
-// A truncated destination (crash signature of the old non-atomic copy) must be
-// fully recopied, never kept as "already done".
-func TestCopyFileAndRemoveJob_TruncatedDstIsRecopied(t *testing.T) {
-	dir := t.TempDir()
-	payload := bytes.Repeat([]byte("B"), 80)
-	src := filepath.Join(dir, "movie.mkv")
-	if err := os.WriteFile(src, payload, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	dst := filepath.Join(dir, "copy.mkv")
-	if err := os.WriteFile(dst, bytes.Repeat([]byte("C"), 10), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	st, err := os.Stat(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := copyFileAndRemove(src, dst, st); err != nil {
-		t.Fatalf("copyFileAndRemove: %v", err)
-	}
-	body, err := os.ReadFile(dst)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(body, payload) {
-		t.Fatalf("destination holds a TRUNCATED copy (%d bytes, want %d)", len(body), len(payload))
-	}
-	if _, err := os.Stat(src); !os.IsNotExist(err) {
-		t.Errorf("src should be removed after the recopy, stat err=%v", err)
-	}
-}
-
-// Resume contract: a destination with the SAME size as the source is treated as
-// already copied — the source is removed WITHOUT recopying (the decoy content
-// proves the copy was skipped).
-func TestCopyFileAndRemoveJob_SameSizeDstResumesWithoutRecopy(t *testing.T) {
-	dir := t.TempDir()
-	src := filepath.Join(dir, "movie.mkv")
-	if err := os.WriteFile(src, bytes.Repeat([]byte("D"), 50), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	dst := filepath.Join(dir, "copy.mkv")
-	decoy := bytes.Repeat([]byte("E"), 50) // same size, different content
-	if err := os.WriteFile(dst, decoy, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	st, err := os.Stat(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := copyFileAndRemove(src, dst, st); err != nil {
-		t.Fatalf("copyFileAndRemove: %v", err)
-	}
-	body, err := os.ReadFile(dst)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(body, decoy) {
-		t.Fatal("same-size destination was recopied — the resume/skip contract broke")
-	}
-	if _, err := os.Stat(src); !os.IsNotExist(err) {
-		t.Errorf("src should be removed on the resume path, stat err=%v", err)
+// A destination that differs, in size or only in content, is not this file's copy:
+// both stay.
+func TestCopyFileAndRemoveJob_RefusesAnotherFile(t *testing.T) {
+	for name, other := range map[string][]byte{"shorter": bytes.Repeat([]byte("C"), 10), "same size": bytes.Repeat([]byte("E"), 50)} {
+		dir := t.TempDir()
+		payload := bytes.Repeat([]byte("D"), 50)
+		src, dst := filepath.Join(dir, "movie.mkv"), filepath.Join(dir, "copy.mkv")
+		if err := errors.Join(os.WriteFile(src, payload, 0o600), os.WriteFile(dst, other, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		st, err := os.Stat(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := copyFileAndRemove(src, dst, st); !errors.Is(err, ErrMoveDestTaken) {
+			t.Errorf("%s: err = %v, want %v", name, err, ErrMoveDestTaken)
+		}
+		for path, want := range map[string][]byte{src: payload, dst: other} {
+			if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {
+				t.Errorf("%s: %s changed: %v", name, path, err)
+			}
+		}
 	}
 }
 
