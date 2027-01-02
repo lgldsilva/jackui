@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -310,6 +311,117 @@ func TestCopiedFolder_SeesACopyReplacedAtTheDestination(t *testing.T) {
 			t.Errorf("%s: left at the source: %v", how, got)
 		}
 	}
+}
+
+// Another file is no copy of ours even with the same size and dates.
+func TestIsCopy_GoesByIdentityOnALocalDisk(t *testing.T) {
+	_, src, _ := copiedOnce(t)
+	a, err := os.Stat(filepath.Join(src, "1.nfo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := struct{ os.FileInfo }{a} // all the same but the identity
+	if !isCopy(a, a, false) || isCopy(a, other, false) {
+		t.Errorf("itself: %v, another: %v", isCopy(a, a, false), isCopy(a, other, false))
+	}
+}
+
+// The source goes only once the disk confirmed every folder of the copy, and then
+// the name it was given.
+func TestCopiedFolder_IsOnTheDiskBeforeTheSourceGoes(t *testing.T) {
+	old := syncFolder
+	defer func() { syncFolder = old }()
+	for _, fails := range []bool{false, true} {
+		dir := t.TempDir()
+		src, dst := filepath.Join(dir, "show"), filepath.Join(dir, "to", "show")
+		put(t, filepath.Join(src, "s", "1.mkv"), 10)
+		put(t, filepath.Join(dir, "to", "other"), 1)
+		scratch := scratchPath(src, dst)
+		var synced []string
+		syncFolder = func(name string) error {
+			if sizeOf(filepath.Join(src, "s", "1.mkv")) != 10 {
+				t.Error("the source went before", name)
+			}
+			synced = append(synced, name)
+			if name == filepath.Dir(dst) {
+				if sizeOf(filepath.Join(dst, "s", "1.mkv")) != 10 {
+					t.Error("confirmed before the folder had its name")
+				}
+				if fails {
+					return syscall.EIO
+				}
+			}
+			return nil
+		}
+		stat, _ := os.Stat(src)
+		err := copyNew(src, dst, stat, nil)
+		want := []string{filepath.Join(scratch, "s"), scratch, filepath.Dir(dst)}
+		if !slices.Equal(synced, want) {
+			t.Errorf("synced %v, want %v", synced, want)
+		}
+		if fails != errors.Is(err, syscall.EIO) || fails != (sizeOf(filepath.Join(src, "s", "1.mkv")) == 10) {
+			t.Errorf("fails = %v: err = %v, source size = %d", fails, err, sizeOf(filepath.Join(src, "s", "1.mkv")))
+		}
+	}
+}
+
+// On a remote mount, what an interrupted run copied and is gone from the source may
+// be the last copy: it is kept, also when the next try fails.
+func TestCopiedFolder_KeepsWhatIsLeftOnARemoteMount(t *testing.T) {
+	old := statRemoteFS
+	defer func() { statRemoteFS = old }()
+	statRemoteFS = func(string) (bool, error) { return true, nil }
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "show"), filepath.Join(dir, "to")
+	put(t, filepath.Join(src, "b"), 10)
+	put(t, filepath.Join(scratchPath(src, dst), "a"), 10)
+	stat, _ := os.Stat(src)
+	if err := os.Symlink("b", filepath.Join(src, "c")); err != nil { // refused
+		t.Fatal(err)
+	}
+	if err := copyNew(src, dst, stat, nil); err == nil {
+		t.Fatal("moved a link")
+	}
+	if err := os.Remove(filepath.Join(src, "c")); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyNew(src, dst, stat, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(t, dst); len(got) != 2 {
+		t.Errorf("moved: %v", got)
+	}
+}
+
+// The copy is no more open than the process may make it, nor than its source.
+func TestCopiedFolder_KeepsPermissions(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "show"), filepath.Join(dir, "to")
+	plain := filepath.Join(dir, "plain")
+	put(t, filepath.Join(src, "closed", "x"), 1)
+	if err := errors.Join(os.Chmod(src, 0o777), os.Mkdir(plain, 0o777), os.Chmod(filepath.Join(src, "closed"), 0o500)); err != nil { // #nosec G302 G301 -- what the test is about
+		t.Fatal(err)
+	}
+	stat, _ := os.Stat(src)
+	f := copiedFolder{left: map[string]bool{}}
+	if err := f.copy(src, dst, ".", stat); err != nil {
+		t.Fatal(err)
+	}
+	mode := func(name string) os.FileMode {
+		info, err := os.Stat(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Mode().Perm()
+	}
+	if got, want := mode(dst), mode(plain); got != want {
+		t.Errorf("mode = %v, want %v", got, want)
+	}
+	if got := mode(filepath.Join(dst, "closed")); got != 0o500 {
+		t.Errorf("closed folder = %v, want 0500", got)
+	}
+	openFolder(filepath.Join(dst, "closed"))
+	openFolder(filepath.Join(src, "closed"))
 }
 
 // The same on a remote mount, by size and date, which may be rounded.

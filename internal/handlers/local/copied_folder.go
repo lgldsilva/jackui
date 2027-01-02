@@ -24,6 +24,8 @@ type copiedFolder struct {
 	// left is what an interrupted run had copied, until this one takes it over.
 	// Anything else found in the scratch copy was made by this run.
 	left map[string]bool
+	// remote: the destination is a mount that may ignore an order to write now.
+	remote bool
 }
 
 type copiedFile struct {
@@ -43,9 +45,19 @@ func (f *copiedFolder) move(src, dst string, stat os.FileInfo) (moved bool, err 
 		return false, errors.New("source is already moving")
 	}
 	defer scratchInUse.Delete(scratch)
+	f.remote = isRemoteFS(filepath.Dir(dst))
+	resumed := absent(scratch) != nil
 	if err := f.publish(src, scratch, dst, stat); err != nil {
-		discard(scratch)
+		if resumed && f.remote { // may hold what left the source, see dropLeft
+			log.Printf("local: the unfinished copy of an interrupted move stays, for the next try")
+		} else {
+			discard(scratch)
+		}
 		return false, err
+	}
+	// From here on a power cut finds the folder at its destination, whole.
+	if err := f.sync(filepath.Dir(dst)); err != nil {
+		return true, fmt.Errorf("the folder was copied, and is still at the source too: %w", err)
 	}
 	return true, f.removeSource(dst)
 }
@@ -57,10 +69,8 @@ func (f *copiedFolder) publish(src, scratch, dst string, stat os.FileInfo) error
 	if err := f.copy(src, scratch, ".", stat); err != nil {
 		return err
 	}
-	for path := range f.left { // no longer at the source
-		if err := os.RemoveAll(path); err != nil {
-			return err
-		}
+	if err := f.dropLeft(); err != nil {
+		return err
 	}
 	if err := f.unchanged(scratch); err != nil {
 		return err
@@ -69,6 +79,29 @@ func (f *copiedFolder) publish(src, scratch, dst string, stat os.FileInfo) error
 		return err
 	}
 	return renameNew(scratch, dst)
+}
+
+// dropLeft deletes what an interrupted run copied and is no longer at the source.
+// A move deletes nothing there before its copy is safe at the destination, so that
+// was someone else's choice. A remote mount cannot promise that, so there it is kept.
+func (f *copiedFolder) dropLeft() error {
+	if f.remote {
+		return nil
+	}
+	for path := range f.left {
+		if err := os.RemoveAll(path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sync waits until dir is on the disk.
+func (f *copiedFolder) sync(dir string) error {
+	if err := syncFolder(dir); err != nil && !f.remote {
+		return err
+	}
+	return nil
 }
 
 func (f *copiedFolder) findLeft(scratch string) error {
@@ -123,7 +156,14 @@ func (f *copiedFolder) copy(src, dir, rel string, stat os.FileInfo) error {
 		}
 	}
 	f.dirs = append(f.dirs, src)
-	_ = os.Chmod(dir, stat.Mode())
+	if err := f.sync(dir); err != nil {
+		return err
+	}
+	if missing := 0o700 &^ stat.Mode(); missing != 0 { // given only for the copy
+		if made, err := os.Lstat(dir); err == nil {
+			_ = os.Chmod(dir, made.Mode()&^missing)
+		}
+	}
 	_ = os.Chtimes(dir, stat.ModTime(), stat.ModTime())
 	return nil
 }
@@ -234,9 +274,8 @@ func sameState(a, b os.FileInfo) bool {
 func (f *copiedFolder) removeSource(dst string) error {
 	kept := 0
 	var last error
-	remote := isRemoteFS(dst)
 	for i, c := range f.files {
-		removed, err := c.removeSource(filepath.Join(dst, c.rel), remote)
+		removed, err := c.removeSource(filepath.Join(dst, c.rel), f.remote)
 		if err != nil {
 			kept, last = kept+1, err
 		} else if removed && linked(c.was) {
