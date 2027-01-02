@@ -46,11 +46,11 @@ func (c crossCopy) removeSource(src, dst string, was, put os.FileInfo) error {
 	if err := c.sync(filepath.Dir(dst)); err != nil {
 		return err
 	}
-	now, err := os.Stat(src)
+	there, err := lookAtCopy(dst)
 	if err != nil {
 		return err
 	}
-	there, err := os.Stat(dst)
+	now, err := os.Stat(src) // last: the destination may take long to answer
 	if err != nil {
 		return err
 	}
@@ -126,7 +126,7 @@ func (c crossCopy) file(src, dst string, stat os.FileInfo) error {
 	if err := c.copyFile(src, dst, stat); err != nil {
 		return err
 	}
-	put, err := os.Stat(dst)
+	put, err := os.Lstat(dst)
 	if err != nil {
 		return err
 	}
@@ -214,6 +214,10 @@ func absent(dst string) error {
 	}
 	return &os.PathError{Op: "copy", Path: dst, Err: os.ErrExist}
 }
+
+// lookAtCopy is the last look at a copy before its source goes. A variable so a test
+// can have a destination that takes long to answer.
+var lookAtCopy = os.Lstat
 
 // openSource opens a file to copy. A variable so a test can act while it is read.
 var openSource = func(name string) (io.ReadCloser, error) {

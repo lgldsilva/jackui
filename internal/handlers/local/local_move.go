@@ -449,7 +449,7 @@ func copyNew(src, dst string, stat os.FileInfo, job *transfer.Job) error {
 	if err != nil {
 		return taken(err)
 	}
-	put, err := os.Stat(dst)
+	put, err := os.Lstat(dst)
 	if err != nil {
 		return err
 	}

@@ -249,7 +249,7 @@ func (f *copiedFolder) unchanged(dir string) error {
 	for i, c := range f.files {
 		now, err := os.Lstat(c.src)
 		if errors.Is(err, fs.ErrNotExist) {
-			return ErrMoveSourceChanged
+			return ErrMoveChangedMeanwhile
 		}
 		if err == nil {
 			err = c.intact(f.job.Context(), now, filepath.Join(dir, c.rel))
@@ -262,7 +262,7 @@ func (f *copiedFolder) unchanged(dir string) error {
 			return err
 		}
 		if !isCopy(c.put, there, f.remote) || there.Size() != now.Size() {
-			return ErrMoveSourceChanged
+			return ErrMoveChangedMeanwhile
 		}
 		f.files[i].was = now
 	}
@@ -277,7 +277,7 @@ func (c copiedFile) intact(ctx context.Context, now os.FileInfo, dst string) err
 		return nil
 	}
 	if now.Size() != c.was.Size() || !now.ModTime().Equal(c.was.ModTime()) {
-		return ErrMoveSourceChanged
+		return ErrMoveChangedMeanwhile
 	}
 	same, err := sameBytes(ctx, c.src, dst)
 	if err != nil {
@@ -289,7 +289,7 @@ func (c copiedFile) intact(ctx context.Context, now os.FileInfo, dst string) err
 		return err
 	}
 	if !same || !sameState(now, after) {
-		return ErrMoveSourceChanged
+		return ErrMoveChangedMeanwhile
 	}
 	return nil
 }
@@ -325,19 +325,19 @@ func (f *copiedFolder) removeSource(dst string) error {
 
 // removeSource reports whether it deleted the file, rather than found it gone.
 func (c copiedFile) removeSource(to string, remote bool) (removed bool, err error) {
-	now, err := os.Lstat(c.src)
-	if errors.Is(err, fs.ErrNotExist) {
+	if absent(c.src) == nil {
 		return false, nil
 	}
+	there, err := lookAtCopy(to)
 	if err != nil {
 		return false, err
 	}
-	there, err := os.Lstat(to)
+	now, err := os.Lstat(c.src) // last: the destination may take long to answer
 	if err != nil {
 		return false, err
 	}
 	if !sameState(c.was, now) || !isCopy(c.put, there, remote) {
-		return false, ErrMoveSourceChanged
+		return false, ErrMoveChangedMeanwhile
 	}
 	err = os.Remove(c.src)
 	return err == nil, err

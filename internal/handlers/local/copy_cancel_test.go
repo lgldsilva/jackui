@@ -154,8 +154,8 @@ func TestCopiedFolder_SparesAFileMovedByAnotherMove(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if !errors.Is(err, ErrMoveSourceChanged) {
-		t.Errorf("err = %v, want %v", err, ErrMoveSourceChanged)
+	if !errors.Is(err, ErrMoveChangedMeanwhile) {
+		t.Errorf("err = %v, want %v", err, ErrMoveChangedMeanwhile)
 	}
 	if sizeOf(filepath.Join(dst, "1.mkv")) != 10 {
 		t.Error("the only copy is gone")
@@ -182,8 +182,8 @@ func TestCopiedFolder_DeletesOnlyWhatIsAtTheDestination(t *testing.T) {
 		t.Fatal(err)
 	}
 	put(t, filepath.Join(src, "changed"), 20)
-	if err := f.unchanged(scratch); !errors.Is(err, ErrMoveSourceChanged) {
-		t.Errorf("unchanged = %v, want %v", err, ErrMoveSourceChanged)
+	if err := f.unchanged(scratch); !errors.Is(err, ErrMoveChangedMeanwhile) {
+		t.Errorf("unchanged = %v, want %v", err, ErrMoveChangedMeanwhile)
 	}
 	if err := f.removeSource(scratch); err == nil || !strings.Contains(err.Error(), "2 file(s)") {
 		t.Errorf("err = %v, want 2 files left", err)
@@ -246,6 +246,15 @@ func TestCopiedFolder_GoesOnFromAnInterruptedCopy(t *testing.T) {
 // copiedOnce is a folder of two files, copied and checked but not yet moved.
 func copiedOnce(t *testing.T) (f *copiedFolder, src, dst string) {
 	t.Helper()
+	f, src, dst = justCopied(t)
+	if err := f.unchanged(dst); err != nil {
+		t.Fatal(err)
+	}
+	return f, src, dst
+}
+
+func justCopied(t *testing.T) (f *copiedFolder, src, dst string) {
+	t.Helper()
 	dir := t.TempDir()
 	src, dst = filepath.Join(dir, "show"), filepath.Join(dir, "to")
 	put(t, filepath.Join(src, "1.nfo"), 10)
@@ -258,7 +267,7 @@ func copiedOnce(t *testing.T) (f *copiedFolder, src, dst string) {
 		t.Skip("no change time here")
 	}
 	f = &copiedFolder{left: map[string]bool{}}
-	if err := errors.Join(f.copy(src, dst, ".", stat), f.unchanged(dst)); err != nil {
+	if err := f.copy(src, dst, ".", stat); err != nil {
 		t.Fatal(err)
 	}
 	return f, src, dst
@@ -281,8 +290,8 @@ func edit(t *testing.T, name string) {
 func TestCopiedFolder_SeesAnEditThatKeepsSizeAndDate(t *testing.T) {
 	f, src, dst := copiedOnce(t)
 	edit(t, filepath.Join(src, "1.nfo"))
-	if err := f.unchanged(dst); !errors.Is(err, ErrMoveSourceChanged) {
-		t.Errorf("err = %v, want %v", err, ErrMoveSourceChanged)
+	if err := f.unchanged(dst); !errors.Is(err, ErrMoveChangedMeanwhile) {
+		t.Errorf("err = %v, want %v", err, ErrMoveChangedMeanwhile)
 	}
 	if err := f.removeSource(dst); err == nil {
 		t.Error("no error, with a file left")
@@ -505,6 +514,45 @@ func TestCrossCopy_LooksAgainAfterTheDiskConfirmed(t *testing.T) {
 	}
 }
 
+// The destination may take long to answer the last look at it. An edit of the source
+// meanwhile is not deleted, on any of the three ways to move.
+func TestMoves_LookAtTheSourceLast(t *testing.T) {
+	old := lookAtCopy
+	defer func() { lookAtCopy = old }()
+	for _, how := range []string{"file", "folder", "merge"} {
+		dir := t.TempDir()
+		src, dst := filepath.Join(dir, "show"), filepath.Join(dir, "to")
+		name := filepath.Join(src, "1.srt")
+		put(t, name, 10)
+		if changeTime(mustStat(t, name)).IsZero() {
+			t.Skip("no change time here")
+		}
+		lookAtCopy = func(copied string) (os.FileInfo, error) {
+			info, err := old(copied)
+			edit(t, name)
+			return info, err
+		}
+		var err error
+		switch how {
+		case "file":
+			err = copyNew(name, dst, mustStat(t, name), nil)
+		case "folder":
+			err = copyNew(src, dst, mustStat(t, src), nil)
+		case "merge":
+			if err := os.Mkdir(dst, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			err = copyDirAndRemoveJob(src, dst, mustStat(t, src), nil)
+		}
+		if err == nil || errors.Is(err, ErrMoveSourceChanged) {
+			t.Errorf("%s: err = %v", how, err)
+		}
+		if got, err := os.ReadFile(name); err != nil || string(got) != "new values" { // #nosec G304 -- test folder
+			t.Errorf("%s: the edit is lost: %q, %v", how, got, err)
+		}
+	}
+}
+
 func mustStat(t *testing.T, name string) os.FileInfo {
 	t.Helper()
 	info, err := os.Stat(name)
@@ -583,15 +631,15 @@ func TestCopiedFolder_KeepsPermissions(t *testing.T) {
 // Nor does a copy changed before the folder had its name pass for the one made.
 func TestCopiedFolder_SeesACopyChangedBeforeItShows(t *testing.T) {
 	for _, how := range []string{"edited", "cut"} {
-		f, _, dst := copiedOnce(t)
+		f, _, dst := justCopied(t)
 		name := filepath.Join(dst, "1.nfo")
 		if how == "edited" {
 			edit(t, name)
 		} else if err := os.Truncate(name, 3); err != nil {
 			t.Fatal(err)
 		}
-		if err := f.unchanged(dst); !errors.Is(err, ErrMoveSourceChanged) {
-			t.Errorf("%s: err = %v, want %v", how, err, ErrMoveSourceChanged)
+		if err := f.unchanged(dst); !errors.Is(err, ErrMoveChangedMeanwhile) {
+			t.Errorf("%s: err = %v, want %v", how, err, ErrMoveChangedMeanwhile)
 		}
 	}
 }
@@ -811,8 +859,8 @@ func TestCopiedFile_SeesAReplacementDuringTheComparison(t *testing.T) {
 		}
 		return nil
 	}}
-	if err := c.intact(replace, now, dst); !errors.Is(err, ErrMoveSourceChanged) {
-		t.Errorf("err = %v, want %v", err, ErrMoveSourceChanged)
+	if err := c.intact(replace, now, dst); !errors.Is(err, ErrMoveChangedMeanwhile) {
+		t.Errorf("err = %v, want %v", err, ErrMoveChangedMeanwhile)
 	}
 }
 
