@@ -65,9 +65,12 @@ func LocalPromote(d LocalPromoteDeps) gin.HandlerFunc {
 			return
 		}
 		deps := &promoteDstDeps{
-			ctx: c.Request.Context(), aiClient: d.AIClient, tmdbClient: d.TMDBClient,
+			ctx: c.Request.Context(), tmdbClient: d.TMDBClient,
 			base: base, mount: req.Mount, dls: d.Downloads, s: d.Streamer,
 			overrides: scopedOverrides(d.Browser, req, username),
+		}
+		if req.RenameIA {
+			deps.aiClient = d.AIClient
 		}
 		// One Transfers job for the whole batch (X/Y files across all items) — the
 		// dock shows live progress while this (possibly large/cross-fs) move runs.

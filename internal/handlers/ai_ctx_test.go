@@ -100,11 +100,13 @@ func TestRunAIBenchmark_WithoutModelsKeepsTheRanking(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := ai.NewTitles(config.AIConfig{Enabled: true}, config.ChatAIConfig{BaseURL: "http://127.0.0.1:1/v1", Model: "m"})
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest(http.MethodPost, "/api/ai/benchmark", nil)
-	RunAIBenchmark(client, store, nil)(c)
-	if w.Code != http.StatusUnprocessableEntity || len(store.Results(live)) != 1 {
-		t.Errorf("status %d, ranking %+v", w.Code, store.Results(live))
+	for _, only := range []string{"", "?provider=groq&model=m"} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/ai/benchmark"+only, nil)
+		RunAIBenchmark(client, store, nil)(c)
+		if w.Code != http.StatusUnprocessableEntity || len(store.Results(live)) != 1 {
+			t.Errorf("%q: status %d, ranking %+v", only, w.Code, store.Results(live))
+		}
 	}
 }

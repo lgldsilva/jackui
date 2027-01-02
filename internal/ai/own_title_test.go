@@ -224,12 +224,21 @@ func TestTitlesBlameForRunningOutOfTime(t *testing.T) {
 		c := titlesOf(ai, ai)
 		c.own = nil // one model of the chain
 		for range breakerFailureThreshold {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 			if tc.cancel {
-				time.AfterFunc(10*time.Millisecond, cancel)
+				asked := ai.calls.Load()
+				go func() {
+					for ai.calls.Load() == asked && ctx.Err() == nil {
+						time.Sleep(time.Millisecond)
+					}
+					cancel()
+				}()
 			}
 			_, _, _ = c.IdentifyTitle(ctx, "x")
 			cancel()
+		}
+		if n := ai.calls.Load(); n != breakerFailureThreshold {
+			t.Errorf("%s: asked %d times", tc.name, n)
 		}
 		if s := c.Slots()[0]; c.breaker.available(s.Provider, s.ID) == tc.parked {
 			t.Errorf("%s: set aside = %v", tc.name, !tc.parked)
