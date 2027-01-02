@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -26,6 +27,9 @@ type crossCopy struct {
 	// begun: a source is gone already, so canceling now would split the move
 	// between both disks. It goes on to the end.
 	begun *bool
+	// remote: the destination is a mount that gives a file no lasting identity and
+	// may not say when it is stored.
+	remote bool
 }
 
 func (c crossCopy) context() context.Context {
@@ -35,7 +39,11 @@ func (c crossCopy) context() context.Context {
 	return c.job.Context()
 }
 
-func (c crossCopy) removeSource(src string) error {
+// removeSource deletes src, whose copy is dst, once the name of that is stored.
+func (c crossCopy) removeSource(src, dst string) error {
+	if err := c.sync(filepath.Dir(dst)); err != nil {
+		return err
+	}
 	c.begin()
 	return os.Remove(src)
 }
@@ -48,7 +56,11 @@ func (c crossCopy) begin() {
 
 func newCrossCopy(dst string, job *transfer.Job) (crossCopy, error) {
 	before := map[string]bool{}
-	err := filepath.WalkDir(dst, func(path string, d fs.DirEntry, err error) error {
+	remote, err := onRemote(dst)
+	if err != nil {
+		return crossCopy{}, err
+	}
+	err = filepath.WalkDir(dst, func(path string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
 			before[path] = true
 		}
@@ -57,7 +69,7 @@ func newCrossCopy(dst string, job *transfer.Job) (crossCopy, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		err = nil
 	}
-	return crossCopy{job: job, before: before, begun: new(bool)}, err
+	return crossCopy{job: job, before: before, begun: new(bool), remote: remote}, err
 }
 
 func copyFileAndRemove(src, dst string, stat os.FileInfo) error {
@@ -93,7 +105,7 @@ func (c crossCopy) file(src, dst string, stat os.FileInfo) error {
 		if di, err := os.Stat(dst); err == nil && !di.IsDir() && di.Size() == stat.Size() {
 			c.job.AddSkipped(stat.Size())
 			c.job.FileDone()
-			return c.removeSource(src)
+			return c.removeSource(src, dst)
 		}
 		place = os.Rename // a truncated leftover is replaced
 	} else if err := absent(dst); err != nil {
@@ -102,7 +114,7 @@ func (c crossCopy) file(src, dst string, stat os.FileInfo) error {
 	if err := c.copyTo(src, dst, stat, place); err != nil {
 		return err
 	}
-	return c.removeSource(src)
+	return c.removeSource(src, dst)
 }
 
 // copyFile copies src to a free dst and leaves src alone.
@@ -150,6 +162,11 @@ var scratchInUse sync.Map
 func scratchPath(src, dst string) string {
 	sum := sha256.Sum256([]byte(filepath.Clean(src) + "\x00" + filepath.Clean(dst)))
 	return filepath.Join(filepath.Dir(dst), fmt.Sprintf(".jackui-%x.partial", sum[:16]))
+}
+
+func isScratch(path string) bool {
+	name := filepath.Base(path)
+	return strings.HasPrefix(name, ".jackui-") && strings.HasSuffix(name, ".partial")
 }
 
 // absent is nil when nothing has the name yet.
@@ -218,6 +235,9 @@ func placeFile(partial, dst string) error {
 
 func (c crossCopy) dir(src, dst string, stat os.FileInfo) error {
 	if err := os.MkdirAll(dst, stat.Mode()); err != nil {
+		return err
+	}
+	if err := c.sync(filepath.Dir(dst)); err != nil {
 		return err
 	}
 	entries, err := os.ReadDir(src)

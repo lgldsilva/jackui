@@ -3,6 +3,7 @@ package local
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -359,37 +360,108 @@ func TestCopiedFolder_IsOnTheDiskBeforeTheSourceGoes(t *testing.T) {
 		if !slices.Equal(synced, want) {
 			t.Errorf("synced %v, want %v", synced, want)
 		}
-		if fails != errors.Is(err, syscall.EIO) || fails != (sizeOf(filepath.Join(src, "s", "1.mkv")) == 10) {
-			t.Errorf("fails = %v: err = %v, source size = %d", fails, err, sizeOf(filepath.Join(src, "s", "1.mkv")))
+		if !fails {
+			if _, there := os.Lstat(src); err != nil || !errors.Is(there, os.ErrNotExist) {
+				t.Errorf("err = %v, source: %v", err, there)
+			}
+			continue
+		}
+		// The next try finds it at the destination and owes the same confirmation.
+		for range 2 {
+			if !errors.Is(err, syscall.EIO) || sizeOf(filepath.Join(src, "s", "1.mkv")) != 10 {
+				t.Errorf("err = %v, source size = %d", err, sizeOf(filepath.Join(src, "s", "1.mkv")))
+			}
+			err = copyDirAndRemoveJob(src, dst, stat, nil)
 		}
 	}
 }
 
-// On a remote mount, what an interrupted run copied and is gone from the source may
-// be the last copy: it is kept, also when the next try fails.
+// On a remote mount, what an interrupted run copied may be the last copy: nothing of
+// it is deleted, whether gone from the source, different there or of another kind,
+// and also when the next try fails.
 func TestCopiedFolder_KeepsWhatIsLeftOnARemoteMount(t *testing.T) {
 	old := statRemoteFS
 	defer func() { statRemoteFS = old }()
-	statRemoteFS = func(string) (bool, error) { return true, nil }
 	dir := t.TempDir()
 	src, dst := filepath.Join(dir, "show"), filepath.Join(dir, "to")
-	put(t, filepath.Join(src, "b"), 10)
-	put(t, filepath.Join(scratchPath(src, dst), "a"), 10)
+	scratch := scratchPath(src, dst)
+	write := func(name, text string) {
+		t.Helper()
+		put(t, name, 0)
+		if err := os.WriteFile(name, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(root string) map[string]string {
+		got := map[string]string{}
+		_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				text, _ := os.ReadFile(path) // #nosec G304 G122 -- test folder
+				rel, _ := filepath.Rel(root, path)
+				got[rel] = string(text)
+			}
+			return nil
+		})
+		return got
+	}
+	write(filepath.Join(scratch, "gone"), "last copy")
+	write(filepath.Join(scratch, "film"), "the whole film")
+	write(filepath.Join(scratch, "extras", "x"), "in a folder")
+	write(filepath.Join(scratch, "sub"), "was a file")
+	write(filepath.Join(scratch, ".jackui-00.partial"), "cut off")
+	write(filepath.Join(src, "film"), "part")
+	write(filepath.Join(src, "extras"), "now a file")
+	write(filepath.Join(src, "sub", "y"), "now a folder")
 	stat, _ := os.Stat(src)
-	if err := os.Symlink("b", filepath.Join(src, "c")); err != nil { // refused
+
+	// Not knowing what kind of disk it is stops the move before it touches anything.
+	before := read(dir)
+	statRemoteFS = func(string) (bool, error) { return false, syscall.EIO }
+	if err := copyNew(src, dst, stat, nil); !errors.Is(err, syscall.EIO) || !maps.Equal(read(dir), before) {
+		t.Errorf("err = %v, now %v", err, read(dir))
+	}
+
+	statRemoteFS = func(string) (bool, error) { return true, nil }
+	want := map[string]string{
+		"gone": "last copy", "film": "part", "film.earlier-copy-1": "the whole film",
+		"extras": "now a file", filepath.Join("extras.earlier-copy-1", "x"): "in a folder",
+		filepath.Join("sub", "y"): "now a folder", "sub.earlier-copy-1": "was a file",
+	}
+	if err := os.Symlink("film", filepath.Join(src, "z")); err != nil { // refused, after the rest
 		t.Fatal(err)
 	}
 	if err := copyNew(src, dst, stat, nil); err == nil {
 		t.Fatal("moved a link")
 	}
-	if err := os.Remove(filepath.Join(src, "c")); err != nil {
+	kept := read(scratch)
+	delete(kept, ".jackui-00.partial")
+	if !maps.Equal(kept, want) {
+		t.Errorf("after a try that failed: %v, want %v", kept, want)
+	}
+	if err := os.Remove(filepath.Join(src, "z")); err != nil {
 		t.Fatal(err)
 	}
 	if err := copyNew(src, dst, stat, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := names(t, dst); len(got) != 2 {
-		t.Errorf("moved: %v", got)
+	if got := read(dir); len(got) != len(want) || !maps.Equal(read(dst), want) {
+		t.Errorf("moved %v, want %v", got, want)
+	}
+}
+
+// A remote mount that does not know the order to store now is no failure; one that
+// fails to store is.
+func TestSync_OnARemoteMount(t *testing.T) {
+	old := syncFolder
+	defer func() { syncFolder = old }()
+	for _, c := range []struct {
+		err          error
+		remote, fine bool
+	}{{nil, true, true}, {syscall.EINVAL, true, true}, {syscall.ENOSYS, true, true}, {syscall.EIO, true, false}, {syscall.EINVAL, false, false}} {
+		syncFolder = func(string) error { return c.err }
+		if err := (crossCopy{remote: c.remote}).sync("x"); (err == nil) != c.fine {
+			t.Errorf("%v, remote = %v: %v", c.err, c.remote, err)
+		}
 	}
 }
 

@@ -418,8 +418,11 @@ func MoveNewPathJob(src, dst string, stat os.FileInfo, job *transfer.Job, files 
 // Until the copy is complete the source is whole: whatever stops a canceled move,
 // it is one that moved nothing.
 func copyNew(src, dst string, stat os.FileInfo, job *transfer.Job) error {
-	c := crossCopy{job: job}
-	var err error
+	remote, err := onRemote(filepath.Dir(dst))
+	if err != nil {
+		return err
+	}
+	c := crossCopy{job: job, remote: remote}
 	if stat.IsDir() {
 		folder := copiedFolder{crossCopy: c}
 		var moved bool
@@ -435,7 +438,7 @@ func copyNew(src, dst string, stat os.FileInfo, job *transfer.Job) error {
 	if err != nil {
 		return taken(err)
 	}
-	return os.Remove(src)
+	return c.removeSource(src, dst)
 }
 
 func canceled(err error) error {

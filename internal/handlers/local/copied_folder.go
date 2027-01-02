@@ -24,8 +24,6 @@ type copiedFolder struct {
 	// left is what an interrupted run had copied, until this one takes it over.
 	// Anything else found in the scratch copy was made by this run.
 	left map[string]bool
-	// remote: the destination is a mount that may ignore an order to write now.
-	remote bool
 }
 
 type copiedFile struct {
@@ -45,7 +43,6 @@ func (f *copiedFolder) move(src, dst string, stat os.FileInfo) (moved bool, err 
 		return false, errors.New("source is already moving")
 	}
 	defer scratchInUse.Delete(scratch)
-	f.remote = isRemoteFS(filepath.Dir(dst))
 	resumed := absent(scratch) != nil
 	if err := f.publish(src, scratch, dst, stat); err != nil {
 		if resumed && f.remote { // may hold what left the source, see dropLeft
@@ -83,23 +80,16 @@ func (f *copiedFolder) publish(src, scratch, dst string, stat os.FileInfo) error
 
 // dropLeft deletes what an interrupted run copied and is no longer at the source.
 // A move deletes nothing there before its copy is safe at the destination, so that
-// was someone else's choice. A remote mount cannot promise that, so there it is kept.
+// was someone else's choice. A remote mount cannot promise that, so there it is
+// kept, except a file that was not finished.
 func (f *copiedFolder) dropLeft() error {
-	if f.remote {
-		return nil
-	}
 	for path := range f.left {
+		if f.remote && !isScratch(path) {
+			continue
+		}
 		if err := os.RemoveAll(path); err != nil {
 			return err
 		}
-	}
-	return nil
-}
-
-// sync waits until dir is on the disk.
-func (f *copiedFolder) sync(dir string) error {
-	if err := syncFolder(dir); err != nil && !f.remote {
-		return err
 	}
 	return nil
 }
@@ -134,11 +124,31 @@ func (f *copiedFolder) takeOver(path string) (there os.FileInfo, err error) {
 	return there, err
 }
 
+// replace makes way for another version of what an interrupted run copied. On a
+// remote mount the earlier one may be the last copy of its content (see dropLeft):
+// it gets another name and goes along.
+func (f *copiedFolder) replace(path string) error {
+	if !f.remote {
+		return os.RemoveAll(path)
+	}
+	for n := 1; ; n++ {
+		aside := fmt.Sprintf("%s.earlier-copy-%d", path, n)
+		err := absent(aside)
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		return os.Rename(path, aside)
+	}
+}
+
 // copy makes dir, a folder of the scratch copy, of src.
 func (f *copiedFolder) copy(src, dir, rel string, stat os.FileInfo) error {
 	there, err := f.takeOver(dir)
 	if err == nil && there != nil && !there.IsDir() {
-		err, there = os.Remove(dir), nil
+		err, there = f.replace(dir), nil
 	}
 	if err == nil && there == nil {
 		err = os.Mkdir(dir, stat.Mode()|0o700)
@@ -203,7 +213,7 @@ func (f *copiedFolder) copyEntry(src, dir, rel string, entry os.DirEntry) error 
 			return nil
 		}
 	}
-	if err := os.RemoveAll(to); err != nil {
+	if err := f.replace(to); err != nil {
 		return err
 	}
 	if there.IsDir() {
