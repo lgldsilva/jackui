@@ -117,7 +117,7 @@ func (r TransferResume) permitted(pt transfer.Pending) bool {
 
 // missing reports whether path is known not to exist. An error means the
 // filesystem did not answer: nothing may be concluded from it.
-func missing(path string) (bool, error) {
+var missing = func(path string) (bool, error) {
 	_, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return true, nil
@@ -179,6 +179,14 @@ func recordPromote(store *downloads.Store, pt transfer.Pending) error {
 	if err != nil || gone {
 		return err
 	}
+	if placed, err := pl.placed(pt.Src, pt.Dst); err != nil {
+		return err
+	} else if !placed {
+		if _, err := promoteOwner(store, pt); errors.Is(err, errPromoteStale) {
+			return nil
+		}
+		return errPromoteNotPlaced
+	}
 	err = store.SetPromotedPath(pendingCtx(), downloads.Download{ID: pl.DownloadID, UserID: pl.UserID, FilePath: pt.Src}, pt.Dst)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -201,8 +209,15 @@ func (r TransferResume) resumePromote(pt transfer.Pending) {
 		log.Printf("transfer reconcile: pending entry #%d kept for the next start: %v", pt.ID, err)
 		return
 	}
+	owns := false
+	if !free {
+		if owns, err = decodePromote(pt).ownsDestination(pt.Src, pt.Dst); err != nil {
+			log.Printf("transfer reconcile: pending entry #%d kept for the next start: %v", pt.ID, err)
+			return
+		}
+	}
 	if r.permitted(pt) {
-		r.reconcilePromote(pt, !free && decodePromote(pt).ownsDestination(pt.Src, pt.Dst))
+		r.reconcilePromote(pt, owns)
 	}
 }
 
@@ -239,7 +254,12 @@ func (r TransferResume) reconcilePromote(pt transfer.Pending, resume bool) {
 		log.Printf("transfer reconcile: pending entry #%d kept for the next start: %v", pt.ID, err)
 		return
 	}
-	resume = resume && pl.ownsDestination(pt.Src, dst)
+	if resume && dst != pt.Dst {
+		if resume, err = pl.ownsDestination(pt.Src, dst); err != nil {
+			log.Printf("transfer reconcile: pending entry #%d kept for the next start: %v", pt.ID, err)
+			return
+		}
+	}
 	// Guarantees the destination directory (in the normal flow ensureTargetDir
 	// handles this in the preparation phase; here we re-submit the copy directly).
 	// #nosec G301 -- media/cache dir; 0755 intentional so the media server can read it

@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -44,10 +45,14 @@ func text(t *testing.T, path string) string {
 // A restart cut the copy off before the folder had its name at the destination. One
 // of that name there by now is someone else's: the two are not mixed.
 func Test_ReconcilePromote_NeverJoinsAnotherFolder(t *testing.T) {
-	for name, published := range map[string]bool{"copying": false, "about to take its name": true} {
+	for name, c := range map[string]struct{ published, scratch bool }{
+		"before the copy": {false, false}, "copying": {false, true}, "about to take its name": {true, true},
+	} {
 		t.Run(name, func(t *testing.T) {
-			m := folderMove(t, func(pl *promotePayload) { pl.Published = published })
-			writeFile(t, filepath.Join(lh.ScratchOf(m.src, m.dst), "1.mkv"), []byte("one"))
+			m := folderMove(t, func(pl *promotePayload) { pl.Published = c.published })
+			if c.scratch {
+				writeFile(t, filepath.Join(lh.ScratchOf(m.src, m.dst), "1.mkv"), []byte("one"))
+			}
 			writeFile(t, filepath.Join(m.dst, "theirs.mkv"), []byte(theirContent))
 			if hasPendingPromoteIntent(m.pending, m.src, m.dst) {
 				t.Error("the entry claims a folder it did not make")
@@ -80,6 +85,70 @@ func Test_ReconcilePromote_FinishesItsOwnFolder(t *testing.T) {
 	}
 }
 
+// The disk does not say whether the copy still has its other name: the entry stays,
+// and the next start finishes the move.
+func Test_ReconcilePromote_KeepsAnEntryWhoseCopyItCannotLookFor(t *testing.T) {
+	m := folderMove(t, func(pl *promotePayload) { pl.Published = true })
+	writeFile(t, filepath.Join(m.dst, "1.mkv"), []byte("one"))
+	old := missing
+	defer func() { missing = old }()
+	missing = func(path string) (bool, error) {
+		if path == lh.ScratchOf(m.src, m.dst) {
+			return false, syscall.EIO
+		}
+		return old(path)
+	}
+	m.resume(t, true)
+	if m.kept(t) != 1 || text(t, filepath.Join(m.src, "1.mkv")) != "one" {
+		t.Fatalf("entries = %d, want it kept and nothing moved", m.kept(t))
+	}
+	missing = old
+	m.resume(t, true)
+	if m.kept(t) != 0 || text(t, filepath.Join(m.dst, "2.mkv")) != "two" {
+		t.Errorf("entries = %d, want the move finished", m.kept(t))
+	}
+}
+
+// With the source disk away, what is at the destination becomes the download's only
+// when this move put it there, by copy or by rename.
+func Test_ReconcilePromote_SourceAway(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(*promotePayload, string)
+		ours   bool
+	}{
+		"copying":    {func(*promotePayload, string) {}, false},
+		"published":  {func(pl *promotePayload, _ string) { pl.Published = true }, true},
+		"renamed":    {func(pl *promotePayload, id string) { pl.SourceID = id }, true},
+		"old entry":  {func(pl *promotePayload, _ string) { pl.Staged = false }, true},
+		"other file": {func(pl *promotePayload, _ string) { pl.SourceID = "1:1" }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := folderMove(t, func(pl *promotePayload) { pl.Published = false })
+			writeFile(t, filepath.Join(m.dst, "x.mkv"), []byte(theirContent))
+			dst := m.dst
+			info, err := os.Lstat(dst)
+			if err != nil {
+				t.Fatal(err)
+			}
+			list, _ := m.pending.List(context.Background())
+			pl := decodePromote(list[0])
+			c.change(&pl, promoteSourceID(info))
+			raw, _ := json.Marshal(pl)
+			if err := errors.Join(m.pending.SetPayload(context.Background(), list[0].ID, string(raw)), os.Rename(m.src, m.src+"-away")); err != nil {
+				t.Fatal(err)
+			}
+			m.resume(t, true)
+			d, err := m.store.Get(context.Background(), 0, pl.DownloadID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := d.FilePath == dst; got != c.ours || c.ours != (m.kept(t) == 0) {
+				t.Errorf("download points there: %v, entries: %d, want ours = %v", got, m.kept(t), c.ours)
+			}
+		})
+	}
+}
+
 // otherDisk is a folder on another filesystem than near.
 func otherDisk(t *testing.T, near string) string {
 	t.Helper()
@@ -106,9 +175,6 @@ func otherDisk(t *testing.T, near string) string {
 // The whole way between two disks: the entry says that the folder took its name, so
 // the next start finishes what was left at the source.
 func Test_Promote_RecordsThatTheFolderTookItsName(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root deletes anything")
-	}
 	m := folderMove(t, func(pl *promotePayload) { pl.Queued = true })
 	moved := filepath.Join(otherDisk(t, filepath.Dir(m.dst)), "show")
 	list, _ := m.pending.List(context.Background())
@@ -120,11 +186,10 @@ func Test_Promote_RecordsThatTheFolderTookItsName(t *testing.T) {
 	if _, err := m.pending.Add(context.Background(), pt); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(m.src, 0o500); err != nil { // #nosec G302 -- its files cannot be deleted
-		t.Fatal(err)
-	}
+	restore := lh.FailRemovalsForTesting(syscall.EBUSY)
+	defer restore()
 	m.resume(t, true)
-	_ = os.Chmod(m.src, 0o700) // #nosec G302 -- a folder
+	restore()
 	if m.kept(t) != 1 || !hasPendingPromoteIntent(m.pending, m.src, m.dst) {
 		t.Fatalf("entries = %d, want one that owns the destination", m.kept(t))
 	}

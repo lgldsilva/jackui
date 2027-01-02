@@ -58,7 +58,7 @@ func (c crossCopy) removeSource(src, dst string, was, put os.FileInfo) error {
 		return ErrMoveChangedMeanwhile
 	}
 	c.begin()
-	return os.Remove(src)
+	return removeFile(src)
 }
 
 func (c crossCopy) begin() {
@@ -159,6 +159,15 @@ func (c crossCopy) copyFile(src, dst string, stat os.FileInfo) error {
 	return c.copyTo(src, dst, stat, placeFile)
 }
 
+// placing tells the owner that the copy is about to take its name, which may wait
+// for a database: the last moment to cancel is after it.
+func (c crossCopy) placing() error {
+	if err := c.job.Placing(); err != nil {
+		return err
+	}
+	return c.job.Context().Err()
+}
+
 // copyFirst is copyFile for the one file of a move: it gets the destination as
 // soon as it has its name.
 func (c crossCopy) copyFirst(src, dst string, stat os.FileInfo) error {
@@ -166,7 +175,7 @@ func (c crossCopy) copyFirst(src, dst string, stat os.FileInfo) error {
 		return err
 	}
 	return c.copyTo(src, dst, stat, func(partial, dst string) error {
-		if err := c.job.Placing(); err != nil {
+		if err := c.placing(); err != nil {
 			return err
 		}
 		return placeFile(partial, dst)

@@ -613,6 +613,52 @@ func TestCopiedFolder_ReusesNoWiderPermissions(t *testing.T) {
 	}
 }
 
+// Made more private while the rest was still being copied, a file and its folder do
+// not get to the destination as open as they were.
+func TestCopiedFolder_FollowsPermissionsTakenMeanwhile(t *testing.T) {
+	f, src, dst := justCopied(t)
+	for _, name := range []string{src, dst} {
+		if err := errors.Join(os.Chmod(name, 0o755), os.Chmod(filepath.Join(name, "1.nfo"), 0o644)); err != nil { // #nosec G302 -- what the test is about
+			t.Fatal(err)
+		}
+	}
+	f.files[0].put = mustStat(t, filepath.Join(dst, "1.nfo"))
+	if err := errors.Join(os.Chmod(src, 0o700), os.Chmod(filepath.Join(src, "1.nfo"), 0o600)); err != nil { // #nosec G302 -- a folder
+		t.Fatal(err)
+	}
+	if err := errors.Join(f.unchanged(dst), f.removeSource(dst)); err != nil {
+		t.Fatal(err)
+	}
+	if a, b := mustStat(t, dst).Mode().Perm(), mustStat(t, filepath.Join(dst, "1.nfo")).Mode().Perm(); a != 0o700 || b != 0o600 {
+		t.Errorf("modes = %v, %v", a, b)
+	}
+}
+
+// Canceled while the owner records it, a copy does not take its name.
+func TestCopyNew_CanceledWhileItIsRecorded(t *testing.T) {
+	for _, kind := range []string{"file", "folder"} {
+		dir := t.TempDir()
+		src, dst := filepath.Join(dir, "show"), filepath.Join(dir, "to")
+		first := src
+		if kind == "folder" {
+			first = filepath.Join(src, "1.mkv")
+		}
+		put(t, first, 10)
+		tr := transfer.New(1)
+		job := tr.Start("x", "promote", 1, 0)
+		job.OnPlace(func() error {
+			tr.Cancel(job.ID(), 0, true)
+			return nil
+		})
+		if err := copyNew(src, dst, mustStat(t, src), job); !errors.Is(err, ErrMoveCanceled) || sizeOf(first) != 10 {
+			t.Errorf("%s: err = %v, source size = %d", kind, err, sizeOf(first))
+		}
+		if got := names(t, dir); len(got) != 1 {
+			t.Errorf("%s: left %v", kind, got)
+		}
+	}
+}
+
 func mustStat(t *testing.T, name string) os.FileInfo {
 	t.Helper()
 	info, err := os.Stat(name)
@@ -668,7 +714,7 @@ func TestCopiedFolder_KeepsPermissions(t *testing.T) {
 	}
 	stat, _ := os.Stat(src)
 	f := copiedFolder{left: map[string]bool{}}
-	if err := f.copy(src, dst, ".", stat); err != nil {
+	if err := errors.Join(f.copy(src, dst, ".", stat), f.unchanged(dst)); err != nil {
 		t.Fatal(err)
 	}
 	mode := func(name string) os.FileMode {

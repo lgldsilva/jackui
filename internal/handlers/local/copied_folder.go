@@ -20,7 +20,7 @@ import (
 type copiedFolder struct {
 	crossCopy
 	files []copiedFile
-	dirs  []string // of the source, innermost first
+	dirs  []copiedDir // innermost first
 	// left is what an interrupted run had copied, until this one takes it over.
 	// Anything else found in the scratch copy was made by this run.
 	left map[string]bool
@@ -31,6 +31,8 @@ type copiedFile struct {
 	was      os.FileInfo // the source when its copy began
 	put      os.FileInfo // the finished copy
 }
+
+type copiedDir struct{ src, rel string }
 
 // move reports whether the folder is at dst. With an error too, part of it could
 // not be deleted at the source.
@@ -72,10 +74,7 @@ func (f *copiedFolder) publish(src, scratch, dst string, stat os.FileInfo) error
 	if err := f.unchanged(scratch); err != nil {
 		return err
 	}
-	if err := f.job.Context().Err(); err != nil { // the last moment to cancel
-		return err
-	}
-	if err := f.job.Placing(); err != nil {
+	if err := f.placing(); err != nil {
 		return err
 	}
 	return renameNew(scratch, dst)
@@ -157,6 +156,8 @@ func (f *copiedFolder) copy(src, dir, rel string, stat os.FileInfo) error {
 	}
 	if err == nil && there == nil {
 		err = os.Mkdir(dir, stat.Mode()|0o700)
+	} else if err == nil {
+		_, err = restrictMode(dir, stat.Mode()|0o700)
 	}
 	if err != nil {
 		return err
@@ -170,14 +171,9 @@ func (f *copiedFolder) copy(src, dir, rel string, stat os.FileInfo) error {
 			return err
 		}
 	}
-	f.dirs = append(f.dirs, src)
+	f.dirs = append(f.dirs, copiedDir{src: src, rel: rel})
 	if err := f.sync(dir); err != nil {
 		return err
-	}
-	// The owner's bits may have been given only for the copy, and the source of a
-	// folder copied before may be more private by now.
-	if made, err := os.Lstat(dir); err == nil && made.Mode()&^stat.Mode() != 0 {
-		_ = os.Chmod(dir, made.Mode()&stat.Mode())
 	}
 	_ = os.Chtimes(dir, stat.ModTime(), stat.ModTime())
 	return nil
@@ -221,23 +217,9 @@ func (f *copiedFolder) copyFileTo(from, to string, info os.FileInfo) error {
 		return f.copyTo(from, to, info, placeFile)
 	}
 	if there.Mode().IsRegular() && info.Mode().IsRegular() && there.Size() == info.Size() {
-		same, err := sameBytes(f.job.Context(), from, to)
-		if err != nil {
+		same, err := f.reuse(from, to, info, there)
+		if err != nil || same {
 			return err
-		}
-		now, err := os.Lstat(to)
-		if err != nil {
-			return err
-		}
-		if same && !isCopy(there, now, f.remote) {
-			return ErrMoveChangedMeanwhile // read one file, and another has its name
-		}
-		if same {
-			_ = os.Chmod(to, now.Mode()&info.Mode())           // the source may be more private by now
-			_ = os.Chtimes(to, info.ModTime(), info.ModTime()) // may have been cut off before it
-			f.job.AddSkipped(info.Size())
-			f.job.FileDone()
-			return nil
 		}
 	}
 	if err := f.replace(to); err != nil {
@@ -247,6 +229,28 @@ func (f *copiedFolder) copyFileTo(from, to string, info os.FileInfo) error {
 		maps.DeleteFunc(f.left, func(path string, _ bool) bool { return isUnder(path, to) })
 	}
 	return f.copyTo(from, to, info, placeFile)
+}
+
+// reuse keeps the finished copy at to, there, when it has the bytes of its source.
+func (f *copiedFolder) reuse(from, to string, info, there os.FileInfo) (same bool, err error) {
+	same, err = sameBytes(f.job.Context(), from, to)
+	if err != nil || !same {
+		return false, err
+	}
+	now, err := os.Lstat(to)
+	if err != nil {
+		return false, err
+	}
+	if !isCopy(there, now, f.remote) {
+		return false, ErrMoveChangedMeanwhile // read one file, and another has its name
+	}
+	if _, err := restrictMode(to, info.Mode()); err != nil { // more private by now
+		return false, err
+	}
+	_ = os.Chtimes(to, info.ModTime(), info.ModTime()) // may have been cut off before it
+	f.job.AddSkipped(info.Size())
+	f.job.FileDone()
+	return true, nil
 }
 
 func isUnder(path, dir string) bool {
@@ -275,7 +279,29 @@ func (f *copiedFolder) unchanged(dir string) error {
 		if !isCopy(c.put, there, f.remote) || there.Size() != now.Size() {
 			return ErrMoveChangedMeanwhile
 		}
+		// The source may have been made more private since its copy.
+		if f.files[i].put, err = restrictMode(filepath.Join(dir, c.rel), now.Mode()); err != nil {
+			return err
+		}
 		f.files[i].was = now
+	}
+	return f.restrictFolders(dir)
+}
+
+// restrictFolders gives the folders of the copy no more than their source allows:
+// while it was made, its owner could write everywhere.
+func (f *copiedFolder) restrictFolders(dir string) error {
+	for _, d := range f.dirs {
+		now, err := os.Lstat(d.src)
+		if errors.Is(err, fs.ErrNotExist) {
+			return ErrMoveChangedMeanwhile
+		}
+		if err == nil {
+			_, err = restrictMode(filepath.Join(dir, d.rel), now.Mode())
+		}
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -327,7 +353,7 @@ func (f *copiedFolder) removeSource(dst string) error {
 		return fmt.Errorf("the folder was copied, but %d file(s) stayed at the source: %v", kept, last)
 	}
 	for _, dir := range f.dirs {
-		if err := removeEmptied(dir); err != nil {
+		if err := removeEmptied(dir.src); err != nil {
 			return err
 		}
 	}
@@ -350,7 +376,7 @@ func (c copiedFile) removeSource(to string, remote bool) (removed bool, err erro
 	if !sameState(c.was, now) || !isCopy(c.put, there, remote) {
 		return false, ErrMoveChangedMeanwhile
 	}
-	err = os.Remove(c.src)
+	err = removeFile(c.src)
 	return err == nil, err
 }
 

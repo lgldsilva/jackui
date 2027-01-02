@@ -779,7 +779,8 @@ func hasPendingPromoteIntent(pending *transfer.Store, src, dst string) bool {
 		if p.Kind != "promote" || p.Src != src || p.Dst != dst {
 			continue
 		}
-		if pl := decodePromote(p); !pl.Refused && pl.ownsDestination(src, dst) {
+		pl := decodePromote(p)
+		if owns, err := pl.ownsDestination(src, dst); err == nil && owns && !pl.Refused {
 			return true
 		}
 	}
