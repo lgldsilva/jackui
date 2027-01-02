@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -158,7 +159,80 @@ func TestTitlesStopAskingForAModelThatIsGone(t *testing.T) {
 
 func TestTitlesPaceTheOwnProvider(t *testing.T) {
 	c := NewTitles(config.AIConfig{Enabled: true}, config.ChatAIConfig{BaseURL: "http://bridge/v1", Model: "m"})
-	if got := c.own.limiter.intervals[chatProvider]; got != time.Minute/ownTitleRPM {
+	if got := c.own.limiter.intervals[chatProvider]; got != time.Second {
 		t.Fatalf("interval = %v", got)
+	}
+}
+
+// slowAI answers only after the caller is gone.
+func slowAI(t *testing.T) *fakeAI {
+	t.Helper()
+	f := &fakeAI{}
+	f.Server = httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		f.calls.Add(1)
+		_, _ = io.Copy(io.Discard, r.Body) // or the server does not see the caller leave
+		<-r.Context().Done()
+	}))
+	t.Cleanup(f.Close)
+	return f
+}
+
+// A slow provider uses up the caller's time: the chain behind it never had a chance.
+func TestTitlesSlowProviderDoesNotSetTheChainAside(t *testing.T) {
+	slow, chain := slowAI(t), newFakeAI(t, 200, `{"title":"Duna"}`)
+	c := titlesOf(slow, chain)
+	for range breakerFailureThreshold + 1 {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		_, _, _ = c.IdentifyTitle(ctx, "x")
+		cancel()
+	}
+	if s := c.Slots()[0]; !c.breaker.available(s.Provider, s.ID) {
+		t.Fatal("the chain was set aside without being asked")
+	}
+}
+
+func TestTitlesBlameForRunningOutOfTime(t *testing.T) {
+	old := fairTitleTime
+	defer func() { fairTitleTime = old }()
+	for _, tc := range []struct {
+		name   string
+		fair   time.Duration
+		cancel bool
+		parked bool
+	}{
+		{name: "had time enough", fair: time.Millisecond, parked: true},
+		{name: "had too little", fair: time.Minute},
+		{name: "the caller left", fair: time.Millisecond, cancel: true},
+	} {
+		fairTitleTime = tc.fair
+		c := titlesOf(slowAI(t), slowAI(t))
+		c.own = nil // one model of the chain
+		for range breakerFailureThreshold {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+			if tc.cancel {
+				time.AfterFunc(10*time.Millisecond, cancel)
+			}
+			_, _, _ = c.IdentifyTitle(ctx, "x")
+			cancel()
+		}
+		if s := c.Slots()[0]; c.breaker.available(s.Provider, s.ID) == tc.parked {
+			t.Errorf("%s: set aside = %v", tc.name, !tc.parked)
+		}
+	}
+}
+
+// Six titles of one page all found the provider free and queued; the first 429
+// speaks for the rest.
+func TestTitlesAlreadyQueuedStopWhenTheProviderIsSetAside(t *testing.T) {
+	busy := newFakeAI(t, http.StatusTooManyRequests, "")
+	c := titlesOf(busy, nil)
+	c.own.limiter = newProviderLimiter(map[string]int{chatProvider: 600})
+	var wg sync.WaitGroup
+	for range 6 {
+		wg.Go(func() { _, _, _ = c.IdentifyTitle(context.Background(), "x") })
+	}
+	wg.Wait()
+	if n := busy.calls.Load(); n != 1 {
+		t.Fatalf("asked %d times", n)
 	}
 }

@@ -167,6 +167,8 @@ services:
       # Optional AI title-identification chain (improves TMDB matching). Values
       # live in the LOCAL .env (gitignored); leave blank to disable. Lights up
       # automatically when at least one key/base-url is present.
+      # 0 turns every AI use but the chat off, whatever is set below.
+      - JACKUI_AI_ENABLED=${JACKUI_AI_ENABLED:-}
       - GROQ_API_KEY=${GROQ_API_KEY:-}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
       - OPENCODE_API_KEY=${OPENCODE_API_KEY:-}

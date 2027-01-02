@@ -1,6 +1,10 @@
 package config
 
-import "testing"
+import (
+	"os"
+	"strings"
+	"testing"
+)
 
 func TestApplyChatEnv(t *testing.T) {
 	cfg := &Config{}
@@ -90,6 +94,19 @@ func TestApplyEnvOwnTitleProviderNeedsNoChain(t *testing.T) {
 		applyEnvOverrides(cfg)
 		if cfg.AI.Enabled != tc.want {
 			t.Errorf("%+v: enabled = %v", tc, cfg.AI.Enabled)
+		}
+	}
+}
+
+// What turns the AI off has to reach the container along with what turns it on.
+func TestComposePassesTheSwitchesOfTheAI(t *testing.T) {
+	raw, err := os.ReadFile("../../docker-compose.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"JACKUI_AI_ENABLED", "JACKUI_CHAT_AI_TITLES", "JACKUI_CHAT_AI_BASE_URL", "JACKUI_CHAT_AI_MODEL", "JACKUI_CHAT_AI_API_KEY"} {
+		if !strings.Contains(string(raw), "- "+k+"=${"+k+":-") {
+			t.Errorf("%s is not passed on", k)
 		}
 	}
 }

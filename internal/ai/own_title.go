@@ -12,6 +12,10 @@ import (
 // provider hangs (resolving art allows about 25s in all).
 var ownTitleTimeout = 12 * time.Second
 
+// fairTitleTime is what a model must have had before running out of the caller's
+// time counts against it: the ones before it may have used most of that.
+var fairTitleTime = 5 * time.Second
+
 // ownTitleRPM spaces the calls: a page of new cards asks for all its titles at
 // once, and the chat spends the same quota.
 const ownTitleRPM = 60
@@ -69,16 +73,20 @@ func (t titleTurn) available() bool {
 	return t.client.breaker.available(t.slot.Provider, t.slot.ID)
 }
 
+var errParked = errors.New("ai: provider set aside while waiting for a turn")
+
 // ask sends one request and keeps the breaker up to date. read, when given, takes
-// the reply; its error counts as a failure of the model.
+// the reply; its error counts as a failure of the model. Only a model that was
+// really asked, and had time to answer, is blamed.
 func (t titleTurn) ask(ctx context.Context, system, user string, jsonMode bool, read func(string) error) (string, error) {
-	// The wait for its turn is not the provider's: it has no part in its time limit
-	// and, when it ends in nothing, does not count against it.
-	if err := t.client.limiter.reserve(ctx, t.slot.Provider); err != nil {
-		if !t.own {
-			t.client.noteChainFailure(t.slot, err)
-		}
+	if err := ctx.Err(); err != nil {
 		return "", err
+	}
+	if err := t.client.limiter.reserve(ctx, t.slot.Provider); err != nil {
+		return "", err
+	}
+	if !t.available() {
+		return "", errParked // by a request that was ahead of this one
 	}
 	asked := ctx
 	if t.own {
@@ -86,7 +94,7 @@ func (t titleTurn) ask(ctx context.Context, system, user string, jsonMode bool, 
 		asked, cancel = context.WithTimeout(ctx, ownTitleTimeout)
 		defer cancel()
 	}
-	content, _, _, err := t.client.chatPaced(asked, t.slot, system, user, jsonMode, false)
+	content, took, _, err := t.client.chatPaced(asked, t.slot, system, user, jsonMode, false)
 	if err == nil && read != nil {
 		err = read(content)
 	}
@@ -94,11 +102,10 @@ func (t titleTurn) ask(ctx context.Context, system, user string, jsonMode bool, 
 		t.client.breaker.recordSuccess(t.slot.Provider, t.slot.ID)
 		return content, nil
 	}
+	gaveUp := ctx.Err()
 	switch {
-	case !t.own:
-		t.client.noteChainFailure(t.slot, err)
-	case ctx.Err() != nil: // the caller gave up, which says nothing about the provider
-	case errors.Is(err, errModelNotFound): // no other model to look for
+	case errors.Is(gaveUp, context.Canceled), gaveUp != nil && took < fairTitleTime:
+	case t.own && errors.Is(err, errModelNotFound): // no other model to look for
 		t.client.breaker.recordFailure(t.slot.ID)
 	default:
 		t.client.noteChainFailure(t.slot, err)
