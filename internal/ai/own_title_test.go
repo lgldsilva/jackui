@@ -249,9 +249,24 @@ func TestTitlesBlameForRunningOutOfTime(t *testing.T) {
 // Six titles of one page all found the provider free and queued; the first 429
 // speaks for the rest.
 func TestTitlesAlreadyQueuedStopWhenTheProviderIsSetAside(t *testing.T) {
-	busy := newFakeAI(t, http.StatusTooManyRequests, "")
+	limiter := newProviderLimiter(map[string]int{chatProvider: 300})
+	began := time.Now()
+	busy := &fakeAI{}
+	busy.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		busy.calls.Add(1)
+		for everyone := began.Add(5 * limiter.intervals[chatProvider]); time.Since(began) < 5*time.Second; time.Sleep(time.Millisecond) {
+			limiter.mu.Lock()
+			last := limiter.nextFree[chatProvider]
+			limiter.mu.Unlock()
+			if last.After(everyone) {
+				break // all six have their turn
+			}
+		}
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(busy.Close)
 	c := titlesOf(busy, nil)
-	c.own.limiter = newProviderLimiter(map[string]int{chatProvider: 600})
+	c.own.limiter = limiter
 	var wg sync.WaitGroup
 	for range 6 {
 		wg.Go(func() { _, _, _ = c.IdentifyTitle(context.Background(), "x") })
