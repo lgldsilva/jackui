@@ -24,6 +24,8 @@ type copiedFolder struct {
 	// left is what an interrupted run had copied, until this one takes it over.
 	// Anything else found in the scratch copy was made by this run.
 	left map[string]bool
+	// made: this run created the scratch copy, so all of it has a source.
+	made bool
 }
 
 type copiedFile struct {
@@ -45,9 +47,8 @@ func (f *copiedFolder) move(src, dst string, stat os.FileInfo) (moved bool, err 
 		return false, errors.New("source is already moving")
 	}
 	defer scratchInUse.Delete(scratch)
-	resumed := absent(scratch) != nil
 	if err := f.publish(src, scratch, dst, stat); err != nil {
-		if resumed && f.remote { // may hold what left the source, see dropLeft
+		if f.remote && !f.made { // may hold what left the source, see dropLeft
 			log.Printf("local: the unfinished copy of an interrupted move stays, for the next try")
 		} else {
 			discard(scratch)
@@ -156,6 +157,7 @@ func (f *copiedFolder) copy(src, dir, rel string, stat os.FileInfo) error {
 	}
 	if err == nil && there == nil {
 		err = os.Mkdir(dir, stat.Mode()|0o700)
+		f.made = f.made || err == nil && rel == "."
 	} else if err == nil {
 		_, err = restrictMode(dir, stat.Mode()|0o700)
 	}

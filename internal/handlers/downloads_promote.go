@@ -730,6 +730,7 @@ func submitPromoteSerial(o *promoteOpts, tr *transfer.Tracker, plans []*promoteP
 // addPendingPromote persists a promotion's intent (resume on boot) and
 // keeps the id used to remove it on completion.
 func addPendingPromote(o *promoteOpts, p *promotePlan) (err error) {
+	p.published = p.resume // canceled before it runs, the entry still has to say so
 	p.pid, err = o.pending.Add(pendingCtx(), transfer.Pending{Kind: "promote", Src: p.src, Dst: p.dst, Payload: o.payload(p, !p.resume)})
 	return err
 }

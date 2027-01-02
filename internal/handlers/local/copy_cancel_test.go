@@ -659,6 +659,31 @@ func TestCopyNew_CanceledWhileItIsRecorded(t *testing.T) {
 	}
 }
 
+// Whether a remote copy may be deleted goes by who made it, not by an earlier look
+// that did not see it.
+func TestCopiedFolder_DiscardsOnARemoteMountOnlyWhatItMade(t *testing.T) {
+	old := statRemoteFS
+	defer func() { statRemoteFS = old }()
+	statRemoteFS = func(string) (bool, error) { return true, nil }
+	for _, before := range []bool{true, false} {
+		dir := t.TempDir()
+		src, dst := filepath.Join(dir, "show"), filepath.Join(dir, "to")
+		put(t, filepath.Join(src, "a"), 10)
+		if err := os.Symlink("a", filepath.Join(src, "z")); err != nil { // refused
+			t.Fatal(err)
+		}
+		if before {
+			put(t, filepath.Join(ScratchOf(src, dst), "last"), 10)
+		}
+		if err := copyNew(src, dst, mustStat(t, src), nil); err == nil {
+			t.Fatal("moved a link")
+		}
+		if kept := absent(ScratchOf(src, dst)) != nil; kept != before {
+			t.Errorf("there before = %v, kept = %v", before, kept)
+		}
+	}
+}
+
 func mustStat(t *testing.T, name string) os.FileInfo {
 	t.Helper()
 	info, err := os.Stat(name)

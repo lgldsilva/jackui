@@ -133,6 +133,19 @@ func (c crossCopy) file(src, dst string, stat os.FileInfo) error {
 	return c.removeSource(src, dst, was, put)
 }
 
+// dropFirstName finishes what placeFile began when it was cut off between giving
+// the copy its name and taking away the one it was written under.
+func dropFirstName(src, dst string) {
+	scratch := scratchPath(src, dst)
+	first, err := os.Lstat(scratch)
+	if err != nil || !first.Mode().IsRegular() {
+		return
+	}
+	if second, err := os.Lstat(dst); err == nil && os.SameFile(first, second) {
+		_ = os.Remove(scratch)
+	}
+}
+
 // copiedBefore is what an earlier run copied to dst. The caller compared the two
 // sides before the move began, but that may be long ago: the bytes are compared
 // again here, and what differs is neither replaced nor taken for the copy.

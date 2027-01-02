@@ -114,4 +114,13 @@ func Test_PromoteCanceledResumeWithACopyStartedKeepsItsEntry(t *testing.T) {
 	if m.kept(t) != 1 {
 		t.Fatal("the entry of a half-done move was dropped")
 	}
+	// And the next start finishes it.
+	m.resume(t, true)
+	d, err := m.store.Get(t.Context(), 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text(t, m.src) != "" || text(t, m.dst) != "movie-content" || d.FilePath != m.dst || m.kept(t) != 0 {
+		t.Errorf("source %q, destination %q, download at %q, entries %d", text(t, m.src), text(t, m.dst), d.FilePath, m.kept(t))
+	}
 }

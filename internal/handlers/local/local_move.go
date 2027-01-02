@@ -388,6 +388,7 @@ func MovePathJob(src, dst string, stat os.FileInfo, job *transfer.Job, files int
 		return err
 	}
 	defer release()
+	dropFirstName(src, dst)
 	if err := os.Rename(src, dst); err == nil {
 		reportInstantMove(job, files, bytes)
 		return nil

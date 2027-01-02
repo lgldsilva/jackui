@@ -16,7 +16,7 @@ var errPromoteNotPlaced = errors.New("the source is away, and the destination ho
 // ownsDestination reports whether what is at dst was put there by the move of this
 // entry. Until its copy is complete, that has another name; the entry records right
 // before the copy takes dst (Published), so with the copy still under the other
-// name too, what is at dst came from someone else. An error means that it cannot be
+// name only, what is at dst came from someone else. An error means that it cannot be
 // told now: the entry has to stay.
 func (pl promotePayload) ownsDestination(src, dst string) (bool, error) {
 	if pl.Queued {
@@ -28,7 +28,24 @@ func (pl promotePayload) ownsDestination(src, dst string) (bool, error) {
 	if !pl.Published {
 		return false, nil
 	}
-	return missing(lh.ScratchOf(src, dst))
+	scratch := lh.ScratchOf(src, dst)
+	if finished, err := missing(scratch); err != nil || finished {
+		return finished, err
+	}
+	// A file takes its name as a second one, before it loses the first.
+	return sameRegularFile(scratch, dst)
+}
+
+func sameRegularFile(a, b string) (bool, error) {
+	first, err := os.Lstat(a)
+	if err != nil {
+		return false, err
+	}
+	second, err := os.Lstat(b)
+	if err != nil {
+		return false, err
+	}
+	return first.Mode().IsRegular() && os.SameFile(first, second), nil
 }
 
 // placed is ownsDestination for an entry whose source is gone. That is also what a

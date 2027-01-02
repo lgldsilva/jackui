@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	lh "github.com/lgldsilva/jackui/internal/handlers/local"
+	"github.com/lgldsilva/jackui/internal/transfer"
 )
 
 // folderMove is a pending move of a folder with two episodes, which the entry says
@@ -146,6 +147,35 @@ func Test_ReconcilePromote_SourceAway(t *testing.T) {
 				t.Errorf("download points there: %v, entries: %d, want ours = %v", got, m.kept(t), c.ours)
 			}
 		})
+	}
+}
+
+// A file gets its name at the destination as a second one. Cut off before the first
+// was taken away, it still is this move's copy; another file there is not.
+func Test_ReconcilePromote_FileWithBothNames(t *testing.T) {
+	for _, ours := range []bool{true, false} {
+		m := newFreshMove(t)
+		raw, _ := json.Marshal(promotePayload{DownloadID: 1, Staged: true, Published: true})
+		if _, err := m.pending.Add(context.Background(), transfer.Pending{Kind: "promote", Src: m.src, Dst: m.dst, Payload: string(raw)}); err != nil {
+			t.Fatal(err)
+		}
+		scratch := lh.ScratchOf(m.src, m.dst)
+		writeFile(t, scratch, []byte(ourContent))
+		if ours {
+			if err := os.Link(scratch, m.dst); err != nil {
+				t.Skip("no links here:", err)
+			}
+		} else {
+			writeFile(t, m.dst, []byte(theirContent))
+		}
+		m.resume(t, true)
+		if !ours {
+			m.untouched(t)
+			continue
+		}
+		if text(t, m.src) != "" || text(t, scratch) != "" || text(t, m.dst) != ourContent || m.kept(t) != 0 {
+			t.Errorf("source %q, scratch %q, destination %q, entries %d", text(t, m.src), text(t, scratch), text(t, m.dst), m.kept(t))
+		}
 	}
 }
 
