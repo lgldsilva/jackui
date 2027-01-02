@@ -179,6 +179,8 @@ services:
       - JACKUI_CHAT_AI_BASE_URL=${JACKUI_CHAT_AI_BASE_URL:-}
       - JACKUI_CHAT_AI_MODEL=${JACKUI_CHAT_AI_MODEL:-}
       - JACKUI_CHAT_AI_API_KEY=${JACKUI_CHAT_AI_API_KEY:-}
+      # Ask it to clean titles too, before the chain (release names go to it).
+      - JACKUI_CHAT_AI_TITLES=${JACKUI_CHAT_AI_TITLES:-false}
       # SMTP for password reset / e-mail confirmation / invites (values in the local
       # .env, gitignored). Empty = those flows become admin-copyable links.
       - JACKUI_SMTP_HOST=${JACKUI_SMTP_HOST:-}

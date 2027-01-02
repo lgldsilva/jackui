@@ -5,8 +5,8 @@ import (
 	"strings"
 )
 
-// ChatAIConfig is an OpenAI-compatible provider used only by the chat, apart
-// from the title-identification chain.
+// ChatAIConfig is an OpenAI-compatible provider of the chat's own, apart from the
+// title-identification chain (which it may also precede, see Config.ChatAITitles).
 type ChatAIConfig struct {
 	BaseURL string
 	Model   string
@@ -30,6 +30,9 @@ func trimURL(v string) string {
 func applyChatEnv(cfg *Config) {
 	if b, ok := envBool("JACKUI_CHAT_ENABLED"); ok {
 		cfg.ChatEnabled = b
+	}
+	if b, ok := envBool("JACKUI_CHAT_AI_TITLES"); ok {
+		cfg.ChatAITitles = b
 	}
 	cfg.ChatAI = ChatAIConfig{
 		BaseURL: trimURL(os.Getenv("JACKUI_CHAT_AI_BASE_URL")),

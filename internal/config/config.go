@@ -61,6 +61,9 @@ type Config struct {
 	// Free AI slot or ChatAI). Env-only and off by default.
 	ChatEnabled bool         `yaml:"-"`
 	ChatAI      ChatAIConfig `yaml:"-"`
+	// ChatAITitles has ChatAI clean titles too, before the title chain. Env-only
+	// and off by default: release names then go to that provider.
+	ChatAITitles bool `yaml:"-"`
 
 	// persist separates what config.yaml holds from the env-merged values in
 	// this struct; nil for a Config that did not come from Load.

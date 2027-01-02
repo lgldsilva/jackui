@@ -345,7 +345,11 @@ func initTMDBClient(deps *appDeps) {
 }
 
 func initAIClient(deps *appDeps) {
-	aiClient := ai.New(deps.cfg.AI)
+	var own config.ChatAIConfig
+	if deps.cfg.ChatAITitles {
+		own = deps.cfg.ChatAI
+	}
+	aiClient := ai.NewTitles(deps.cfg.AI, own)
 	deps.aiClient = aiClient
 	if aiClient == nil {
 		log.Printf("AI title identification: disabled (no chain) — using regex title cleaning")
@@ -366,8 +370,9 @@ func initAIClient(deps *appDeps) {
 			aiClient.SetCostConfig(cc)
 		}
 	}
-	ids := make([]string, 0, len(aiClient.Slots()))
-	for _, s := range aiClient.Slots() {
+	slots := aiClient.TitleSlots()
+	ids := make([]string, 0, len(slots))
+	for _, s := range slots {
 		ids = append(ids, s.ID)
 	}
 	log.Printf("AI title identification: enabled — chain: %s", strings.Join(ids, " → "))

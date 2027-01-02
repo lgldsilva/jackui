@@ -1,0 +1,135 @@
+package ai
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/lgldsilva/jackui/internal/config"
+)
+
+// fakeAI answers every request with one reply, or only with a status.
+type fakeAI struct {
+	*httptest.Server
+	calls atomic.Int32
+}
+
+func newFakeAI(t *testing.T, status int, reply string) *fakeAI {
+	t.Helper()
+	f := &fakeAI{}
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		f.calls.Add(1)
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"`+strings.ReplaceAll(reply, `"`, `\"`)+`"}}]}`)
+	}))
+	t.Cleanup(f.Close)
+	return f
+}
+
+func titlesOf(own, chain *fakeAI) *Client {
+	cfg := config.AIConfig{Enabled: true}
+	if chain != nil {
+		cfg.Providers = map[string]config.AIProvider{"ollama": {BaseURL: chain.URL}}
+		cfg.Chain = []config.AIChainSlot{{ID: "chain", Provider: "ollama", Model: "m"}}
+	}
+	c := NewTitles(cfg, config.ChatAIConfig{BaseURL: own.URL, Model: "glm"})
+	c.own.limiter = nil // the pace has its own test
+	return c
+}
+
+func TestTitlesAskTheOwnProviderFirst(t *testing.T) {
+	ctx := context.Background()
+	for name, use := range map[string]struct {
+		reply string
+		ask   func(*Client) bool
+	}{
+		"identify": {`{"title":"Duna","year":2021}`, func(c *Client) bool {
+			r, slot, err := c.IdentifyTitle(ctx, "x")
+			return err == nil && r.Title == "Duna" && slot != ""
+		}},
+		"rename": {`{"title":"Duna","year":2021,"kind":"movie"}`, func(c *Client) bool {
+			r, slot, err := c.ExtractRenameMetadata(ctx, "x")
+			return err == nil && r.Title == "Duna" && slot != ""
+		}},
+		"music":    {`Duna`, func(c *Client) bool { return c.MusicQuery(ctx, "x") == "Duna" }},
+		"schedule": {`{"kind":"daily","hour":9}`, func(c *Client) bool { r, err := c.ParseSchedule(ctx, "x"); return err == nil && r.Hour == 9 }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			own, chain := newFakeAI(t, 200, use.reply), newFakeAI(t, 200, use.reply)
+			if !use.ask(titlesOf(own, chain)) || own.calls.Load() != 1 || chain.calls.Load() != 0 {
+				t.Fatalf("own asked %d times, chain %d", own.calls.Load(), chain.calls.Load())
+			}
+			if !use.ask(titlesOf(own, nil)) {
+				t.Fatal("the own provider must do without a chain")
+			}
+			down := newFakeAI(t, http.StatusBadGateway, "")
+			c := titlesOf(down, chain)
+			for range 3 {
+				if !use.ask(c) {
+					t.Fatal("the chain must answer when the own provider fails")
+				}
+			}
+			if down.calls.Load() != breakerFailureThreshold || chain.calls.Load() != 3 {
+				t.Fatalf("a failing provider was asked %d times, chain %d", down.calls.Load(), chain.calls.Load())
+			}
+		})
+	}
+}
+
+func TestTitlesKeepTheOwnProviderOutOfTheChain(t *testing.T) {
+	own := newFakeAI(t, 200, "")
+	c := titlesOf(own, own)
+	c.AdoptBenchmark([]SlotScore{{SlotID: "best", Provider: "ollama", Model: "n", Samples: 1}})
+	if s := c.Slots(); len(s) != 1 || s[0].ID != "best" {
+		t.Fatalf("chain = %+v", s)
+	}
+	if s := c.TitleSlots(); len(s) != 2 || s[0].Provider != chatProvider || s[1].ID != "best" {
+		t.Fatalf("titles ask %+v", s)
+	}
+	if (*Client)(nil).TitleSlots() != nil {
+		t.Fatal("no client, nothing to ask")
+	}
+}
+
+func TestNewTitlesWithoutUsableProvider(t *testing.T) {
+	good := config.ChatAIConfig{BaseURL: "http://bridge/v1", Model: "m"}
+	if NewTitles(config.AIConfig{}, good) != nil {
+		t.Fatal("AI turned off must stay off")
+	}
+	for _, own := range []config.ChatAIConfig{{}, {Model: "m"}} {
+		if NewTitles(config.AIConfig{Enabled: true}, own) != nil {
+			t.Fatalf("%+v: nothing to ask", own)
+		}
+	}
+}
+
+// A page of new cards queues its titles; those whose request ended meanwhile must
+// not put a provider that works aside.
+func TestTitlesGivenUpWhileWaitingDoNotBlameTheProvider(t *testing.T) {
+	own := newFakeAI(t, 200, `{"title":"Duna"}`)
+	c := titlesOf(own, nil)
+	c.own.limiter = newProviderLimiter(map[string]int{chatProvider: 600})
+	c.own.limiter.nextFree[chatProvider] = time.Now().Add(300 * time.Millisecond)
+	for range breakerFailureThreshold + 1 {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
+		if _, _, err := c.IdentifyTitle(ctx, "x"); err == nil {
+			t.Fatal("answered before its turn")
+		}
+		cancel()
+	}
+	if r, _, err := c.IdentifyTitle(context.Background(), "x"); err != nil || r.Title != "Duna" {
+		t.Fatalf("r=%+v err=%v", r, err)
+	}
+}
+
+func TestTitlesPaceTheOwnProvider(t *testing.T) {
+	c := NewTitles(config.AIConfig{Enabled: true}, config.ChatAIConfig{BaseURL: "http://bridge/v1", Model: "m"})
+	if got := c.own.limiter.intervals[chatProvider]; got != time.Minute/ownTitleRPM {
+		t.Fatalf("interval = %v", got)
+	}
+}

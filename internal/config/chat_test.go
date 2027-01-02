@@ -61,3 +61,14 @@ func TestApplyChatEnvKeepsABrokenURLVisible(t *testing.T) {
 		t.Fatal("a broken URL must not read as \"nothing set\"")
 	}
 }
+
+func TestApplyChatEnvTitlesOnlyWhenAsked(t *testing.T) {
+	for value, want := range map[string]bool{"": false, "0": false, "1": true} {
+		t.Setenv("JACKUI_CHAT_AI_TITLES", value)
+		cfg := &Config{}
+		applyChatEnv(cfg)
+		if cfg.ChatAITitles != want {
+			t.Errorf("%q: got %v", value, cfg.ChatAITitles)
+		}
+	}
+}

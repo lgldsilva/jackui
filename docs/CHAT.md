@@ -17,9 +17,11 @@ hash ou caminho é enviado ao provedor de IA durante a interpretação.
 | `JACKUI_CHAT_AI_BASE_URL` | vazio | Provedor só do chat, compatível com OpenAI (termina em `/v1`) |
 | `JACKUI_CHAT_AI_MODEL` | vazio | Modelo desse provedor; obrigatório junto com a URL |
 | `JACKUI_CHAT_AI_API_KEY` | vazio | Chave desse provedor, se ele exigir |
+| `JACKUI_CHAT_AI_TITLES` | desligado | `1` faz esse provedor também limpar títulos (capas, nomes por IA, categorias, horários), antes da cadeia |
 
 Com provedor próprio, o chat usa **só ele**: sem resposta, dá erro, e o texto nunca
-vai para a cadeia de títulos. URL inválida ou modelo faltando desligam o chat. O
+vai para a cadeia de títulos. O contrário é opcional: com `JACKUI_CHAT_AI_TITLES=1`,
+os **nomes dos lançamentos** vão primeiro para esse provedor, até 30 por minuto, e para a cadeia se ele falhar. URL inválida ou modelo faltando desligam o chat. O
 custo é o que esse provedor cobrar.
 
 Sem provedor próprio, além da flag e da autenticação, o nó precisa de ao menos **um slot classificado
