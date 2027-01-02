@@ -156,6 +156,7 @@ func (f *copiedFolder) copyEntry(src, dir, rel string, entry os.DirEntry) error 
 			return err
 		}
 		if same {
+			_ = os.Chtimes(to, info.ModTime(), info.ModTime()) // may have been cut off before it
 			f.job.AddSkipped(info.Size())
 			f.job.FileDone()
 			return nil
@@ -206,10 +207,22 @@ func (c copiedFile) intact(ctx context.Context, now os.FileInfo, dst string) err
 		return nil
 	}
 	same, err := sameBytes(ctx, c.src, dst)
-	if err == nil && !same {
-		err = ErrMoveSourceChanged
+	if err != nil {
+		return err
 	}
-	return err
+	// Reading takes long, and goes on in the old file when another took its name.
+	after, err := os.Lstat(c.src)
+	if err != nil {
+		return err
+	}
+	if !same || !sameState(now, after) {
+		return ErrMoveSourceChanged
+	}
+	return nil
+}
+
+func sameState(a, b os.FileInfo) bool {
+	return a.Size() == b.Size() && a.ModTime().Equal(b.ModTime()) && changeTime(a).Equal(changeTime(b))
 }
 
 // removeSource deletes what was moved. A file that changed just now, or whose copy

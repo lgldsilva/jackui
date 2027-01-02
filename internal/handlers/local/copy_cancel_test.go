@@ -212,6 +212,10 @@ func TestCopiedFolder_GoesOnFromAnInterruptedCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	copied, _ := os.Stat(filepath.Join(scratch, "kept.mkv"))
+	// The crash came before the copy got its date.
+	if err := os.Chtimes(filepath.Join(scratch, "kept.mkv"), time.Now(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	write(filepath.Join(src, "sub", "fixed.srt"), "new words", day) // same size and date
 	if err := errors.Join(os.RemoveAll(filepath.Join(src, "gone")), os.RemoveAll(filepath.Join(src, "extras"))); err != nil {
 		t.Fatal(err)
@@ -220,8 +224,8 @@ func TestCopiedFolder_GoesOnFromAnInterruptedCopy(t *testing.T) {
 	if err := copyNew(src, dst, stat, nil); err != nil {
 		t.Fatal(err)
 	}
-	if now, err := os.Stat(filepath.Join(dst, "kept.mkv")); err != nil || !os.SameFile(copied, now) {
-		t.Errorf("the finished copy was made again: %v", err)
+	if now, err := os.Stat(filepath.Join(dst, "kept.mkv")); err != nil || !os.SameFile(copied, now) || !now.ModTime().Equal(copied.ModTime()) {
+		t.Errorf("the finished copy was made again, or lost its date: %v", err)
 	}
 	if got, err := os.ReadFile(filepath.Join(dst, "sub", "fixed.srt")); err != nil || string(got) != "new words" {
 		t.Errorf("moved %q, %v", got, err)
@@ -292,14 +296,67 @@ func TestCopyNew_MovesLinkedFiles(t *testing.T) {
 	}
 }
 
-// A canceled comparison stops reading.
+// stepContext calls step each time it is asked whether it is over.
+type stepContext struct {
+	context.Context
+	step func() error
+}
+
+func (c stepContext) Err() error { return c.step() }
+
+// A file replaced while it is being compared is not the one that was compared.
+func TestCopiedFile_SeesAReplacementDuringTheComparison(t *testing.T) {
+	dir := t.TempDir()
+	src, dst, edited := filepath.Join(dir, "src"), filepath.Join(dir, "dst"), filepath.Join(dir, "edited")
+	put(t, src, 3<<20)
+	put(t, dst, 3<<20)
+	was, err := os.Stat(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A permission moves the change time alone: the bytes have to be compared.
+	if err := os.Chmod(src, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	now, err := os.Stat(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changeTime(now).Equal(changeTime(was)) {
+		t.Skip("no change time here")
+	}
+	c := copiedFile{src: src, was: was}
+	if err := c.intact(context.Background(), now, dst); err != nil {
+		t.Errorf("same bytes: %v", err)
+	}
+	if err := errors.Join(os.WriteFile(edited, make([]byte, 3<<20), 0o600), os.Chtimes(edited, was.ModTime(), was.ModTime())); err != nil {
+		t.Fatal(err)
+	}
+	blocks := 0
+	replace := stepContext{context.Background(), func() error {
+		if blocks++; blocks == 2 {
+			return os.Rename(edited, src)
+		}
+		return nil
+	}}
+	if err := c.intact(replace, now, dst); !errors.Is(err, ErrMoveSourceChanged) {
+		t.Errorf("err = %v, want %v", err, ErrMoveSourceChanged)
+	}
+}
+
+// A comparison canceled halfway stops reading there.
 func TestSameBytes_StopsWhenCanceled(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "x")
-	put(t, file, 10)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := sameBytes(ctx, file, file); !errors.Is(err, context.Canceled) {
-		t.Errorf("err = %v, want %v", err, context.Canceled)
+	put(t, file, 5<<20)
+	blocks := 0
+	ctx := stepContext{context.Background(), func() error {
+		if blocks++; blocks >= 2 {
+			return context.Canceled
+		}
+		return nil
+	}}
+	if _, err := sameBytes(ctx, file, file); !errors.Is(err, context.Canceled) || blocks != 2 {
+		t.Errorf("err = %v after %d blocks, want %v after 2", err, blocks, context.Canceled)
 	}
 }
 
