@@ -122,7 +122,6 @@ func whileCopying(t *testing.T, src, dst, slow string, do func()) error {
 	if err := syscall.Mkfifo(slow, 0o600); err != nil {
 		t.Skip("no named pipes here:", err)
 	}
-	old := time.Now().Add(-time.Hour)
 	stat, err := os.Stat(src)
 	if err != nil {
 		t.Fatal(err)
@@ -134,7 +133,6 @@ func whileCopying(t *testing.T, src, dst, slow string, do func()) error {
 		}
 		do()
 		_ = w.Close()
-		_ = os.Chtimes(slow, old, old)
 	}()
 	return copyNew(src, dst, stat, nil)
 }
@@ -175,7 +173,7 @@ func TestCopiedFolder_DeletesOnlyWhatIsAtTheDestination(t *testing.T) {
 	}
 	stat, _ := os.Stat(src)
 	f := copiedFolder{left: map[string]bool{}}
-	if err := f.copy(src, scratch, ".", stat); err != nil {
+	if err := errors.Join(f.copy(src, scratch, ".", stat), f.unchanged(scratch)); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(filepath.Join(scratch, "deleted")); err != nil {
@@ -243,37 +241,135 @@ func TestCopiedFolder_GoesOnFromAnInterruptedCopy(t *testing.T) {
 	}
 }
 
-// A file edited after its copy, with its size and date put back, is not deleted:
-// neither before the folder is at its destination nor after.
-func TestCopiedFolder_SeesAnEditThatKeepsSizeAndDate(t *testing.T) {
+// copiedOnce is a folder of two files, copied and checked but not yet moved.
+func copiedOnce(t *testing.T) (f *copiedFolder, src, dst string) {
+	t.Helper()
 	dir := t.TempDir()
-	src, dst := filepath.Join(dir, "show"), filepath.Join(dir, "to")
-	tags := filepath.Join(src, "1.nfo")
-	put(t, tags, 10)
-	info, err := os.Stat(tags)
+	src, dst = filepath.Join(dir, "show"), filepath.Join(dir, "to")
+	put(t, filepath.Join(src, "1.nfo"), 10)
+	put(t, filepath.Join(src, "2.mkv"), 10)
+	stat, err := os.Stat(src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if changeTime(info).IsZero() {
+	if changeTime(stat).IsZero() {
 		t.Skip("no change time here")
 	}
-	edit := func() {
-		if err := errors.Join(os.WriteFile(tags, []byte("new values"), 0o600), os.Chtimes(tags, info.ModTime(), info.ModTime())); err != nil {
-			t.Error(err)
-		}
+	f = &copiedFolder{left: map[string]bool{}}
+	if err := errors.Join(f.copy(src, dst, ".", stat), f.unchanged(dst)); err != nil {
+		t.Fatal(err)
 	}
-	if err := whileCopying(t, src, dst, filepath.Join(src, "2.mkv"), edit); !errors.Is(err, ErrMoveSourceChanged) {
+	return f, src, dst
+}
+
+// edit writes other content of the same size and puts the date back.
+func edit(t *testing.T, name string) {
+	t.Helper()
+	info, err := os.Stat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.WriteFile(name, []byte("new values"), 0o600), os.Chtimes(name, info.ModTime(), info.ModTime())); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A file edited after its copy, with its size and date put back, is not deleted:
+// neither before the folder is at its destination nor after.
+func TestCopiedFolder_SeesAnEditThatKeepsSizeAndDate(t *testing.T) {
+	f, src, dst := copiedOnce(t)
+	edit(t, filepath.Join(src, "1.nfo"))
+	if err := f.unchanged(dst); !errors.Is(err, ErrMoveSourceChanged) {
 		t.Errorf("err = %v, want %v", err, ErrMoveSourceChanged)
 	}
-	if got, err := os.ReadFile(tags); err != nil || string(got) != "new values" {
-		t.Errorf("the edit is lost: %q, %v", got, err)
+	if err := f.removeSource(dst); err == nil {
+		t.Error("no error, with a file left")
 	}
+	if got := names(t, src); len(got) != 1 || got[0] != "1.nfo" {
+		t.Errorf("left at the source: %v", got)
+	}
+}
 
-	// After the folder is at its destination there is no time to compare: it stays.
-	old := filepath.Join(dir, "old")
-	put(t, old, 10)
-	if err := (copiedFile{src: tags, was: info}).removeSource(old); !errors.Is(err, ErrMoveSourceChanged) || sizeOf(tags) != 10 {
-		t.Errorf("err = %v, want %v and the file kept", err, ErrMoveSourceChanged)
+// Nor is one whose copy was replaced at the destination by another of its size.
+func TestCopiedFolder_SeesACopyReplacedAtTheDestination(t *testing.T) {
+	for _, how := range []string{"edited", "replaced"} {
+		f, src, dst := copiedOnce(t)
+		name := filepath.Join(dst, "1.nfo")
+		if how == "edited" {
+			edit(t, name)
+		} else {
+			put(t, name+".new", 10)
+			if err := errors.Join(os.Chtimes(name+".new", f.files[0].put.ModTime(), f.files[0].put.ModTime()), os.Rename(name+".new", name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := f.removeSource(dst); err == nil {
+			t.Errorf("%s: no error, with a file left", how)
+		}
+		if got := names(t, src); len(got) != 1 || got[0] != "1.nfo" {
+			t.Errorf("%s: left at the source: %v", how, got)
+		}
+	}
+}
+
+// The same on a remote mount, by size and date, which may be rounded.
+func TestIsCopy_OnARemoteMount(t *testing.T) {
+	_, src, dst := copiedOnce(t)
+	a, err := os.Stat(filepath.Join(src, "1.nfo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(dst, "1.nfo")
+	for off, want := range map[time.Duration]bool{0: true, time.Second: true, time.Minute: false, -time.Minute: false} {
+		if err := os.Chtimes(other, a.ModTime().Add(off), a.ModTime().Add(off)); err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.Stat(other)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := isCopy(a, b, true); got != want {
+			t.Errorf("date off by %v: %v, want %v", off, got, want)
+		}
+	}
+}
+
+// Of two links, one went by other hands and the other was edited: that edit is not
+// taken for the trace of a deletion of ours.
+func TestCopiedFolder_KeepsAnEditedLinkWhenTheOtherIsGone(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "show"), filepath.Join(dir, "to")
+	a, b := filepath.Join(src, "a"), filepath.Join(src, "b")
+	put(t, a, 10)
+	if err := os.Link(a, b); err != nil {
+		t.Skip("no links here:", err)
+	}
+	stat, _ := os.Stat(src)
+	if changeTime(stat).IsZero() {
+		t.Skip("no change time here")
+	}
+	f := copiedFolder{left: map[string]bool{}}
+	if err := errors.Join(f.copy(src, dst, ".", stat), f.unchanged(dst), os.Remove(a)); err != nil {
+		t.Fatal(err)
+	}
+	edit(t, b)
+	if err := f.removeSource(dst); err == nil || sizeOf(b) != 10 {
+		t.Errorf("err = %v, size = %d, want the edit kept", err, sizeOf(b))
+	}
+}
+
+// An empty folder that went counts too: canceling after it would split the merge.
+func TestCopy_CancelDoesNotSplitAMergeAfterAnEmptyFolder(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "show"), filepath.Join(dir, "to")
+	if err := errors.Join(os.MkdirAll(filepath.Join(src, "a"), 0o755), os.Mkdir(dst, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	err := cancelDuring(t, src, filepath.Join(src, "b.mkv"), false, func(stat os.FileInfo, job *transfer.Job) error {
+		return canceled(copyDirAndRemoveJob(src, dst, stat, job))
+	})
+	if err != nil || len(names(t, dst)) != 2 {
+		t.Errorf("err = %v, moved %v", err, names(t, dst))
 	}
 }
 

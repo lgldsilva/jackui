@@ -36,10 +36,14 @@ func (c crossCopy) context() context.Context {
 }
 
 func (c crossCopy) removeSource(src string) error {
+	c.begin()
+	return os.Remove(src)
+}
+
+func (c crossCopy) begin() {
 	if c.begun != nil {
 		*c.begun = true
 	}
-	return os.Remove(src)
 }
 
 func newCrossCopy(dst string, job *transfer.Job) (crossCopy, error) {
@@ -230,6 +234,7 @@ func (c crossCopy) dir(src, dst string, stat os.FileInfo) error {
 	}
 	// Preserve the directory's mtime too (see file).
 	_ = os.Chtimes(dst, stat.ModTime(), stat.ModTime())
+	c.begin()
 	return removeEmptied(src)
 }
 

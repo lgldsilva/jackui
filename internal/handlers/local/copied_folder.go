@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // copiedFolder moves a folder to a free place on another filesystem. It is copied
@@ -28,6 +29,7 @@ type copiedFolder struct {
 type copiedFile struct {
 	src, rel string
 	was      os.FileInfo // the source when its copy began
+	put      os.FileInfo // the finished copy
 }
 
 // move reports whether the folder is at dst. With an error too, part of it could
@@ -190,6 +192,9 @@ func (f *copiedFolder) unchanged(dir string) error {
 			return err
 		}
 		f.files[i].was = now
+		if f.files[i].put, err = os.Lstat(filepath.Join(dir, c.rel)); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -229,10 +234,12 @@ func sameState(a, b os.FileInfo) bool {
 func (f *copiedFolder) removeSource(dst string) error {
 	kept := 0
 	var last error
+	remote := isRemoteFS(dst)
 	for i, c := range f.files {
-		if err := c.removeSource(filepath.Join(dst, c.rel)); err != nil {
+		removed, err := c.removeSource(filepath.Join(dst, c.rel), remote)
+		if err != nil {
 			kept, last = kept+1, err
-		} else if linked(c.was) {
+		} else if removed && linked(c.was) {
 			refreshLinks(c.was, f.files[i+1:])
 		}
 	}
@@ -247,22 +254,34 @@ func (f *copiedFolder) removeSource(dst string) error {
 	return nil
 }
 
-func (c copiedFile) removeSource(to string) error {
+// removeSource reports whether it deleted the file, rather than found it gone.
+func (c copiedFile) removeSource(to string, remote bool) (removed bool, err error) {
 	now, err := os.Lstat(c.src)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	there, err := os.Lstat(to)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if !sameState(c.was, now) || there.Size() != c.was.Size() {
-		return ErrMoveSourceChanged
+	if !sameState(c.was, now) || !isCopy(c.put, there, remote) {
+		return false, ErrMoveSourceChanged
 	}
-	return os.Remove(c.src)
+	err = os.Remove(c.src)
+	return err == nil, err
+}
+
+// isCopy: there still is the copy this move made. A remote mount gives a file no
+// lasting identity, and may round its date once it is uploaded.
+func isCopy(put, there os.FileInfo, remote bool) bool {
+	if remote {
+		return there.Mode().IsRegular() == put.Mode().IsRegular() && there.Size() == put.Size() &&
+			there.ModTime().Sub(put.ModTime()).Abs() <= 2*time.Second
+	}
+	return os.SameFile(put, there) && sameState(put, there)
 }
 
 // refreshLinks: deleting one name of a file moves the change time of its others,
