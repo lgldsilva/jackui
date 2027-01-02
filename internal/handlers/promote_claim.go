@@ -133,7 +133,7 @@ func promoteSourceID(info os.FileInfo) string {
 }
 
 func (o *promoteOpts) payload(p *promotePlan, queued bool) string {
-	raw, _ := json.Marshal(promotePayload{SourceID: promoteSourceID(p.srcInfo), DownloadID: p.d.ID, UserID: o.userID, KeepSeeding: o.keepSeeding, Queued: queued, Revealed: o.revealed, Base: o.sharedDir})
+	raw, _ := json.Marshal(promotePayload{SourceID: promoteSourceID(p.srcInfo), DownloadID: p.d.ID, UserID: o.userID, KeepSeeding: o.keepSeeding, Queued: queued, Staged: true, Published: p.published && !queued, Revealed: o.revealed, Base: o.sharedDir})
 	return string(raw)
 }
 
@@ -160,6 +160,10 @@ func (o *promoteOpts) claimDestination(p *promotePlan) (func(), error) {
 	if err == nil {
 		p.dst = dst
 		err = destinationUsable(p)
+	}
+	if err == nil && p.resume {
+		free, errFree := vacant(p.dst)
+		p.published, err = !free, errFree
 	}
 	if err == nil {
 		if err = o.pending.SetPayload(pendingCtx(), p.pid, o.payload(p, false)); err != nil {
@@ -218,7 +222,7 @@ func (o *promoteOpts) settleResumed(p *promotePlan, err error) {
 		o.dropSettled(p.pid, err)
 		return
 	}
-	raw, _ := json.Marshal(promotePayload{SourceID: promoteSourceID(p.srcInfo), DownloadID: p.d.ID, UserID: o.userID, KeepSeeding: o.keepSeeding, Refused: true, Revealed: o.revealed, Base: o.sharedDir})
+	raw, _ := json.Marshal(promotePayload{SourceID: promoteSourceID(p.srcInfo), DownloadID: p.d.ID, UserID: o.userID, KeepSeeding: o.keepSeeding, Refused: true, Staged: true, Published: true, Revealed: o.revealed, Base: o.sharedDir})
 	_ = o.pending.SetPayload(pendingCtx(), p.pid, string(raw))
 }
 
@@ -227,6 +231,6 @@ func (o *promoteOpts) settleResumed(p *promotePlan, err error) {
 func (o *promoteOpts) dropSettled(pid int64, err error) {
 	if err == nil || slices.ContainsFunc([]error{errPromoteDestTaken, errPromoteCanceled, errPromoteStale, errPromoteNotFound, errPromoteNotWhole},
 		func(final error) bool { return errors.Is(err, final) }) {
-		_ = o.pending.Remove(pendingCtx(), pid)
+		o.pending.Forget(pendingCtx(), pid)
 	}
 }

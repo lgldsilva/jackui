@@ -3,6 +3,8 @@ package transfer
 import (
 	"context"
 	"database/sql"
+	"log"
+	"time"
 
 	"github.com/lgldsilva/jackui/internal/dbutil"
 )
@@ -75,6 +77,33 @@ func (s *Store) Remove(ctx context.Context, id int64) error {
 	}
 	_, err := s.db.ExecContext(ctx, `DELETE FROM pending_transfers WHERE id = ?`, id)
 	return err
+}
+
+// forgetWaits separates the tries of Forget after the first.
+var forgetWaits = []time.Duration{time.Second, 10 * time.Second, time.Minute, 10 * time.Minute}
+
+// Forget is Remove for an entry that is settled: left behind, the next start would
+// run a canceled move again. When the database does not answer it goes on trying
+// in the background.
+func (s *Store) Forget(ctx context.Context, id int64) {
+	if err := s.Remove(ctx, id); err != nil {
+		log.Printf("transfer: pending entry #%d not removed yet: %v", id, err)
+		go s.forgetLater(id, forgetWaits)
+	}
+}
+
+func (s *Store) forgetLater(id int64, waits []time.Duration) bool {
+	for _, wait := range waits {
+		time.Sleep(wait)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		err := s.Remove(ctx, id)
+		cancel()
+		if err == nil {
+			return true
+		}
+	}
+	log.Printf("transfer: pending entry #%d could not be removed: the next start takes it up", id)
+	return false
 }
 
 // List returns every pending transfer in insertion order (oldest first).

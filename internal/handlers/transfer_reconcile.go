@@ -52,7 +52,7 @@ func ReconcilePendingTransfers(r TransferResume) {
 			// Unknown kind (older row / not yet supported): drop it so it doesn't
 			// linger forever. The source file stays intact (nothing was deleted).
 			log.Printf("transfer reconcile: dropping unsupported kind %q (#%d)", httpshared.SanitizeForLog(pt.Kind), pt.ID)
-			_ = pending.Remove(pendingCtx(), pt.ID)
+			pending.Forget(pendingCtx(), pt.ID)
 		}
 	}
 }
@@ -117,7 +117,7 @@ func (r TransferResume) permitted(pt transfer.Pending) bool {
 
 // missing reports whether path is known not to exist. An error means the
 // filesystem did not answer: nothing may be concluded from it.
-func missing(path string) (bool, error) {
+var missing = func(path string) (bool, error) {
 	_, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return true, nil
@@ -147,7 +147,7 @@ func settlePromote(pending *transfer.Store, store *downloads.Store, pt transfer.
 		log.Printf("transfer reconcile: pending entry #%d kept for the next start: %v", pt.ID, err)
 		return true
 	}
-	_ = pending.Remove(pendingCtx(), pt.ID)
+	pending.Forget(pendingCtx(), pt.ID)
 	return true
 }
 
@@ -179,6 +179,14 @@ func recordPromote(store *downloads.Store, pt transfer.Pending) error {
 	if err != nil || gone {
 		return err
 	}
+	if placed, err := pl.placed(pt.Src, pt.Dst); err != nil {
+		return err
+	} else if !placed {
+		if _, err := promoteOwner(store, pt); errors.Is(err, errPromoteStale) {
+			return nil
+		}
+		return errPromoteNotPlaced
+	}
 	err = store.SetPromotedPath(pendingCtx(), downloads.Download{ID: pl.DownloadID, UserID: pl.UserID, FilePath: pt.Src}, pt.Dst)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -193,7 +201,7 @@ func recordPromote(store *downloads.Store, pt transfer.Pending) error {
 func (r TransferResume) resumePromote(pt transfer.Pending) {
 	if _, err := promoteOwner(r.Downloads, pt); errors.Is(err, errPromoteStale) {
 		log.Printf("transfer reconcile: pending entry #%d dropped: %v", pt.ID, err)
-		_ = r.Pending.Remove(pendingCtx(), pt.ID)
+		r.Pending.Forget(pendingCtx(), pt.ID)
 		return
 	}
 	free, err := vacant(pt.Dst)
@@ -201,8 +209,15 @@ func (r TransferResume) resumePromote(pt transfer.Pending) {
 		log.Printf("transfer reconcile: pending entry #%d kept for the next start: %v", pt.ID, err)
 		return
 	}
+	owns := false
+	if !free {
+		if owns, err = decodePromote(pt).ownsDestination(pt.Src, pt.Dst); err != nil {
+			log.Printf("transfer reconcile: pending entry #%d kept for the next start: %v", pt.ID, err)
+			return
+		}
+	}
 	if r.permitted(pt) {
-		r.reconcilePromote(pt, !free && !decodePromote(pt).Queued)
+		r.reconcilePromote(pt, owns)
 	}
 }
 
@@ -238,6 +253,12 @@ func (r TransferResume) reconcilePromote(pt transfer.Pending, resume bool) {
 	if err != nil {
 		log.Printf("transfer reconcile: pending entry #%d kept for the next start: %v", pt.ID, err)
 		return
+	}
+	if resume && dst != pt.Dst {
+		if resume, err = pl.ownsDestination(pt.Src, dst); err != nil {
+			log.Printf("transfer reconcile: pending entry #%d kept for the next start: %v", pt.ID, err)
+			return
+		}
 	}
 	// Guarantees the destination directory (in the normal flow ensureTargetDir
 	// handles this in the preparation phase; here we re-submit the copy directly).

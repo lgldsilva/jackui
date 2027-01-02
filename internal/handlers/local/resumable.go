@@ -2,6 +2,7 @@ package local
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -58,11 +59,11 @@ func compatible(src, dst string, dir bool) (ok, present bool, err error) {
 	if !di.Mode().IsRegular() || di.Size() != si.Size() {
 		return false, true, nil
 	}
-	ok, err = sameBytes(src, dst)
+	ok, err = sameBytes(context.Background(), src, dst)
 	return ok, true, err
 }
 
-func sameBytes(a, b string) (bool, error) {
+func sameBytes(ctx context.Context, a, b string) (bool, error) {
 	// #nosec G304 -- both paths come from a validated promote plan
 	fa, err := os.Open(a)
 	if err != nil {
@@ -77,6 +78,9 @@ func sameBytes(a, b string) (bool, error) {
 	defer func() { _ = fb.Close() }()
 	bufA, bufB := make([]byte, 1<<20), make([]byte, 1<<20)
 	for {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
 		na, errA := io.ReadFull(fa, bufA)
 		nb, errB := io.ReadFull(fb, bufB)
 		if err := readFailure(errA, errB); err != nil {

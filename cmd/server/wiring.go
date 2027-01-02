@@ -550,13 +550,11 @@ func dirWritable(path string) bool {
 	if path == "" {
 		return false
 	}
-	probe := filepath.Join(path, ".jackui-wtest")
-	// #nosec G304 -- path validated by Browser.ResolvePath (guards traversal/symlink) or derived from internal hash/config
-	f, err := os.OpenFile(probe, os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := os.CreateTemp(path, ".jackui-wtest-*") // a name no file there has
 	if err != nil {
 		return false
 	}
 	_ = f.Close()
-	_ = os.Remove(probe)
+	_ = os.Remove(f.Name())
 	return true
 }

@@ -1,11 +1,40 @@
 package local
 
 import (
+	"io"
 	"os"
 	"path/filepath"
-	"syscall"
 	"testing"
 )
+
+// whileReading runs do once the copy of name has begun, before its first byte.
+func whileReading(t *testing.T, name string, do func() error) {
+	t.Helper()
+	old := openSource
+	t.Cleanup(func() { openSource = old })
+	openSource = func(opened string) (io.ReadCloser, error) {
+		file, err := old(opened)
+		if err != nil || opened != name {
+			return file, err
+		}
+		return &interrupted{ReadCloser: file, do: do}, nil
+	}
+}
+
+type interrupted struct {
+	io.ReadCloser
+	do func() error
+}
+
+func (r *interrupted) Read(p []byte) (int, error) {
+	if do := r.do; do != nil {
+		r.do = nil
+		if err := do(); err != nil {
+			return 0, err
+		}
+	}
+	return r.ReadCloser.Read(p)
+}
 
 // A download may finish inside a folder while it is copied to another disk: it
 // was not copied, so it must not go away with the folder.
@@ -15,29 +44,16 @@ func TestCrossCopyKeepsWhatArrivedMeanwhile(t *testing.T) {
 	if err := os.MkdirAll(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// The copy waits on this pipe, so the late file always arrives midway.
-	pipe, late := filepath.Join(sub, "e01"), filepath.Join(sub, "e02")
-	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
-		t.Skip("no named pipes here:", err)
+	first, late := filepath.Join(sub, "e01"), filepath.Join(sub, "e02")
+	if err := os.WriteFile(first, []byte("first"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	wrote := make(chan error, 1)
-	go func() {
-		w, err := os.OpenFile(pipe, os.O_WRONLY, 0)
-		if err == nil {
-			err = os.WriteFile(late, []byte("late"), 0o600)
-			_, _ = w.WriteString("first")
-			_ = w.Close()
-		}
-		wrote <- err
-	}()
+	whileReading(t, first, func() error { return os.WriteFile(late, []byte("late"), 0o600) })
 	info, err := os.Stat(src)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := copyDirAndRemove(src, dst, info); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-wrote; err != nil {
 		t.Fatal(err)
 	}
 	if got, err := os.ReadFile(filepath.Join(dst, "s01", "e01")); err != nil || string(got) != "first" {
@@ -46,7 +62,7 @@ func TestCrossCopyKeepsWhatArrivedMeanwhile(t *testing.T) {
 	if got, err := os.ReadFile(late); err != nil || string(got) != "late" {
 		t.Errorf("late file = %q, %v", got, err)
 	}
-	if _, err := os.Lstat(pipe); !os.IsNotExist(err) {
+	if _, err := os.Lstat(first); !os.IsNotExist(err) {
 		t.Errorf("the moved file stayed behind: %v", err)
 	}
 }

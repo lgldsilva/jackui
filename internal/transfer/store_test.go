@@ -3,6 +3,7 @@ package transfer
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/lgldsilva/jackui/internal/dbtest"
 )
@@ -64,4 +65,34 @@ func TestStoreRemoveZero(t *testing.T) {
 	if l, _ := s.List(context.Background()); len(l) != 1 {
 		t.Fatalf("Remove(0) should not delete anything, got %d", len(l))
 	}
+}
+
+func TestForget_TriesAgainWhenTheDatabaseDoesNotAnswer(t *testing.T) {
+	db := dbtest.NewDB(t)
+	s, err := OpenStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := s.Add(t.Context(), Pending{Kind: "promote", Src: "/a", Dst: "/b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := forgetWaits
+	forgetWaits = []time.Duration{time.Millisecond}
+	defer func() { forgetWaits = before }()
+
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	s.Forget(gone, id) // the first try fails
+	for range 200 {
+		if list, err := s.List(t.Context()); err == nil && len(list) == 0 {
+			_ = db.Close()
+			if s.forgetLater(id, []time.Duration{0}) {
+				t.Error("said it removed an entry without a database")
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Error("the entry stayed")
 }

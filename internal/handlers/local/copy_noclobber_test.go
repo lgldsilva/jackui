@@ -57,8 +57,8 @@ func TestFolderCopyNeverReplacesAFileThatAppeared(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			src, dst := t.TempDir(), filepath.Join(t.TempDir(), "show")
 			first, second := filepath.Join(src, "a.mkv"), filepath.Join(src, "b.mkv")
-			if err := syscall.Mkfifo(first, 0o600); err != nil {
-				t.Skipf("no named pipes here: %v", err)
+			if err := os.WriteFile(first, []byte("first"), 0o600); err != nil {
+				t.Fatal(err)
 			}
 			if err := os.WriteFile(second, []byte("mine!"), 0o600); err != nil {
 				t.Fatal(err)
@@ -67,21 +67,9 @@ func TestFolderCopyNeverReplacesAFileThatAppeared(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			wrote := make(chan error, 1)
-			go func() {
-				pipe, err := os.OpenFile(first, os.O_WRONLY, 0) // the copy of a.mkv is running
-				if err == nil {
-					err = os.WriteFile(filepath.Join(dst, "b.mkv"), []byte(arrived), 0o600)
-					_, werr := pipe.WriteString("first")
-					err = errors.Join(err, werr, pipe.Close())
-				}
-				wrote <- err
-			}()
+			whileReading(t, first, func() error { return os.WriteFile(filepath.Join(dst, "b.mkv"), []byte(arrived), 0o600) })
 			if err := copyDirAndRemove(src, dst, info); !errors.Is(err, os.ErrExist) {
 				t.Fatalf("err = %v, want already exists", err)
-			}
-			if err := <-wrote; err != nil {
-				t.Fatal(err)
 			}
 			if got, err := os.ReadFile(filepath.Join(dst, "b.mkv")); err != nil || string(got) != arrived {
 				t.Errorf("destination = %q, %v", got, err)
@@ -93,10 +81,12 @@ func TestFolderCopyNeverReplacesAFileThatAppeared(t *testing.T) {
 	}
 }
 
-// A resumed folder move still replaces the truncated copy it left behind.
-func TestFolderCopyReplacesItsOwnLeftover(t *testing.T) {
+// A resumed move never replaces what differs at the destination: a copy gets its
+// name there only once it is whole, so that is no leftover.
+func TestFolderCopyRefusesWhatDiffers(t *testing.T) {
 	src, dst := t.TempDir(), t.TempDir()
-	for path, body := range map[string]string{filepath.Join(src, "a.mkv"): "whole", filepath.Join(dst, "a.mkv"): "wh"} {
+	bodies := map[string]string{filepath.Join(src, "a.mkv"): "whole", filepath.Join(dst, "a.mkv"): "wh"}
+	for path, body := range bodies {
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -105,10 +95,12 @@ func TestFolderCopyReplacesItsOwnLeftover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := copyDirAndRemove(src, dst, info); err != nil {
-		t.Fatal(err)
+	if err := copyDirAndRemove(src, dst, info); !errors.Is(err, ErrMoveDestTaken) {
+		t.Errorf("err = %v, want %v", err, ErrMoveDestTaken)
 	}
-	if got, err := os.ReadFile(filepath.Join(dst, "a.mkv")); err != nil || string(got) != "whole" {
-		t.Errorf("destination = %q, %v", got, err)
+	for path, body := range bodies {
+		if got, err := os.ReadFile(path); err != nil || string(got) != body {
+			t.Errorf("%s = %q, %v", path, got, err)
+		}
 	}
 }

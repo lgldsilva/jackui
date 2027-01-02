@@ -1,6 +1,7 @@
 package local
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -361,18 +362,23 @@ var movingSources sync.Map
 // ErrMoveSourceChanged means the path no longer identifies the planned file.
 var ErrMoveSourceChanged = errors.New("move source changed")
 
+// ErrMoveChangedMeanwhile: the source, or its finished copy, changed while the move
+// ran. The source stays; what was moved before it is at the destination.
+var ErrMoveChangedMeanwhile = errors.New("file changed while it was being moved")
+
 // ErrMoveDestTaken: something is at the destination; nothing was moved.
 var ErrMoveDestTaken = errors.New("destination already exists")
 
-// ErrMoveCanceled: the job was canceled before anything was moved by this call.
+// ErrMoveCanceled: the job was canceled and this call left nothing moved, or, when it
+// was finishing an earlier run, stopped before the rest of it.
 var ErrMoveCanceled = errors.New("move canceled")
 
 // MovePathJob is movePath with transfer-progress reporting. files/bytes are the
 // item's precomputed totals, reported in one shot for the instant same-fs rename;
 // the cross-device copy fallback meters itself, so those counts are ignored there.
-// What is at dst when it starts is taken for an earlier run of the same move and
-// may be replaced, so the caller proves it first (Resumable); with nothing there
-// it is MoveNewPathJob.
+// What is at dst when it starts is taken for an earlier run of the same move, which
+// the caller proves first (Resumable); what differs by then is refused. With
+// nothing there it is MoveNewPathJob.
 func MovePathJob(src, dst string, stat os.FileInfo, job *transfer.Job, files int, bytes int64) error {
 	if absent(dst) == nil {
 		return MoveNewPathJob(src, dst, stat, job, files, bytes)
@@ -382,15 +388,16 @@ func MovePathJob(src, dst string, stat os.FileInfo, job *transfer.Job, files int
 		return err
 	}
 	defer release()
+	dropFirstName(src, dst)
 	if err := os.Rename(src, dst); err == nil {
 		reportInstantMove(job, files, bytes)
 		return nil
 	}
 	// If rename fails (e.g. cross-device link), copy and delete (metered).
 	if stat.IsDir() {
-		return copyDirAndRemoveJob(src, dst, stat, job)
+		return canceled(copyDirAndRemoveJob(src, dst, stat, job))
 	}
-	return copyFileAndRemoveJob(src, dst, stat, job)
+	return canceled(copyFileAndRemoveJob(src, dst, stat, job))
 }
 
 // MoveNewPathJob is MovePathJob for a move that never started: whatever is at dst,
@@ -413,15 +420,48 @@ func MoveNewPathJob(src, dst string, stat os.FileInfo, job *transfer.Job, files 
 }
 
 // copyNew copies to a destination that must be free, and removes the source.
+// Until the copy is complete the source is whole: whatever stops a canceled move,
+// it is one that moved nothing.
 func copyNew(src, dst string, stat os.FileInfo, job *transfer.Job) error {
-	c := crossCopy{job: job}
-	if !stat.IsDir() {
-		return taken(c.file(src, dst, stat))
+	remote, err := onRemote(filepath.Dir(dst))
+	var was os.FileInfo
+	if err == nil {
+		was, err = os.Stat(src)
 	}
-	if err := os.Mkdir(dst, stat.Mode()); err != nil {
+	if err != nil && job.Canceled() {
+		return ErrMoveCanceled
+	}
+	if err != nil {
+		return err
+	}
+	c := crossCopy{job: job, remote: remote}
+	if stat.IsDir() {
+		folder := copiedFolder{crossCopy: c}
+		var moved bool
+		if moved, err = folder.move(src, dst, stat); moved {
+			return err
+		}
+	} else {
+		err = c.copyFirst(src, dst, stat)
+	}
+	if err != nil && job.Canceled() {
+		return ErrMoveCanceled
+	}
+	if err != nil {
 		return taken(err)
 	}
-	return c.dir(src, dst, stat)
+	put, err := os.Lstat(dst)
+	if err != nil {
+		return err
+	}
+	return c.removeSource(src, dst, was, put)
+}
+
+func canceled(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return ErrMoveCanceled
+	}
+	return err
 }
 
 func taken(err error) error {
