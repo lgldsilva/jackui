@@ -422,14 +422,17 @@ func copyNew(src, dst string, stat os.FileInfo, job *transfer.Job) error {
 	var err error
 	if stat.IsDir() {
 		folder := copiedFolder{crossCopy: c}
-		err = folder.move(src, dst, stat)
+		var moved bool
+		if moved, err = folder.move(src, dst, stat); moved {
+			return err
+		}
 	} else {
 		err = c.copyFile(src, dst, stat)
 	}
 	if err != nil && job.Canceled() {
 		return ErrMoveCanceled
 	}
-	if err != nil || stat.IsDir() {
+	if err != nil {
 		return taken(err)
 	}
 	return os.Remove(src)

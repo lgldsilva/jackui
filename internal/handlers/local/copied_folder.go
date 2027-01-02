@@ -2,6 +2,7 @@ package local
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"log"
 	"os"
@@ -16,6 +17,9 @@ type copiedFolder struct {
 	crossCopy
 	files []copiedFile
 	dirs  []string // of the source, innermost first
+	// left is what an interrupted run had copied, until this one takes it over.
+	// Anything else found in the scratch copy was made by this run.
+	left map[string]bool
 }
 
 type copiedFile struct {
@@ -23,44 +27,86 @@ type copiedFile struct {
 	was      os.FileInfo // the source when its copy began
 }
 
-func (f *copiedFolder) move(src, dst string, stat os.FileInfo) error {
+// move reports whether the folder is at dst. With an error too, part of it could
+// not be deleted at the source.
+func (f *copiedFolder) move(src, dst string, stat os.FileInfo) (moved bool, err error) {
 	if err := absent(dst); err != nil {
-		return err
+		return false, err
 	}
 	scratch := scratchPath(src, dst)
 	if _, busy := scratchInUse.LoadOrStore(scratch, struct{}{}); busy {
-		return errors.New("source is already moving")
+		return false, errors.New("source is already moving")
 	}
 	defer scratchInUse.Delete(scratch)
-	err := f.copy(src, scratch, ".", stat)
-	if err == nil {
-		err = f.unchanged()
-	}
-	if err == nil {
-		err = f.job.Context().Err() // the last moment to cancel
-	}
-	if err == nil {
-		err = renameNew(scratch, dst)
-	}
-	if err != nil {
+	if err := f.publish(src, scratch, dst, stat); err != nil {
 		if gone := os.RemoveAll(scratch); gone != nil {
 			log.Printf("local: unfinished copy not deleted: %v", gone)
 		}
-		return err
+		return false, err
 	}
-	f.removeSource(dst)
-	return nil
+	return true, f.removeSource(dst)
 }
 
-// copy makes dir, a folder of the scratch copy, of src. What an interrupted run
-// already copied there is kept.
-func (f *copiedFolder) copy(src, dir, rel string, stat os.FileInfo) error {
-	if there, err := os.Lstat(dir); err == nil && !there.IsDir() {
-		if err := os.Remove(dir); err != nil {
+func (f *copiedFolder) publish(src, scratch, dst string, stat os.FileInfo) error {
+	if err := f.findLeft(scratch); err != nil {
+		return err
+	}
+	if err := f.copy(src, scratch, ".", stat); err != nil {
+		return err
+	}
+	for path := range f.left { // no longer at the source
+		if err := os.RemoveAll(path); err != nil {
 			return err
 		}
 	}
-	if err := os.Mkdir(dir, stat.Mode()|0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := f.unchanged(); err != nil {
+		return err
+	}
+	if err := f.job.Context().Err(); err != nil { // the last moment to cancel
+		return err
+	}
+	return renameNew(scratch, dst)
+}
+
+func (f *copiedFolder) findLeft(scratch string) error {
+	f.left = map[string]bool{}
+	err := filepath.WalkDir(scratch, func(path string, _ fs.DirEntry, err error) error {
+		if err == nil {
+			f.left[path] = true
+		}
+		return err
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// takeOver makes way for a copy at path: it is free, or holds what the
+// interrupted run left there, which is now this run's. Two names of the source
+// that are one at the destination (upper and lower case) are refused.
+func (f *copiedFolder) takeOver(path string) (there os.FileInfo, err error) {
+	there, err = os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err == nil && !f.left[path] {
+		err = fmt.Errorf("%w: two items of the folder have the same name there", ErrMoveDestTaken)
+	}
+	delete(f.left, path)
+	return there, err
+}
+
+// copy makes dir, a folder of the scratch copy, of src.
+func (f *copiedFolder) copy(src, dir, rel string, stat os.FileInfo) error {
+	there, err := f.takeOver(dir)
+	if err == nil && there != nil && !there.IsDir() {
+		err, there = os.Remove(dir), nil
+	}
+	if err == nil && there == nil {
+		err = os.Mkdir(dir, stat.Mode()|0o700)
+	}
+	if err != nil {
 		return err
 	}
 	entries, err := os.ReadDir(src)
@@ -94,53 +140,79 @@ func (f *copiedFolder) copyEntry(src, dir, rel string, entry os.DirEntry) error 
 		return f.copy(from, to, rel, info)
 	}
 	f.files = append(f.files, copiedFile{src: from, rel: rel, was: info})
-	if there, err := os.Lstat(to); err == nil {
-		if sameFile(there, info) {
+	there, err := f.takeOver(to)
+	if err != nil {
+		return err
+	}
+	if there == nil {
+		return f.copyTo(from, to, info, placeFile)
+	}
+	if there.Mode().IsRegular() && info.Mode().IsRegular() && there.Size() == info.Size() {
+		same, err := sameBytes(from, to)
+		if err != nil {
+			return err
+		}
+		if same {
 			f.job.AddSkipped(info.Size())
 			f.job.FileDone()
 			return nil
 		}
-		if err := os.RemoveAll(to); err != nil {
-			return err
-		}
+	}
+	if err := os.RemoveAll(to); err != nil {
+		return err
 	}
 	return f.copyTo(from, to, info, placeFile)
-}
-
-// sameFile goes by size and date, which a copy keeps: remote mounts have no
-// lasting identity for a file.
-func sameFile(a, b os.FileInfo) bool {
-	return a.Mode().IsRegular() && b.Mode().IsRegular() && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }
 
 // unchanged: nothing copied was written to, or moved away, since its copy began.
 func (f *copiedFolder) unchanged() error {
 	for _, c := range f.files {
-		if now, err := os.Lstat(c.src); err != nil || now.Size() != c.was.Size() || !now.ModTime().Equal(c.was.ModTime()) {
+		if now, err := os.Lstat(c.src); err != nil || c.changed(now) {
 			return ErrMoveSourceChanged
 		}
 	}
 	return nil
 }
 
+func (c copiedFile) changed(now os.FileInfo) bool {
+	return now.Size() != c.was.Size() || !now.ModTime().Equal(c.was.ModTime())
+}
+
 // removeSource deletes what was moved. A file that changed just now, or whose copy
-// is no longer at the destination, stays, and so does its folder.
-func (f *copiedFolder) removeSource(dst string) {
+// cannot be seen at the destination, stays and is an error.
+func (f *copiedFolder) removeSource(dst string) error {
 	kept := 0
+	var last error
 	for _, c := range f.files {
-		now, err := os.Lstat(c.src)
-		there, gone := os.Lstat(filepath.Join(dst, c.rel))
-		if err != nil || gone != nil || now.Size() != c.was.Size() || !now.ModTime().Equal(c.was.ModTime()) ||
-			there.Size() != c.was.Size() || os.Remove(c.src) != nil {
-			kept++
-		}
-	}
-	for _, dir := range f.dirs {
-		if err := removeDir(dir); err != nil && kept == 0 {
-			log.Printf("local: folder kept after its move: %v", err)
+		if err := c.removeSource(filepath.Join(dst, c.rel)); err != nil {
+			kept, last = kept+1, err
 		}
 	}
 	if kept > 0 {
-		log.Printf("local: moved, but %d file(s) stayed at the source: changed meanwhile, or not deletable", kept)
+		return fmt.Errorf("the folder was copied, but %d file(s) stayed at the source: %v", kept, last)
 	}
+	for _, dir := range f.dirs {
+		if err := removeEmptied(dir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c copiedFile) removeSource(to string) error {
+	now, err := os.Lstat(c.src)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	there, err := os.Lstat(to)
+	if err != nil {
+		return err
+	}
+	if c.changed(now) || there.Size() != c.was.Size() {
+		return ErrMoveSourceChanged
+	}
+	return os.Remove(c.src)
 }

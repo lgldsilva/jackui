@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -19,16 +20,27 @@ func canceledAt(t *testing.T, src, dst, slow string) error {
 	}
 	tr := transfer.New(1)
 	job := tr.Start("x", "local-move", 1, 0)
+	before := make(chan struct{})
 	go func() {
+		defer close(before)
 		w, err := os.OpenFile(slow, os.O_WRONLY, 0)
 		if err != nil {
 			return
 		}
+		defer func() { _ = w.Close() }()
+		was := job.Snapshot().BytesDone
 		_, _ = w.WriteString("first")
+		for i := 0; job.Snapshot().BytesDone < was+5 && i < 500; i++ {
+			time.Sleep(time.Millisecond)
+		}
 		tr.Cancel(job.ID(), 0, true)
-		_, _ = w.WriteString("rest")
-		_ = w.Close()
+		// Nobody reads on: this ends in a broken pipe, not in the whole file.
+		n, err := w.Write(make([]byte, 4<<20))
+		if err == nil {
+			t.Errorf("read on after the cancel: %d bytes", n)
+		}
 	}()
+	defer func() { <-before }()
 	stat, err := os.Stat(src)
 	if err != nil {
 		t.Fatal(err)
@@ -156,7 +168,7 @@ func TestCopiedFolder_DeletesOnlyWhatIsAtTheDestination(t *testing.T) {
 		put(t, filepath.Join(src, name), 10)
 	}
 	stat, _ := os.Stat(src)
-	f := copiedFolder{}
+	f := copiedFolder{left: map[string]bool{}}
 	if err := f.copy(src, scratch, ".", stat); err != nil {
 		t.Fatal(err)
 	}
@@ -167,36 +179,98 @@ func TestCopiedFolder_DeletesOnlyWhatIsAtTheDestination(t *testing.T) {
 	if err := f.unchanged(); !errors.Is(err, ErrMoveSourceChanged) {
 		t.Errorf("unchanged = %v, want %v", err, ErrMoveSourceChanged)
 	}
-	f.removeSource(scratch)
+	if err := f.removeSource(scratch); err == nil || !strings.Contains(err.Error(), "2 file(s)") {
+		t.Errorf("err = %v, want 2 files left", err)
+	}
 	if got := names(t, src); len(got) != 2 || got[0] != "changed" || got[1] != "deleted" {
 		t.Errorf("left at the source: %v", got)
 	}
 }
 
-// After a crash the next try goes on from the copies already made.
+// After a crash the next try goes on from the copies already made, as long as the
+// bytes are still those of the source, and drops what left the source meanwhile.
 func TestCopiedFolder_GoesOnFromAnInterruptedCopy(t *testing.T) {
 	dir := t.TempDir()
 	src, dst := filepath.Join(dir, "show"), filepath.Join(dir, "to")
-	put(t, filepath.Join(src, "1.mkv"), 10)
-	put(t, filepath.Join(src, "sub", "2.mkv"), 20)
+	write := func(name, text string, at time.Time) {
+		t.Helper()
+		put(t, name, 0)
+		if err := errors.Join(os.WriteFile(name, []byte(text), 0o600), os.Chtimes(name, at, at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	day := time.Now().Add(-24 * time.Hour)
+	write(filepath.Join(src, "kept.mkv"), "0123456789", day)
+	write(filepath.Join(src, "sub", "fixed.srt"), "old words", day)
+	write(filepath.Join(src, "gone", "x"), "x", day)
 	stat, _ := os.Stat(src)
 	scratch := scratchPath(src, dst)
-	cut := copiedFolder{}
+	cut := copiedFolder{left: map[string]bool{}}
 	if err := cut.copy(src, scratch, ".", stat); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Truncate(filepath.Join(scratch, "sub", "2.mkv"), 3); err != nil {
+	copied, _ := os.Stat(filepath.Join(scratch, "kept.mkv"))
+	write(filepath.Join(src, "sub", "fixed.srt"), "new words", day) // same size and date
+	if err := os.RemoveAll(filepath.Join(src, "gone")); err != nil {
 		t.Fatal(err)
 	}
-	job := transfer.New(1).Start("x", "local-move", 2, 30)
-	if err := copyNew(src, dst, stat, job); err != nil {
+	if err := copyNew(src, dst, stat, nil); err != nil {
 		t.Fatal(err)
 	}
-	if a, b := sizeOf(filepath.Join(dst, "1.mkv")), sizeOf(filepath.Join(dst, "sub", "2.mkv")); a != 10 || b != 20 {
-		t.Errorf("moved sizes = %d, %d", a, b)
+	if now, err := os.Stat(filepath.Join(dst, "kept.mkv")); err != nil || !os.SameFile(copied, now) {
+		t.Errorf("the finished copy was made again: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dst, "sub", "fixed.srt")); err != nil || string(got) != "new words" {
+		t.Errorf("moved %q, %v", got, err)
+	}
+	if got := names(t, dst); len(got) != 2 {
+		t.Errorf("at the destination: %v", got)
 	}
 	if got := names(t, dir); len(got) != 1 {
 		t.Errorf("left behind: %v", got)
+	}
+}
+
+// Two names that are one at the destination, as on a disk that ignores case:
+// neither is taken for the copy of the other.
+func TestCopiedFolder_RefusesTwoItemsWithOneName(t *testing.T) {
+	dir := t.TempDir()
+	for _, kind := range []string{"file", "folder"} {
+		src, to := filepath.Join(dir, kind), filepath.Join(dir, kind+"-to")
+		put(t, filepath.Join(src, "x"), 10)
+		if kind == "folder" {
+			put(t, filepath.Join(src, "d", "x"), 10)
+		}
+		stat, _ := os.Stat(src)
+		f := copiedFolder{left: map[string]bool{}}
+		if err := f.copy(src, to, ".", stat); err != nil {
+			t.Fatal(err)
+		}
+		entries, _ := os.ReadDir(src)
+		if err := f.copyEntry(src, to, ".", entries[0]); !errors.Is(err, ErrMoveDestTaken) {
+			t.Errorf("%s: err = %v, want %v", kind, err, ErrMoveDestTaken)
+		}
+	}
+}
+
+// A source that cannot be deleted is not reported as moved.
+func TestCopyNew_SaysWhenTheSourceStays(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root deletes anything")
+	}
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "show"), filepath.Join(dir, "to")
+	put(t, filepath.Join(src, "1.mkv"), 10)
+	if err := os.Chmod(src, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(src, 0o700); _ = os.Chmod(dst, 0o700) }()
+	stat, _ := os.Stat(src)
+	if err := copyNew(src, dst, stat, nil); err == nil || errors.Is(err, ErrMoveCanceled) {
+		t.Errorf("err = %v, want one that tells the source stayed", err)
+	}
+	if a, b := sizeOf(filepath.Join(src, "1.mkv")), sizeOf(filepath.Join(dst, "1.mkv")); a != 10 || b != 10 {
+		t.Errorf("sizes = %d, %d", a, b)
 	}
 }
 
