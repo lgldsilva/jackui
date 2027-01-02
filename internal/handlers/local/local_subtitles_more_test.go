@@ -510,7 +510,7 @@ func TestComputePromoteDst_WithAIClient(t *testing.T) {
 			"choices": []map[string]any{
 				{"message": map[string]any{
 					"role":    "assistant",
-					"content": `{"title":"Test Movie","year":2023,"kind":"movie"}`,
+					"content": `{"title":"Nome da IA","year":2023,"kind":"movie"}`,
 				}},
 			},
 		})
@@ -536,7 +536,7 @@ func TestComputePromoteDst_WithAIClient(t *testing.T) {
 		aiClient: aiClient,
 		base:     "/base",
 	}, "Test.Movie.2023.mp4", "", "/base/filmes")
-	if !strings.Contains(dst, "Test Movie") || !strings.HasPrefix(dst, dir) {
+	if !strings.Contains(dst, "Nome da IA") || !strings.HasPrefix(dst, dir) {
 		t.Errorf("dst = %q, dir = %q: not the name the AI gave", dst, dir)
 	}
 }

@@ -17,8 +17,7 @@ import (
 // fakeAI answers every request with one reply, or only with a status.
 type fakeAI struct {
 	*httptest.Server
-	calls   atomic.Int32
-	halfway bool // slowAI: after the headers
+	calls atomic.Int32
 }
 
 func newFakeAI(t *testing.T, status int, reply string) *fakeAI {
@@ -165,14 +164,14 @@ func TestTitlesPaceTheOwnProvider(t *testing.T) {
 	}
 }
 
-// slowAI answers only after the caller is gone.
-func slowAI(t *testing.T) *fakeAI {
+// slowAI never finishes its answer; halfway, it stops after the headers.
+func slowAI(t *testing.T, halfway bool) *fakeAI {
 	t.Helper()
 	f := &fakeAI{}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.calls.Add(1)
 		_, _ = io.Copy(io.Discard, r.Body) // or the server does not see the caller leave
-		if f.halfway {
+		if halfway {
 			_, _ = io.WriteString(w, "{")
 			_ = http.NewResponseController(w).Flush()
 		}
@@ -185,7 +184,11 @@ func slowAI(t *testing.T) *fakeAI {
 // A slow provider, or a long queue for it, leaves the chain time to answer.
 func TestTitlesSlowProviderLeavesTimeForTheChain(t *testing.T) {
 	for name, queue := range map[string]time.Duration{"slow": 0, "queue": 400 * time.Millisecond} {
-		slow, chain := slowAI(t), newFakeAI(t, 200, `{"title":"Duna"}`)
+		asked := int32(1)
+		if queue > 0 {
+			asked = 0 // its turn would come after its share of the time
+		}
+		slow, chain := slowAI(t, false), newFakeAI(t, 200, `{"title":"Duna"}`)
 		c := titlesOf(slow, chain)
 		c.own.limiter = newProviderLimiter(map[string]int{chatProvider: 6000})
 		c.own.limiter.nextFree[chatProvider] = time.Now().Add(queue)
@@ -194,6 +197,9 @@ func TestTitlesSlowProviderLeavesTimeForTheChain(t *testing.T) {
 		cancel()
 		if err != nil || r.Title != "Duna" || slot != "chain" {
 			t.Errorf("%s: %+v from %q, %v", name, r, slot, err)
+		}
+		if n := slow.calls.Load(); n != asked {
+			t.Errorf("%s: the slow one was asked %d times, want %d", name, n, asked)
 		}
 	}
 }
@@ -214,8 +220,7 @@ func TestTitlesBlameForRunningOutOfTime(t *testing.T) {
 		{name: "the caller left", fair: time.Millisecond, cancel: true},
 	} {
 		fairTitleTime = tc.fair
-		ai := slowAI(t)
-		ai.halfway = tc.halfway
+		ai := slowAI(t, tc.halfway)
 		c := titlesOf(ai, ai)
 		c.own = nil // one model of the chain
 		for range breakerFailureThreshold {
@@ -245,5 +250,21 @@ func TestTitlesAlreadyQueuedStopWhenTheProviderIsSetAside(t *testing.T) {
 	wg.Wait()
 	if n := busy.calls.Load(); n != 1 {
 		t.Fatalf("asked %d times", n)
+	}
+}
+
+// With every model of the chain turned off, a ranking saved before that does not
+// bring them back: the file names would go to a provider the operator gave up.
+func TestTitlesSavedRankingKeepsTheChainOff(t *testing.T) {
+	own, off := newFakeAI(t, http.StatusInternalServerError, ""), newFakeAI(t, 200, `{"title":"Duna"}`)
+	c := NewTitles(config.AIConfig{
+		Enabled:   true,
+		Providers: map[string]config.AIProvider{"ollama": {BaseURL: off.URL}},
+		Chain:     []config.AIChainSlot{{ID: "chain", Provider: "ollama", Model: "m", Disabled: true}},
+	}, config.ChatAIConfig{BaseURL: own.URL, Model: "glm"})
+	c.AdoptBenchmark([]SlotScore{{SlotID: "chain", Provider: "ollama", Model: "m", Samples: 3}})
+	_, _, _ = c.IdentifyTitle(context.Background(), "x")
+	if own.calls.Load() != 1 || off.calls.Load() != 0 {
+		t.Fatalf("own asked %d times, the one turned off %d", own.calls.Load(), off.calls.Load())
 	}
 }
