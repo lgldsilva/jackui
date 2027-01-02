@@ -1,6 +1,7 @@
 package local
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -176,7 +177,7 @@ func TestCopiedFolder_DeletesOnlyWhatIsAtTheDestination(t *testing.T) {
 		t.Fatal(err)
 	}
 	put(t, filepath.Join(src, "changed"), 20)
-	if err := f.unchanged(); !errors.Is(err, ErrMoveSourceChanged) {
+	if err := f.unchanged(scratch); !errors.Is(err, ErrMoveSourceChanged) {
 		t.Errorf("unchanged = %v, want %v", err, ErrMoveSourceChanged)
 	}
 	if err := f.removeSource(scratch); err == nil || !strings.Contains(err.Error(), "2 file(s)") {
@@ -203,6 +204,7 @@ func TestCopiedFolder_GoesOnFromAnInterruptedCopy(t *testing.T) {
 	write(filepath.Join(src, "kept.mkv"), "0123456789", day)
 	write(filepath.Join(src, "sub", "fixed.srt"), "old words", day)
 	write(filepath.Join(src, "gone", "x"), "x", day)
+	write(filepath.Join(src, "extras", "x"), "x", day)
 	stat, _ := os.Stat(src)
 	scratch := scratchPath(src, dst)
 	cut := copiedFolder{left: map[string]bool{}}
@@ -211,9 +213,10 @@ func TestCopiedFolder_GoesOnFromAnInterruptedCopy(t *testing.T) {
 	}
 	copied, _ := os.Stat(filepath.Join(scratch, "kept.mkv"))
 	write(filepath.Join(src, "sub", "fixed.srt"), "new words", day) // same size and date
-	if err := os.RemoveAll(filepath.Join(src, "gone")); err != nil {
+	if err := errors.Join(os.RemoveAll(filepath.Join(src, "gone")), os.RemoveAll(filepath.Join(src, "extras"))); err != nil {
 		t.Fatal(err)
 	}
+	write(filepath.Join(src, "extras"), "now a file", day)
 	if err := copyNew(src, dst, stat, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -223,11 +226,80 @@ func TestCopiedFolder_GoesOnFromAnInterruptedCopy(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(dst, "sub", "fixed.srt")); err != nil || string(got) != "new words" {
 		t.Errorf("moved %q, %v", got, err)
 	}
-	if got := names(t, dst); len(got) != 2 {
+	if got := names(t, dst); len(got) != 3 {
 		t.Errorf("at the destination: %v", got)
 	}
 	if got := names(t, dir); len(got) != 1 {
 		t.Errorf("left behind: %v", got)
+	}
+}
+
+// A file edited after its copy, with its size and date put back, is not deleted:
+// neither before the folder is at its destination nor after.
+func TestCopiedFolder_SeesAnEditThatKeepsSizeAndDate(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "show"), filepath.Join(dir, "to")
+	tags := filepath.Join(src, "1.nfo")
+	put(t, tags, 10)
+	info, err := os.Stat(tags)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changeTime(info).IsZero() {
+		t.Skip("no change time here")
+	}
+	edit := func() {
+		if err := errors.Join(os.WriteFile(tags, []byte("new values"), 0o600), os.Chtimes(tags, info.ModTime(), info.ModTime())); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := whileCopying(t, src, dst, filepath.Join(src, "2.mkv"), edit); !errors.Is(err, ErrMoveSourceChanged) {
+		t.Errorf("err = %v, want %v", err, ErrMoveSourceChanged)
+	}
+	if got, err := os.ReadFile(tags); err != nil || string(got) != "new values" {
+		t.Errorf("the edit is lost: %q, %v", got, err)
+	}
+
+	late := copiedFile{src: tags, was: info}
+	old := filepath.Join(dir, "old")
+	put(t, old, 10)
+	if err := late.removeSource(old); !errors.Is(err, ErrMoveSourceChanged) || sizeOf(tags) != 10 {
+		t.Errorf("err = %v, want %v and the file kept", err, ErrMoveSourceChanged)
+	}
+	// Only the change time moved: same bytes, so it goes.
+	if err := os.WriteFile(old, []byte("new values"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := late.removeSource(old); err != nil || sizeOf(tags) == 10 {
+		t.Errorf("err = %v, want the file gone", err)
+	}
+}
+
+// Two links to one file: deleting the first is no change of the second.
+func TestCopyNew_MovesLinkedFiles(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "show"), filepath.Join(dir, "to")
+	put(t, filepath.Join(src, "a"), 10)
+	if err := os.Link(filepath.Join(src, "a"), filepath.Join(src, "b")); err != nil {
+		t.Skip("no links here:", err)
+	}
+	stat, _ := os.Stat(src)
+	if err := copyNew(src, dst, stat, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(t, dst); len(got) != 2 {
+		t.Errorf("moved: %v", got)
+	}
+}
+
+// A canceled comparison stops reading.
+func TestSameBytes_StopsWhenCanceled(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "x")
+	put(t, file, 10)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := sameBytes(ctx, file, file); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want %v", err, context.Canceled)
 	}
 }
 

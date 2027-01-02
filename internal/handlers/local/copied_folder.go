@@ -1,12 +1,15 @@
 package local
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // copiedFolder moves a folder to a free place on another filesystem. It is copied
@@ -59,7 +62,7 @@ func (f *copiedFolder) publish(src, scratch, dst string, stat os.FileInfo) error
 			return err
 		}
 	}
-	if err := f.unchanged(); err != nil {
+	if err := f.unchanged(scratch); err != nil {
 		return err
 	}
 	if err := f.job.Context().Err(); err != nil { // the last moment to cancel
@@ -148,7 +151,7 @@ func (f *copiedFolder) copyEntry(src, dir, rel string, entry os.DirEntry) error 
 		return f.copyTo(from, to, info, placeFile)
 	}
 	if there.Mode().IsRegular() && info.Mode().IsRegular() && there.Size() == info.Size() {
-		same, err := sameBytes(from, to)
+		same, err := sameBytes(f.job.Context(), from, to)
 		if err != nil {
 			return err
 		}
@@ -161,21 +164,52 @@ func (f *copiedFolder) copyEntry(src, dir, rel string, entry os.DirEntry) error 
 	if err := os.RemoveAll(to); err != nil {
 		return err
 	}
+	if there.IsDir() {
+		maps.DeleteFunc(f.left, func(path string, _ bool) bool { return isUnder(path, to) })
+	}
 	return f.copyTo(from, to, info, placeFile)
 }
 
-// unchanged: nothing copied was written to, or moved away, since its copy began.
-func (f *copiedFolder) unchanged() error {
+func isUnder(path, dir string) bool {
+	return strings.HasPrefix(path, dir+string(filepath.Separator))
+}
+
+// unchanged: nothing copied to dir was written to, or moved away, since.
+func (f *copiedFolder) unchanged(dir string) error {
 	for _, c := range f.files {
-		if now, err := os.Lstat(c.src); err != nil || c.changed(now) {
+		now, err := os.Lstat(c.src)
+		if errors.Is(err, fs.ErrNotExist) {
 			return ErrMoveSourceChanged
+		}
+		if err == nil {
+			err = c.intact(f.job.Context(), now, filepath.Join(dir, c.rel))
+		}
+		if err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func (c copiedFile) changed(now os.FileInfo) bool {
-	return now.Size() != c.was.Size() || !now.ModTime().Equal(c.was.ModTime())
+// intact is nil while the source, now, still is what was copied to dst. A program
+// can change a file and put its date back; the disk's own change time shows that.
+// It also moves for less, such as a permission, so then the bytes decide.
+func (c copiedFile) intact(ctx context.Context, now os.FileInfo, dst string) error {
+	there, err := os.Lstat(dst)
+	if err != nil {
+		return err
+	}
+	if now.Size() != c.was.Size() || !now.ModTime().Equal(c.was.ModTime()) || there.Size() != c.was.Size() {
+		return ErrMoveSourceChanged
+	}
+	if changeTime(now).Equal(changeTime(c.was)) {
+		return nil
+	}
+	same, err := sameBytes(ctx, c.src, dst)
+	if err == nil && !same {
+		err = ErrMoveSourceChanged
+	}
+	return err
 }
 
 // removeSource deletes what was moved. A file that changed just now, or whose copy
@@ -207,12 +241,9 @@ func (c copiedFile) removeSource(to string) error {
 	if err != nil {
 		return err
 	}
-	there, err := os.Lstat(to)
-	if err != nil {
+	// Not cancelable any more: the folder already is at its destination.
+	if err := c.intact(context.Background(), now, to); err != nil {
 		return err
-	}
-	if c.changed(now) || there.Size() != c.was.Size() {
-		return ErrMoveSourceChanged
 	}
 	return os.Remove(c.src)
 }
