@@ -53,20 +53,25 @@ type titleTurn struct {
 	client *Client
 	slot   Slot
 	own    bool
+	// backed: the chain has a model to ask if this one does not answer.
+	backed bool
 }
 
 func (c *Client) titleTurns() []titleTurn {
 	if c == nil {
 		return nil
 	}
-	var out []titleTurn
-	for _, s := range c.own.slotList() {
-		out = append(out, titleTurn{client: c.own, slot: s, own: true})
-	}
+	var chain, out []titleTurn
+	backed := false
 	for _, s := range c.slotList() {
-		out = append(out, titleTurn{client: c, slot: s})
+		t := titleTurn{client: c, slot: s}
+		chain = append(chain, t)
+		backed = backed || t.available()
 	}
-	return out
+	for _, s := range c.own.slotList() {
+		out = append(out, titleTurn{client: c.own, slot: s, own: true, backed: backed})
+	}
+	return append(out, chain...)
 }
 
 func (t titleTurn) available() bool {
@@ -82,6 +87,12 @@ func (t titleTurn) ask(ctx context.Context, system, user string, jsonMode bool, 
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
+	// Its wait and its answer leave the chain enough of the caller's time.
+	if deadline, ok := ctx.Deadline(); ok && t.backed {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Until(deadline)*3/5)
+		defer cancel()
+	}
 	if err := t.client.limiter.reserve(ctx, t.slot.Provider); err != nil {
 		return "", err
 	}
@@ -94,7 +105,8 @@ func (t titleTurn) ask(ctx context.Context, system, user string, jsonMode bool, 
 		asked, cancel = context.WithTimeout(ctx, ownTitleTimeout)
 		defer cancel()
 	}
-	content, took, _, err := t.client.chatPaced(asked, t.slot, system, user, jsonMode, false)
+	began := time.Now()
+	content, _, _, err := t.client.chatPaced(asked, t.slot, system, user, jsonMode, false)
 	if err == nil && read != nil {
 		err = read(content)
 	}
@@ -104,7 +116,7 @@ func (t titleTurn) ask(ctx context.Context, system, user string, jsonMode bool, 
 	}
 	gaveUp := ctx.Err()
 	switch {
-	case errors.Is(gaveUp, context.Canceled), gaveUp != nil && took < fairTitleTime:
+	case errors.Is(gaveUp, context.Canceled), gaveUp != nil && time.Since(began) < fairTitleTime:
 	case t.own && errors.Is(err, errModelNotFound): // no other model to look for
 		t.client.breaker.recordFailure(t.slot.ID)
 	default:

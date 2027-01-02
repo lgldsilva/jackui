@@ -1,8 +1,9 @@
 package config
 
 import (
+	"gopkg.in/yaml.v3"
 	"os"
-	"strings"
+	"slices"
 	"testing"
 )
 
@@ -104,9 +105,21 @@ func TestComposePassesTheSwitchesOfTheAI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"JACKUI_AI_ENABLED", "JACKUI_CHAT_AI_TITLES", "JACKUI_CHAT_AI_BASE_URL", "JACKUI_CHAT_AI_MODEL", "JACKUI_CHAT_AI_API_KEY"} {
-		if !strings.Contains(string(raw), "- "+k+"=${"+k+":-") {
-			t.Errorf("%s is not passed on", k)
+	var compose struct {
+		Services map[string]struct {
+			Environment []string `yaml:"environment"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal(raw, &compose); err != nil {
+		t.Fatal(err)
+	}
+	env := compose.Services["jackui"].Environment
+	for _, want := range []string{
+		"JACKUI_AI_ENABLED=${JACKUI_AI_ENABLED:-}", "JACKUI_CHAT_AI_TITLES=${JACKUI_CHAT_AI_TITLES:-false}",
+		"JACKUI_CHAT_AI_BASE_URL=${JACKUI_CHAT_AI_BASE_URL:-}", "JACKUI_CHAT_AI_MODEL=${JACKUI_CHAT_AI_MODEL:-}", "JACKUI_CHAT_AI_API_KEY=${JACKUI_CHAT_AI_API_KEY:-}",
+	} {
+		if !slices.Contains(env, want) {
+			t.Errorf("%s is not passed on", want)
 		}
 	}
 }

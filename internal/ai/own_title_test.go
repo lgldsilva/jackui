@@ -17,7 +17,8 @@ import (
 // fakeAI answers every request with one reply, or only with a status.
 type fakeAI struct {
 	*httptest.Server
-	calls atomic.Int32
+	calls   atomic.Int32
+	halfway bool // slowAI: after the headers
 }
 
 func newFakeAI(t *testing.T, status int, reply string) *fakeAI {
@@ -168,26 +169,32 @@ func TestTitlesPaceTheOwnProvider(t *testing.T) {
 func slowAI(t *testing.T) *fakeAI {
 	t.Helper()
 	f := &fakeAI{}
-	f.Server = httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.calls.Add(1)
 		_, _ = io.Copy(io.Discard, r.Body) // or the server does not see the caller leave
+		if f.halfway {
+			_, _ = io.WriteString(w, "{")
+			_ = http.NewResponseController(w).Flush()
+		}
 		<-r.Context().Done()
 	}))
 	t.Cleanup(f.Close)
 	return f
 }
 
-// A slow provider uses up the caller's time: the chain behind it never had a chance.
-func TestTitlesSlowProviderDoesNotSetTheChainAside(t *testing.T) {
-	slow, chain := slowAI(t), newFakeAI(t, 200, `{"title":"Duna"}`)
-	c := titlesOf(slow, chain)
-	for range breakerFailureThreshold + 1 {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
-		_, _, _ = c.IdentifyTitle(ctx, "x")
+// A slow provider, or a long queue for it, leaves the chain time to answer.
+func TestTitlesSlowProviderLeavesTimeForTheChain(t *testing.T) {
+	for name, queue := range map[string]time.Duration{"slow": 0, "queue": 400 * time.Millisecond} {
+		slow, chain := slowAI(t), newFakeAI(t, 200, `{"title":"Duna"}`)
+		c := titlesOf(slow, chain)
+		c.own.limiter = newProviderLimiter(map[string]int{chatProvider: 6000})
+		c.own.limiter.nextFree[chatProvider] = time.Now().Add(queue)
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		r, slot, err := c.IdentifyTitle(ctx, "x")
 		cancel()
-	}
-	if s := c.Slots()[0]; !c.breaker.available(s.Provider, s.ID) {
-		t.Fatal("the chain was set aside without being asked")
+		if err != nil || r.Title != "Duna" || slot != "chain" {
+			t.Errorf("%s: %+v from %q, %v", name, r, slot, err)
+		}
 	}
 }
 
@@ -195,17 +202,21 @@ func TestTitlesBlameForRunningOutOfTime(t *testing.T) {
 	old := fairTitleTime
 	defer func() { fairTitleTime = old }()
 	for _, tc := range []struct {
-		name   string
-		fair   time.Duration
-		cancel bool
-		parked bool
+		name    string
+		fair    time.Duration
+		cancel  bool
+		halfway bool
+		parked  bool
 	}{
 		{name: "had time enough", fair: time.Millisecond, parked: true},
 		{name: "had too little", fair: time.Minute},
+		{name: "stopped halfway through its answer", fair: time.Millisecond, halfway: true, parked: true},
 		{name: "the caller left", fair: time.Millisecond, cancel: true},
 	} {
 		fairTitleTime = tc.fair
-		c := titlesOf(slowAI(t), slowAI(t))
+		ai := slowAI(t)
+		ai.halfway = tc.halfway
+		c := titlesOf(ai, ai)
 		c.own = nil // one model of the chain
 		for range breakerFailureThreshold {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
