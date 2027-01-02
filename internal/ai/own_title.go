@@ -2,19 +2,19 @@ package ai
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/lgldsilva/jackui/internal/config"
 )
 
-const (
-	// ownTitleTimeout leaves the chain some of the caller's time when the
-	// operator's provider hangs (resolving art allows about 25s in all).
-	ownTitleTimeout = 12 * time.Second
-	// ownTitleRPM spaces the calls: a page of new cards asks for all its titles
-	// at once, and the chat spends the same quota.
-	ownTitleRPM = 30
-)
+// ownTitleTimeout leaves the chain some of the caller's time when the operator's
+// provider hangs (resolving art allows about 25s in all).
+var ownTitleTimeout = 12 * time.Second
+
+// ownTitleRPM spaces the calls: a page of new cards asks for all its titles at
+// once, and the chat spends the same quota.
+const ownTitleRPM = 60
 
 // NewTitles is New with the operator's own provider, the one the chat uses, asked
 // before the chain. It stays out of the chain itself, which the benchmark ranks,
@@ -72,13 +72,21 @@ func (t titleTurn) available() bool {
 // ask sends one request and keeps the breaker up to date. read, when given, takes
 // the reply; its error counts as a failure of the model.
 func (t titleTurn) ask(ctx context.Context, system, user string, jsonMode bool, read func(string) error) (string, error) {
+	// The wait for its turn is not the provider's: it has no part in its time limit
+	// and, when it ends in nothing, does not count against it.
+	if err := t.client.limiter.reserve(ctx, t.slot.Provider); err != nil {
+		if !t.own {
+			t.client.noteChainFailure(t.slot, err)
+		}
+		return "", err
+	}
 	asked := ctx
 	if t.own {
 		var cancel context.CancelFunc
 		asked, cancel = context.WithTimeout(ctx, ownTitleTimeout)
 		defer cancel()
 	}
-	content, _, _, err := t.client.chat(asked, t.slot, system, user, jsonMode)
+	content, _, _, err := t.client.chatPaced(asked, t.slot, system, user, jsonMode, false)
 	if err == nil && read != nil {
 		err = read(content)
 	}
@@ -86,8 +94,13 @@ func (t titleTurn) ask(ctx context.Context, system, user string, jsonMode bool, 
 		t.client.breaker.recordSuccess(t.slot.Provider, t.slot.ID)
 		return content, nil
 	}
-	// Waiting for its turn until the caller gave up says nothing about the provider.
-	if !t.own || ctx.Err() == nil {
+	switch {
+	case !t.own:
+		t.client.noteChainFailure(t.slot, err)
+	case ctx.Err() != nil: // the caller gave up, which says nothing about the provider
+	case errors.Is(err, errModelNotFound): // no other model to look for
+		t.client.breaker.recordFailure(t.slot.ID)
+	default:
 		t.client.noteChainFailure(t.slot, err)
 	}
 	return "", err

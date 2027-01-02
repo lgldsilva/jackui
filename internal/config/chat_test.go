@@ -72,3 +72,24 @@ func TestApplyChatEnvTitlesOnlyWhenAsked(t *testing.T) {
 		}
 	}
 }
+
+// The chain may be empty, and the provider still has to be asked.
+func TestApplyEnvOwnTitleProviderNeedsNoChain(t *testing.T) {
+	for _, k := range []string{"GROQ_API_KEY", "OPENROUTER_API_KEY", "OPENCODE_API_KEY", "GEMINI_API_KEY", "OLLAMA_BASE_URL"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("JACKUI_CHAT_AI_BASE_URL", "http://bridge:32125/v1")
+	t.Setenv("JACKUI_CHAT_AI_MODEL", "m")
+	for _, tc := range []struct {
+		titles, ai string
+		want       bool
+	}{{"1", "", true}, {"", "", false}, {"1", "0", false}, {"1", "false", false}} {
+		t.Setenv("JACKUI_CHAT_AI_TITLES", tc.titles)
+		t.Setenv("JACKUI_AI_ENABLED", tc.ai)
+		cfg := &Config{}
+		applyEnvOverrides(cfg)
+		if cfg.AI.Enabled != tc.want {
+			t.Errorf("%+v: enabled = %v", tc, cfg.AI.Enabled)
+		}
+	}
+}

@@ -38,5 +38,9 @@ func applyChatEnv(cfg *Config) {
 		BaseURL: trimURL(os.Getenv("JACKUI_CHAT_AI_BASE_URL")),
 		Model:   strings.TrimSpace(os.Getenv("JACKUI_CHAT_AI_MODEL")),
 		APIKey:  strings.TrimSpace(os.Getenv("JACKUI_CHAT_AI_API_KEY")),
+	} // Like a chain with credentials, it turns the AI on by being there: the chain
+	// may be empty, and that is when it is needed most.
+	if cfg.ChatAITitles && cfg.ChatAI.Set() && !aiTurnedOff() {
+		cfg.AI.Enabled = true
 	}
 }

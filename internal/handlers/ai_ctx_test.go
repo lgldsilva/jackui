@@ -87,3 +87,24 @@ func TestRunAIBenchmark_ClientGone_DoesNotFallBackToDefaultCases(t *testing.T) {
 		t.Errorf("user's case set altered: %d cases", len(got))
 	}
 }
+
+// The operator's own title provider keeps the client alive without any chain. A
+// full run then measures nothing, and must not save that over the ranking.
+func TestRunAIBenchmark_WithoutModelsKeepsTheRanking(t *testing.T) {
+	store, err := ai.NewBenchmarkStore(dbtest.NewDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := context.Background()
+	if err := store.SaveResults(live, []ai.SlotScore{{SlotID: "groq:m", Provider: "groq", Model: "m", Samples: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	client := ai.NewTitles(config.AIConfig{Enabled: true}, config.ChatAIConfig{BaseURL: "http://127.0.0.1:1/v1", Model: "m"})
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/ai/benchmark", nil)
+	RunAIBenchmark(client, store, nil)(c)
+	if w.Code != http.StatusUnprocessableEntity || len(store.Results(live)) != 1 {
+		t.Errorf("status %d, ranking %+v", w.Code, store.Results(live))
+	}
+}

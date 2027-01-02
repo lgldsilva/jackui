@@ -489,11 +489,16 @@ func applyAIEnv(cfg *Config) {
 		}
 	}
 
-	if v := os.Getenv("JACKUI_AI_ENABLED"); v == "0" || v == "false" {
+	if aiTurnedOff() {
 		cfg.AI.Enabled = false
 		return
 	}
 	autoSeedChain(cfg)
+}
+
+func aiTurnedOff() bool {
+	v := os.Getenv("JACKUI_AI_ENABLED")
+	return v == "0" || v == "false"
 }
 
 func applyAIProviderEnv(cfg *Config, envName, providerName, defaultBaseURL string) {

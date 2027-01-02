@@ -21,7 +21,8 @@ hash ou caminho é enviado ao provedor de IA durante a interpretação.
 
 Com provedor próprio, o chat usa **só ele**: sem resposta, dá erro, e o texto nunca
 vai para a cadeia de títulos. O contrário é opcional: com `JACKUI_CHAT_AI_TITLES=1`,
-os **nomes dos lançamentos** vão primeiro para esse provedor, até 30 por minuto, e para a cadeia se ele falhar. URL inválida ou modelo faltando desligam o chat. O
+os **nomes dos lançamentos** vão primeiro para esse provedor, até 60 por minuto, e para a cadeia se ele falhar. Ao renomear
+arquivos locais vão também a pasta atual, o nome do mount e até 25 pastas do destino. URL inválida ou modelo faltando desligam o chat. O
 custo é o que esse provedor cobrar.
 
 Sem provedor próprio, além da flag e da autenticação, o nó precisa de ao menos **um slot classificado

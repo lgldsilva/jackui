@@ -108,13 +108,14 @@ func TestNewTitlesWithoutUsableProvider(t *testing.T) {
 	}
 }
 
-// A page of new cards queues its titles; those whose request ended meanwhile must
-// not put a provider that works aside.
-func TestTitlesGivenUpWhileWaitingDoNotBlameTheProvider(t *testing.T) {
+// A page of new cards queues its titles. Those that waited too long must not put a
+// provider that works aside, nor take the turns of the ones that come after.
+func TestTitlesWaitingForTheirTurnDoNotBlameTheProvider(t *testing.T) {
 	own := newFakeAI(t, 200, `{"title":"Duna"}`)
 	c := titlesOf(own, nil)
 	c.own.limiter = newProviderLimiter(map[string]int{chatProvider: 600})
-	c.own.limiter.nextFree[chatProvider] = time.Now().Add(300 * time.Millisecond)
+	turn := time.Now().Add(300 * time.Millisecond)
+	c.own.limiter.nextFree[chatProvider] = turn
 	for range breakerFailureThreshold + 1 {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
 		if _, _, err := c.IdentifyTitle(ctx, "x"); err == nil {
@@ -122,8 +123,36 @@ func TestTitlesGivenUpWhileWaitingDoNotBlameTheProvider(t *testing.T) {
 		}
 		cancel()
 	}
+	if got := c.own.limiter.nextFree[chatProvider]; !got.Equal(turn) {
+		t.Fatalf("turns nobody used moved the next one by %v", got.Sub(turn))
+	}
 	if r, _, err := c.IdentifyTitle(context.Background(), "x"); err != nil || r.Title != "Duna" {
 		t.Fatalf("r=%+v err=%v", r, err)
+	}
+}
+
+// Waiting longer than the provider's own limit is still not its fault.
+func TestTitlesWaitIsNotPartOfTheProvidersTime(t *testing.T) {
+	own := newFakeAI(t, 200, `{"title":"Duna"}`)
+	c := titlesOf(own, nil)
+	c.own.limiter = newProviderLimiter(map[string]int{chatProvider: 600})
+	c.own.limiter.nextFree[chatProvider] = time.Now().Add(150 * time.Millisecond)
+	old := ownTitleTimeout
+	ownTitleTimeout = 100 * time.Millisecond
+	defer func() { ownTitleTimeout = old }()
+	if r, _, err := c.IdentifyTitle(context.Background(), "x"); err != nil || r.Title != "Duna" {
+		t.Fatalf("r=%+v err=%v", r, err)
+	}
+}
+
+func TestTitlesStopAskingForAModelThatIsGone(t *testing.T) {
+	gone := newFakeAI(t, http.StatusNotFound, "")
+	c := titlesOf(gone, nil)
+	for range breakerFailureThreshold + 3 {
+		_, _, _ = c.IdentifyTitle(context.Background(), "x")
+	}
+	if n := gone.calls.Load(); n != breakerFailureThreshold {
+		t.Fatalf("asked %d times", n)
 	}
 }
 
