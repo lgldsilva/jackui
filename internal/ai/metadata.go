@@ -38,20 +38,18 @@ func (c *Client) ExtractRenameMetadataWithContext(ctx context.Context, rawName, 
 		system = renameSystem + "\n\n" + taxonomyHint
 	}
 	var lastErr error
-	for _, s := range c.slotList() {
-		if !c.breaker.available(s.Provider, s.ID) {
+	for _, t := range c.titleTurns() {
+		if !t.available() {
 			continue
 		}
-		content, _, _, err := c.chat(ctx, s, system, rawName, true)
+		content, err := t.ask(ctx, system, rawName, true, nil)
 		if err != nil {
 			lastErr = err
-			c.noteChainFailure(s, err)
 			continue
 		}
-		c.breaker.recordSuccess(s.Provider, s.ID)
 		res, perr := parseRenameJSON(content)
 		if perr == nil && res != nil && res.Title != "" {
-			return res, s.ID, nil
+			return res, t.slot.ID, nil
 		}
 	}
 	return nil, "", lastErr

@@ -326,6 +326,11 @@ func RunAIBenchmark(client *ai.Client, store *ai.BenchmarkStore, tracker *Benchm
 		discoverCtx, discoverCancel := context.WithTimeout(context.Background(), discoveryTimeout)
 		slots := filterSlotsForBenchmark(discoverCtx, client, provider, model)
 		discoverCancel()
+		if len(slots) == 0 {
+			// Nothing would be measured, and of them all it would empty the saved ranking.
+			httpshared.RespondErrorMessage(c, http.StatusUnprocessableEntity, "no model to benchmark")
+			return
+		}
 
 		ctx, cancel := context.WithTimeout(context.Background(), scoringBudget(slots))
 		defer cancel()

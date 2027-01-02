@@ -167,6 +167,8 @@ services:
       # Optional AI title-identification chain (improves TMDB matching). Values
       # live in the LOCAL .env (gitignored); leave blank to disable. Lights up
       # automatically when at least one key/base-url is present.
+      # 0 turns every AI use but the chat off, whatever is set below.
+      - JACKUI_AI_ENABLED=${JACKUI_AI_ENABLED:-}
       - GROQ_API_KEY=${GROQ_API_KEY:-}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
       - OPENCODE_API_KEY=${OPENCODE_API_KEY:-}
@@ -179,6 +181,8 @@ services:
       - JACKUI_CHAT_AI_BASE_URL=${JACKUI_CHAT_AI_BASE_URL:-}
       - JACKUI_CHAT_AI_MODEL=${JACKUI_CHAT_AI_MODEL:-}
       - JACKUI_CHAT_AI_API_KEY=${JACKUI_CHAT_AI_API_KEY:-}
+      # Ask it to clean titles too, before the chain (release names go to it).
+      - JACKUI_CHAT_AI_TITLES=${JACKUI_CHAT_AI_TITLES:-false}
       # SMTP for password reset / e-mail confirmation / invites (values in the local
       # .env, gitignored). Empty = those flows become admin-copyable links.
       - JACKUI_SMTP_HOST=${JACKUI_SMTP_HOST:-}

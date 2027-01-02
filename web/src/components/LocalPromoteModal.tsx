@@ -21,7 +21,13 @@ type Props = {
  * local files — single OR batch (one call for N files, destination and AI
  * rename chosen a single time).
  */
-export default function LocalPromoteModal({ mount, entries, onClose, onPromoted }: Props) {
+export default function LocalPromoteModal(props: Props) {
+  if (props.entries.length === 0) return null
+  // One for each batch: what was chosen for the last one, the AI above all, is not for this.
+  return <PromoteBatch key={props.entries.map(e => e.path).join('|')} {...props} />
+}
+
+function PromoteBatch({ mount, entries, onClose, onPromoted }: Props) {
   const { t } = useTranslation()
   const [dests, setDests] = useState<PromoteDestination[]>([])
   const [selectedBase, setSelectedBase] = useState('')

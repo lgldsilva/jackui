@@ -75,17 +75,15 @@ func (c *Client) ParseSchedule(ctx context.Context, text string) (*ScheduleResul
 		return nil, errors.New("ai client not initialized")
 	}
 	lastErr := errors.New("ai: no provider available")
-	for _, s := range c.slotList() {
-		if !c.breaker.available(s.Provider, s.ID) {
+	for _, t := range c.titleTurns() {
+		if !t.available() {
 			continue
 		}
-		content, _, _, err := c.chat(ctx, s, scheduleSystem, text, true)
+		content, err := t.ask(ctx, scheduleSystem, text, true, nil)
 		if err != nil {
 			lastErr = err
-			c.noteChainFailure(s, err)
 			continue
 		}
-		c.breaker.recordSuccess(s.Provider, s.ID)
 		res, perr := parseScheduleJSON(content)
 		if perr == nil {
 			fixDailyWithNamedWeekday(res, text)

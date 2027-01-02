@@ -3,10 +3,12 @@ package local
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/lgldsilva/jackui/internal/ai"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -276,5 +278,31 @@ func TestLocalPromote_BatchAllFail422(t *testing.T) {
 	}
 	if results, _ := resp["results"].([]any); len(results) != 2 {
 		t.Errorf("expected 2 per-item results even on total failure, got %v", resp["results"])
+	}
+}
+
+// The AI names the file only when that was asked for: not asked, it keeps its name
+// and the folder chosen, and nothing of it leaves the server.
+func TestLocalPromote_AsksTheAIOnlyWhenTold(t *testing.T) {
+	for _, told := range []bool{false, true} {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls.Add(1)
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"title\":\"Nome da IA\",\"year\":2024,\"kind\":\"movie\"}"}}]}`))
+		}))
+		src, shared := t.TempDir(), t.TempDir()
+		mkSrcFile(t, src, "raw.release.name.mkv")
+		gin.SetMode(gin.TestMode)
+		r := gin.New()
+		r.POST("/api/local/promote", LocalPromote(LocalPromoteDeps{
+			Browser: lb.NewBrowser([]config.ExternalMount{{Name: "Meus downloads", Path: src}}), SharedDir: shared,
+			AIClient: ai.NewTitles(config.AIConfig{Enabled: true}, config.ChatAIConfig{BaseURL: srv.URL, Model: "m"}),
+		}))
+		w, _ := postPromote(t, r, localPromoteReq{Mount: "Meus downloads", Paths: []string{"raw.release.name.mkv"}, TargetSubdir: "chosen", RenameIA: told})
+		srv.Close()
+		_, err := os.Stat(filepath.Join(shared, "chosen", "raw.release.name.mkv"))
+		if kept := err == nil; w.Code != http.StatusOK || kept == told || (calls.Load() > 0) != told {
+			t.Errorf("told %v: status %d, kept its name %v, %d calls: %s", told, w.Code, kept, calls.Load(), w.Body)
+		}
 	}
 }

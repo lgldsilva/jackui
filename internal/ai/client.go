@@ -66,6 +66,7 @@ func (r *TitleResult) Query() string {
 }
 
 type Client struct {
+	own       *Client      // the operator's provider, asked first for titles; see NewTitles
 	mu        sync.RWMutex // guards slots (self-heal mutates while requests read)
 	slots     []Slot
 	providers map[string]config.AIProvider // kept so ApplyChain can resolve new slots
@@ -139,9 +140,10 @@ func (c *Client) slotList() []Slot {
 // New builds a Client from config. Returns nil when AI is disabled or no usable
 // chain slot resolves — callers treat nil as "no AI, use the regex fallback".
 func New(cfg config.AIConfig) *Client {
-	if !cfg.Enabled {
-		return nil
-	}
+	return NewTitles(cfg, config.ChatAIConfig{})
+}
+
+func newClient(cfg config.AIConfig) *Client {
 	c := &Client{
 		providers: cfg.Providers,
 		breaker:   newBreaker(),
@@ -173,9 +175,6 @@ func New(cfg config.AIConfig) *Client {
 		if slot, ok := c.resolveSlot(s.ID, s.Provider, s.Model); ok {
 			c.slots = append(c.slots, slot)
 		}
-	}
-	if len(c.slots) == 0 {
-		return nil
 	}
 	return c
 }
@@ -236,19 +235,21 @@ Reply with ONLY a JSON object, no prose, no code fences:
 // slot could parse a title (caller falls back to regex cleaning).
 func (c *Client) IdentifyTitle(ctx context.Context, rawName string) (*TitleResult, string, error) {
 	var lastErr error
-	for _, s := range c.slotList() {
-		if !c.breaker.available(s.Provider, s.ID) {
+	for _, t := range c.titleTurns() {
+		if !t.available() {
 			continue
 		}
-		res, _, err := c.identifyWithSlot(ctx, s, rawName)
+		var res *TitleResult
+		_, err := t.ask(ctx, identifySystem, rawName, true, func(content string) (err error) {
+			res, err = readTitle(content)
+			return err
+		})
 		if err != nil {
 			lastErr = err
-			c.noteChainFailure(s, err)
 			continue
 		}
-		c.breaker.recordSuccess(s.Provider, s.ID)
 		if res != nil && res.Title != "" {
-			return res, s.ID, nil
+			return res, t.slot.ID, nil
 		}
 	}
 	return nil, "", lastErr
@@ -261,16 +262,14 @@ Output ONLY the query text (no quotes, no prose), ideally "<artist> <album>" —
 // release name (e.g. "Disturbed - Discography 2000-2019 [FLAC]" → "Disturbed").
 // Walks the chain like IdentifyTitle; returns "" if nothing usable came back.
 func (c *Client) MusicQuery(ctx context.Context, rawName string) string {
-	for _, s := range c.slotList() {
-		if !c.breaker.available(s.Provider, s.ID) {
+	for _, t := range c.titleTurns() {
+		if !t.available() {
 			continue
 		}
-		content, _, _, err := c.chat(ctx, s, musicSystem, rawName, false)
+		content, err := t.ask(ctx, musicSystem, rawName, false, nil)
 		if err != nil {
-			c.noteChainFailure(s, err)
 			continue
 		}
-		c.breaker.recordSuccess(s.Provider, s.ID)
 		// Plain text reply (no JSON) — take the first non-empty line, strip quotes.
 		q := strings.TrimSpace(content)
 		if i := strings.IndexByte(q, '\n'); i >= 0 {
@@ -300,11 +299,16 @@ func (c *Client) identifyWithSlot(ctx context.Context, s Slot, rawName string) (
 	if err != nil {
 		return nil, latency, err
 	}
-	res, perr := parseTitleJSON(content)
-	if perr != nil {
-		return nil, latency, fmt.Errorf("%w: %v", errBadOutput, perr)
+	res, err := readTitle(content)
+	return res, latency, err
+}
+
+func readTitle(content string) (*TitleResult, error) {
+	res, err := parseTitleJSON(content)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", errBadOutput, err)
 	}
-	return res, latency, nil
+	return res, nil
 }
 
 // metadataWithSlot runs one slot through the FULL rename prompt (title + year +

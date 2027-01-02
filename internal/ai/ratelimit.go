@@ -57,6 +57,10 @@ func (l *providerLimiter) reserve(ctx context.Context, provider string) error {
 	if start.Before(now) {
 		start = now
 	}
+	if deadline, ok := ctx.Deadline(); ok && start.After(deadline) {
+		l.mu.Unlock()
+		return context.DeadlineExceeded // a turn it cannot use would only delay the next ones
+	}
 	l.nextFree[provider] = start.Add(iv)
 	l.mu.Unlock()
 

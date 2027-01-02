@@ -510,7 +510,7 @@ func TestComputePromoteDst_WithAIClient(t *testing.T) {
 			"choices": []map[string]any{
 				{"message": map[string]any{
 					"role":    "assistant",
-					"content": `{"title":"Test Movie","year":2023,"kind":"movie"}`,
+					"content": `{"title":"Nome da IA","year":2023,"kind":"movie"}`,
 				}},
 			},
 		})
@@ -532,13 +532,13 @@ func TestComputePromoteDst_WithAIClient(t *testing.T) {
 	}
 
 	dst, dir := computePromoteDst(&promoteDstDeps{
-		ctx:      nil,
+		ctx:      t.Context(),
 		aiClient: aiClient,
 		base:     "/base",
 	}, "Test.Movie.2023.mp4", "", "/base/filmes")
-	// With AI enabled and context=nil, it may fail or succeed — either is fine
-	_ = dst
-	_ = dir
+	if !strings.Contains(dst, "Nome da IA") || !strings.HasPrefix(dst, dir) {
+		t.Errorf("dst = %q, dir = %q: not the name the AI gave", dst, dir)
+	}
 }
 
 func TestExtractLocalPromoteReq_NoBody(t *testing.T) {

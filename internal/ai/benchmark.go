@@ -537,7 +537,12 @@ func (c *Client) RerunIncomplete(ctx context.Context, prev []SlotScore, cases []
 	return out, fresh
 }
 
+// AdoptBenchmark makes a ranking the live chain. It does not bring back a chain
+// that has no model on: they were turned off after the ranking was saved.
 func (c *Client) AdoptBenchmark(scores []SlotScore) {
+	if len(c.slotList()) == 0 {
+		return
+	}
 	ranked := make([]SlotScore, 0, len(scores))
 	for _, s := range scores {
 		if s.Samples > 0 {
