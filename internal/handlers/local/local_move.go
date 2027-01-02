@@ -419,6 +419,13 @@ func MoveNewPathJob(src, dst string, stat os.FileInfo, job *transfer.Job, files 
 // it is one that moved nothing.
 func copyNew(src, dst string, stat os.FileInfo, job *transfer.Job) error {
 	remote, err := onRemote(filepath.Dir(dst))
+	var was os.FileInfo
+	if err == nil {
+		was, err = os.Stat(src)
+	}
+	if err != nil && job.Canceled() {
+		return ErrMoveCanceled
+	}
 	if err != nil {
 		return err
 	}
@@ -438,7 +445,7 @@ func copyNew(src, dst string, stat os.FileInfo, job *transfer.Job) error {
 	if err != nil {
 		return taken(err)
 	}
-	return c.removeSource(src, dst)
+	return c.removeSource(src, dst, was)
 }
 
 func canceled(err error) error {

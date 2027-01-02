@@ -39,10 +39,27 @@ func (c crossCopy) context() context.Context {
 	return c.job.Context()
 }
 
-// removeSource deletes src, whose copy is dst, once the name of that is stored.
-func (c crossCopy) removeSource(src, dst string) error {
+// removeSource deletes src, which was copied to dst, once the name of that is
+// stored. Waiting for it may take long, so both are looked at again after it: src
+// has to be as it was before its copy, and dst that copy.
+func (c crossCopy) removeSource(src, dst string, was os.FileInfo) error {
+	put, err := os.Stat(dst)
+	if err != nil {
+		return err
+	}
 	if err := c.sync(filepath.Dir(dst)); err != nil {
 		return err
+	}
+	now, err := os.Stat(src)
+	if err != nil {
+		return err
+	}
+	there, err := os.Stat(dst)
+	if err != nil {
+		return err
+	}
+	if !sameState(was, now) || !isCopy(put, there, c.remote) || put.Size() != was.Size() {
+		return ErrMoveSourceChanged
 	}
 	c.begin()
 	return os.Remove(src)
@@ -97,6 +114,10 @@ func copyDirAndRemoveJob(src, dst string, stat os.FileInfo, job *transfer.Job) e
 }
 
 func (c crossCopy) file(src, dst string, stat os.FileInfo) error {
+	was, err := os.Stat(src)
+	if err != nil {
+		return err
+	}
 	// Resume: a destination left by an earlier run with the SAME size was
 	// already copied (it was interrupted later, midway through the batch). Skip
 	// the copy, count it in the progress and remove the source.
@@ -105,7 +126,7 @@ func (c crossCopy) file(src, dst string, stat os.FileInfo) error {
 		if di, err := os.Stat(dst); err == nil && !di.IsDir() && di.Size() == stat.Size() {
 			c.job.AddSkipped(stat.Size())
 			c.job.FileDone()
-			return c.removeSource(src, dst)
+			return c.removeSource(src, dst, was)
 		}
 		place = os.Rename // a truncated leftover is replaced
 	} else if err := absent(dst); err != nil {
@@ -114,7 +135,7 @@ func (c crossCopy) file(src, dst string, stat os.FileInfo) error {
 	if err := c.copyTo(src, dst, stat, place); err != nil {
 		return err
 	}
-	return c.removeSource(src, dst)
+	return c.removeSource(src, dst, was)
 }
 
 // copyFile copies src to a free dst and leaves src alone.
@@ -181,11 +202,17 @@ func absent(dst string) error {
 	return &os.PathError{Op: "copy", Path: dst, Err: os.ErrExist}
 }
 
+// openSource opens a file to copy. A variable so a test can act while it is read.
+var openSource = func(name string) (io.ReadCloser, error) {
+	// #nosec G304 -- path validated by Browser.ResolvePath (traversal/symlink guard) or derived from internal hash/config
+	return os.Open(name)
+}
+
 // writeScratch copies src into partial and makes it durable; nothing is left
 // behind on failure.
 func (c crossCopy) writeScratch(src, partial string, stat os.FileInfo) error {
 	// #nosec G304 -- path validated by Browser.ResolvePath (traversal/symlink guard) or derived from internal hash/config
-	in, err := os.Open(src)
+	in, err := openSource(src)
 	if err != nil {
 		return err
 	}

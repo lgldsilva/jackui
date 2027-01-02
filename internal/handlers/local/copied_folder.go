@@ -84,8 +84,10 @@ func (f *copiedFolder) publish(src, scratch, dst string, stat os.FileInfo) error
 // kept, except a file that was not finished.
 func (f *copiedFolder) dropLeft() error {
 	for path := range f.left {
-		if f.remote && !isScratch(path) {
-			continue
+		if f.remote {
+			if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() || !isScratch(path) {
+				continue
+			}
 		}
 		if err := os.RemoveAll(path); err != nil {
 			return err

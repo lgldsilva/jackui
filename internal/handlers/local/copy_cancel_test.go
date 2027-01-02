@@ -18,10 +18,10 @@ import (
 // canceledAt runs a copy to another disk, canceled while it is reading slow, a pipe.
 func canceledAt(t *testing.T, src, dst, slow string) error {
 	t.Helper()
-	return cancelDuring(t, src, slow, true, func(stat os.FileInfo, job *transfer.Job) error { return copyNew(src, dst, stat, job) })
+	return cancelDuring(t, src, slow, func(stat os.FileInfo, job *transfer.Job) error { return copyNew(src, dst, stat, job) })
 }
 
-func cancelDuring(t *testing.T, src, slow string, stops bool, move func(os.FileInfo, *transfer.Job) error) error {
+func cancelDuring(t *testing.T, src, slow string, move func(os.FileInfo, *transfer.Job) error) error {
 	t.Helper()
 	if err := syscall.Mkfifo(slow, 0o600); err != nil {
 		t.Skip("no named pipes here:", err)
@@ -44,8 +44,8 @@ func cancelDuring(t *testing.T, src, slow string, stops bool, move func(os.FileI
 		tr.Cancel(job.ID(), 0, true)
 		// Nobody reads on: this ends in a broken pipe, not in the whole file.
 		n, err := w.Write(make([]byte, 4<<20))
-		if stops != (err != nil) {
-			t.Errorf("read %d bytes after the cancel, stops = %v", n, stops)
+		if err == nil {
+			t.Errorf("read on after the cancel: %d bytes", n)
 		}
 	}()
 	defer func() { <-before }()
@@ -409,6 +409,7 @@ func TestCopiedFolder_KeepsWhatIsLeftOnARemoteMount(t *testing.T) {
 	write(filepath.Join(scratch, "extras", "x"), "in a folder")
 	write(filepath.Join(scratch, "sub"), "was a file")
 	write(filepath.Join(scratch, ".jackui-00.partial"), "cut off")
+	write(filepath.Join(scratch, ".jackui-01.partial", "x"), "a folder")
 	write(filepath.Join(src, "film"), "part")
 	write(filepath.Join(src, "extras"), "now a file")
 	write(filepath.Join(src, "sub", "y"), "now a folder")
@@ -426,6 +427,7 @@ func TestCopiedFolder_KeepsWhatIsLeftOnARemoteMount(t *testing.T) {
 		"gone": "last copy", "film": "part", "film.earlier-copy-1": "the whole film",
 		"extras": "now a file", filepath.Join("extras.earlier-copy-1", "x"): "in a folder",
 		filepath.Join("sub", "y"): "now a folder", "sub.earlier-copy-1": "was a file",
+		filepath.Join(".jackui-01.partial", "x"): "a folder",
 	}
 	if err := os.Symlink("film", filepath.Join(src, "z")); err != nil { // refused, after the rest
 		t.Fatal(err)
@@ -446,6 +448,88 @@ func TestCopiedFolder_KeepsWhatIsLeftOnARemoteMount(t *testing.T) {
 	}
 	if got := read(dir); len(got) != len(want) || !maps.Equal(read(dst), want) {
 		t.Errorf("moved %v, want %v", got, want)
+	}
+}
+
+// Storing the name of a copy may take long. What happens to either side meanwhile
+// keeps the source, for a file alone and for one merged into a folder.
+func TestCrossCopy_LooksAgainAfterTheDiskConfirmed(t *testing.T) {
+	old := syncFolder
+	defer func() { syncFolder = old }()
+	moves := map[string]func(src, dst string) error{
+		"alone": func(src, dst string) error {
+			stat, _ := os.Stat(src)
+			return copyNew(src, dst, stat, nil)
+		},
+		"merged": func(src, dst string) error {
+			stat, _ := os.Stat(filepath.Dir(src))
+			return copyDirAndRemoveJob(filepath.Dir(src), filepath.Dir(dst), stat, nil)
+		},
+	}
+	for name, move := range moves {
+		for _, what := range []string{"nothing", "source edited", "copy deleted", "copy edited", "not stored"} {
+			dir := t.TempDir()
+			src, dst := filepath.Join(dir, "show", "1.nfo"), filepath.Join(dir, "to", "1.nfo")
+			put(t, src, 10)
+			if err := os.Mkdir(filepath.Dir(dst), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if changeTime(mustStat(t, src)).IsZero() {
+				t.Skip("no change time here")
+			}
+			syncFolder = func(synced string) error {
+				if synced != filepath.Dir(dst) {
+					return nil
+				}
+				switch what {
+				case "source edited":
+					edit(t, src)
+				case "copy deleted":
+					return os.Remove(dst)
+				case "copy edited":
+					edit(t, dst)
+				case "not stored":
+					return syscall.EIO
+				}
+				return nil
+			}
+			err := move(src, dst)
+			if what == "nothing" {
+				if err != nil || sizeOf(src) >= 0 || sizeOf(dst) != 10 {
+					t.Errorf("%s: err = %v, sizes = %d, %d", name, err, sizeOf(src), sizeOf(dst))
+				}
+			} else if err == nil || sizeOf(src) != 10 {
+				t.Errorf("%s, %s: err = %v, source size = %d", name, what, err, sizeOf(src))
+			}
+		}
+	}
+}
+
+func mustStat(t *testing.T, name string) os.FileInfo {
+	t.Helper()
+	info, err := os.Stat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info
+}
+
+// Canceled while the destination does not answer, a move is canceled, not failed:
+// a failed one is tried again after a restart.
+func TestCopyNew_CanceledWhileTheDestinationDoesNotAnswer(t *testing.T) {
+	old := statRemoteFS
+	defer func() { statRemoteFS = old }()
+	dir := t.TempDir()
+	src := filepath.Join(dir, "film")
+	put(t, src, 10)
+	tr := transfer.New(1)
+	job := tr.Start("x", "local-move", 1, 0)
+	statRemoteFS = func(string) (bool, error) {
+		tr.Cancel(job.ID(), 0, true)
+		return false, syscall.EIO
+	}
+	if err := copyNew(src, filepath.Join(dir, "to"), mustStat(t, src), job); !errors.Is(err, ErrMoveCanceled) {
+		t.Errorf("err = %v, want %v", err, ErrMoveCanceled)
 	}
 }
 
@@ -542,6 +626,19 @@ func TestCopiedFolder_KeepsAnEditedLinkWhenTheOtherIsGone(t *testing.T) {
 	}
 }
 
+// mergeCanceledAt merges src into dst, canceled when the copy of slow begins.
+func mergeCanceledAt(t *testing.T, src, dst, slow string) error {
+	t.Helper()
+	put(t, slow, 1<<20)
+	tr := transfer.New(1)
+	job := tr.Start("x", "local-move", 1, 0)
+	whileReading(t, slow, func() error {
+		tr.Cancel(job.ID(), 0, true)
+		return nil
+	})
+	return canceled(copyDirAndRemoveJob(src, dst, mustStat(t, src), job))
+}
+
 // An empty folder that went counts too: canceling after it would split the merge.
 func TestCopy_CancelDoesNotSplitAMergeAfterAnEmptyFolder(t *testing.T) {
 	dir := t.TempDir()
@@ -549,9 +646,7 @@ func TestCopy_CancelDoesNotSplitAMergeAfterAnEmptyFolder(t *testing.T) {
 	if err := errors.Join(os.MkdirAll(filepath.Join(src, "a"), 0o755), os.Mkdir(dst, 0o755)); err != nil {
 		t.Fatal(err)
 	}
-	err := cancelDuring(t, src, filepath.Join(src, "b.mkv"), false, func(stat os.FileInfo, job *transfer.Job) error {
-		return canceled(copyDirAndRemoveJob(src, dst, stat, job))
-	})
+	err := mergeCanceledAt(t, src, dst, filepath.Join(src, "b.mkv"))
 	if err != nil || len(names(t, dst)) != 2 {
 		t.Errorf("err = %v, moved %v", err, names(t, dst))
 	}
@@ -566,9 +661,7 @@ func TestCopy_CancelDoesNotSplitAMerge(t *testing.T) {
 	if err := os.Mkdir(dst, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	err := cancelDuring(t, src, filepath.Join(src, "2.mkv"), false, func(stat os.FileInfo, job *transfer.Job) error {
-		return canceled(copyDirAndRemoveJob(src, dst, stat, job))
-	})
+	err := mergeCanceledAt(t, src, dst, filepath.Join(src, "2.mkv"))
 	if err != nil {
 		t.Errorf("err = %v, want the move finished", err)
 	}
@@ -585,7 +678,7 @@ func TestCopy_CancelStopsAMergeThatMovedNothing(t *testing.T) {
 	if err := os.Mkdir(dst, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	err := cancelDuring(t, src, filepath.Join(src, "1.mkv"), true, func(stat os.FileInfo, job *transfer.Job) error {
+	err := cancelDuring(t, src, filepath.Join(src, "1.mkv"), func(stat os.FileInfo, job *transfer.Job) error {
 		return canceled(copyDirAndRemoveJob(src, dst, stat, job))
 	})
 	if !errors.Is(err, ErrMoveCanceled) || len(names(t, src)) != 2 || len(names(t, dst)) != 0 {
