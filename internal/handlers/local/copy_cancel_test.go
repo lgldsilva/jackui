@@ -16,6 +16,11 @@ import (
 // canceledAt runs a copy to another disk, canceled while it is reading slow, a pipe.
 func canceledAt(t *testing.T, src, dst, slow string) error {
 	t.Helper()
+	return cancelDuring(t, src, slow, true, func(stat os.FileInfo, job *transfer.Job) error { return copyNew(src, dst, stat, job) })
+}
+
+func cancelDuring(t *testing.T, src, slow string, stops bool, move func(os.FileInfo, *transfer.Job) error) error {
+	t.Helper()
 	if err := syscall.Mkfifo(slow, 0o600); err != nil {
 		t.Skip("no named pipes here:", err)
 	}
@@ -37,8 +42,8 @@ func canceledAt(t *testing.T, src, dst, slow string) error {
 		tr.Cancel(job.ID(), 0, true)
 		// Nobody reads on: this ends in a broken pipe, not in the whole file.
 		n, err := w.Write(make([]byte, 4<<20))
-		if err == nil {
-			t.Errorf("read on after the cancel: %d bytes", n)
+		if stops != (err != nil) {
+			t.Errorf("read %d bytes after the cancel, stops = %v", n, stops)
 		}
 	}()
 	defer func() { <-before }()
@@ -46,7 +51,7 @@ func canceledAt(t *testing.T, src, dst, slow string) error {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return copyNew(src, dst, stat, job)
+	return move(stat, job)
 }
 
 func put(t *testing.T, path string, size int) {
@@ -264,18 +269,60 @@ func TestCopiedFolder_SeesAnEditThatKeepsSizeAndDate(t *testing.T) {
 		t.Errorf("the edit is lost: %q, %v", got, err)
 	}
 
-	late := copiedFile{src: tags, was: info}
+	// After the folder is at its destination there is no time to compare: it stays.
 	old := filepath.Join(dir, "old")
 	put(t, old, 10)
-	if err := late.removeSource(old); !errors.Is(err, ErrMoveSourceChanged) || sizeOf(tags) != 10 {
+	if err := (copiedFile{src: tags, was: info}).removeSource(old); !errors.Is(err, ErrMoveSourceChanged) || sizeOf(tags) != 10 {
 		t.Errorf("err = %v, want %v and the file kept", err, ErrMoveSourceChanged)
 	}
-	// Only the change time moved: same bytes, so it goes.
-	if err := os.WriteFile(old, []byte("new values"), 0o600); err != nil {
+}
+
+// Merging into a folder that exists deletes each source once it is copied. From the
+// first one on a cancel would split the folder, so the move ends.
+func TestCopy_CancelDoesNotSplitAMerge(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "show"), filepath.Join(dir, "to")
+	put(t, filepath.Join(src, "1.mkv"), 10)
+	if err := os.Mkdir(dst, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := late.removeSource(old); err != nil || sizeOf(tags) == 10 {
-		t.Errorf("err = %v, want the file gone", err)
+	err := cancelDuring(t, src, filepath.Join(src, "2.mkv"), false, func(stat os.FileInfo, job *transfer.Job) error {
+		return canceled(copyDirAndRemoveJob(src, dst, stat, job))
+	})
+	if err != nil {
+		t.Errorf("err = %v, want the move finished", err)
+	}
+	if got := names(t, dir); len(got) != 1 || len(names(t, dst)) != 2 {
+		t.Errorf("left at the source: %v; moved: %v", got, names(t, dst))
+	}
+}
+
+// Canceled before any source is gone, a merge stops.
+func TestCopy_CancelStopsAMergeThatMovedNothing(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "show"), filepath.Join(dir, "to")
+	put(t, filepath.Join(src, "2.mkv"), 10)
+	if err := os.Mkdir(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err := cancelDuring(t, src, filepath.Join(src, "1.mkv"), true, func(stat os.FileInfo, job *transfer.Job) error {
+		return canceled(copyDirAndRemoveJob(src, dst, stat, job))
+	})
+	if !errors.Is(err, ErrMoveCanceled) || len(names(t, src)) != 2 || len(names(t, dst)) != 0 {
+		t.Errorf("err = %v, source %v, destination %v", err, names(t, src), names(t, dst))
+	}
+}
+
+// A canceled copy goes even where its folders are read-only.
+func TestDiscard_ReadOnlyFolders(t *testing.T) {
+	scratch := filepath.Join(t.TempDir(), "scratch")
+	put(t, filepath.Join(scratch, "a", "b", "x"), 1)
+	if err := errors.Join(os.Chmod(filepath.Join(scratch, "a", "b"), 0o500), os.Chmod(filepath.Join(scratch, "a"), 0o500)); err != nil {
+		t.Fatal(err)
+	}
+	discard(scratch)
+	if _, err := os.Lstat(scratch); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("still there: %v", err)
 	}
 }
 

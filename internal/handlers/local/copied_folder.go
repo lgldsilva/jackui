@@ -42,9 +42,7 @@ func (f *copiedFolder) move(src, dst string, stat os.FileInfo) (moved bool, err 
 	}
 	defer scratchInUse.Delete(scratch)
 	if err := f.publish(src, scratch, dst, stat); err != nil {
-		if gone := os.RemoveAll(scratch); gone != nil {
-			log.Printf("local: unfinished copy not deleted: %v", gone)
-		}
+		discard(scratch)
 		return false, err
 	}
 	return true, f.removeSource(dst)
@@ -75,6 +73,7 @@ func (f *copiedFolder) findLeft(scratch string) error {
 	f.left = map[string]bool{}
 	err := filepath.WalkDir(scratch, func(path string, _ fs.DirEntry, err error) error {
 		if err == nil {
+			openFolder(path)
 			f.left[path] = true
 		}
 		return err
@@ -175,9 +174,11 @@ func isUnder(path, dir string) bool {
 	return strings.HasPrefix(path, dir+string(filepath.Separator))
 }
 
-// unchanged: nothing copied to dir was written to, or moved away, since.
+// unchanged: nothing copied to dir was written to, or moved away, since. What may
+// take long is done here, while nobody but this move can reach the copy. Each file
+// is left with its latest state, which the quick look before its deletion expects.
 func (f *copiedFolder) unchanged(dir string) error {
-	for _, c := range f.files {
+	for i, c := range f.files {
 		now, err := os.Lstat(c.src)
 		if errors.Is(err, fs.ErrNotExist) {
 			return ErrMoveSourceChanged
@@ -188,6 +189,7 @@ func (f *copiedFolder) unchanged(dir string) error {
 		if err != nil {
 			return err
 		}
+		f.files[i].was = now
 	}
 	return nil
 }
@@ -196,15 +198,11 @@ func (f *copiedFolder) unchanged(dir string) error {
 // can change a file and put its date back; the disk's own change time shows that.
 // It also moves for less, such as a permission, so then the bytes decide.
 func (c copiedFile) intact(ctx context.Context, now os.FileInfo, dst string) error {
-	there, err := os.Lstat(dst)
-	if err != nil {
-		return err
-	}
-	if now.Size() != c.was.Size() || !now.ModTime().Equal(c.was.ModTime()) || there.Size() != c.was.Size() {
-		return ErrMoveSourceChanged
-	}
-	if changeTime(now).Equal(changeTime(c.was)) {
+	if sameState(c.was, now) {
 		return nil
+	}
+	if now.Size() != c.was.Size() || !now.ModTime().Equal(c.was.ModTime()) {
+		return ErrMoveSourceChanged
 	}
 	same, err := sameBytes(ctx, c.src, dst)
 	if err != nil {
@@ -225,14 +223,17 @@ func sameState(a, b os.FileInfo) bool {
 	return a.Size() == b.Size() && a.ModTime().Equal(b.ModTime()) && changeTime(a).Equal(changeTime(b))
 }
 
-// removeSource deletes what was moved. A file that changed just now, or whose copy
-// cannot be seen at the destination, stays and is an error.
+// removeSource deletes what was moved, each file right after a look at both sides
+// and with nothing slow in between. One that changed just now, or whose copy is not
+// at the destination any more, stays and is an error.
 func (f *copiedFolder) removeSource(dst string) error {
 	kept := 0
 	var last error
-	for _, c := range f.files {
+	for i, c := range f.files {
 		if err := c.removeSource(filepath.Join(dst, c.rel)); err != nil {
 			kept, last = kept+1, err
+		} else if linked(c.was) {
+			refreshLinks(c.was, f.files[i+1:])
 		}
 	}
 	if kept > 0 {
@@ -254,9 +255,46 @@ func (c copiedFile) removeSource(to string) error {
 	if err != nil {
 		return err
 	}
-	// Not cancelable any more: the folder already is at its destination.
-	if err := c.intact(context.Background(), now, to); err != nil {
+	there, err := os.Lstat(to)
+	if err != nil {
 		return err
 	}
+	if !sameState(c.was, now) || there.Size() != c.was.Size() {
+		return ErrMoveSourceChanged
+	}
 	return os.Remove(c.src)
+}
+
+// refreshLinks: deleting one name of a file moves the change time of its others,
+// which is no change of theirs.
+func refreshLinks(gone os.FileInfo, files []copiedFile) {
+	for i, c := range files {
+		if !os.SameFile(gone, c.was) {
+			continue
+		}
+		now, err := os.Lstat(c.src)
+		if err == nil && os.SameFile(now, c.was) && now.Size() == c.was.Size() && now.ModTime().Equal(c.was.ModTime()) {
+			files[i].was = now
+		}
+	}
+}
+
+// discard deletes the scratch copy, read-only folders included.
+func discard(scratch string) {
+	_ = filepath.WalkDir(scratch, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			openFolder(path)
+		}
+		return nil
+	})
+	if err := os.RemoveAll(scratch); err != nil {
+		log.Printf("local: unfinished copy not deleted: %v", err)
+	}
+}
+
+// openFolder lets this process change a folder of its own scratch copy.
+func openFolder(dir string) {
+	if info, err := os.Lstat(dir); err == nil && info.IsDir() && info.Mode()&0o700 != 0o700 {
+		_ = os.Chmod(dir, info.Mode()|0o700) // #nosec G302 -- a folder, and only its owner gains access
+	}
 }

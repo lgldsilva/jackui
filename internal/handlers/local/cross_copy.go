@@ -1,6 +1,7 @@
 package local
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -22,6 +23,23 @@ import (
 type crossCopy struct {
 	job    *transfer.Job
 	before map[string]bool
+	// begun: a source is gone already, so canceling now would split the move
+	// between both disks. It goes on to the end.
+	begun *bool
+}
+
+func (c crossCopy) context() context.Context {
+	if c.begun != nil && *c.begun {
+		return context.Background()
+	}
+	return c.job.Context()
+}
+
+func (c crossCopy) removeSource(src string) error {
+	if c.begun != nil {
+		*c.begun = true
+	}
+	return os.Remove(src)
 }
 
 func newCrossCopy(dst string, job *transfer.Job) (crossCopy, error) {
@@ -35,7 +53,7 @@ func newCrossCopy(dst string, job *transfer.Job) (crossCopy, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		err = nil
 	}
-	return crossCopy{job: job, before: before}, err
+	return crossCopy{job: job, before: before, begun: new(bool)}, err
 }
 
 func copyFileAndRemove(src, dst string, stat os.FileInfo) error {
@@ -71,7 +89,7 @@ func (c crossCopy) file(src, dst string, stat os.FileInfo) error {
 		if di, err := os.Stat(dst); err == nil && !di.IsDir() && di.Size() == stat.Size() {
 			c.job.AddSkipped(stat.Size())
 			c.job.FileDone()
-			return os.Remove(src)
+			return c.removeSource(src)
 		}
 		place = os.Rename // a truncated leftover is replaced
 	} else if err := absent(dst); err != nil {
@@ -80,7 +98,7 @@ func (c crossCopy) file(src, dst string, stat os.FileInfo) error {
 	if err := c.copyTo(src, dst, stat, place); err != nil {
 		return err
 	}
-	return os.Remove(src)
+	return c.removeSource(src)
 }
 
 // copyFile copies src to a free dst and leaves src alone.
@@ -104,7 +122,7 @@ func (c crossCopy) copyTo(src, dst string, stat os.FileInfo, place func(partial,
 	if err := c.writeScratch(src, partial, stat); err != nil {
 		return err
 	}
-	if err := c.job.Context().Err(); err != nil { // canceled while it was flushed
+	if err := c.context().Err(); err != nil { // canceled while it was flushed
 		_ = os.Remove(partial)
 		return err
 	}
@@ -160,7 +178,7 @@ func (c crossCopy) writeScratch(src, partial string, stat os.FileInfo) error {
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(out, transfer.ProgressReaderCtx(c.job.Context(), in, c.job.AddBytesFunc()))
+	_, err = io.Copy(out, transfer.ProgressReaderCtx(c.context(), in, c.job.AddBytesFunc()))
 	if err == nil {
 		// Flush BEFORE the rename: once dst exists under its final name the
 		// source is about to go away, so every byte must already be durable.
@@ -203,7 +221,7 @@ func (c crossCopy) dir(src, dst string, stat os.FileInfo) error {
 		return err
 	}
 	for _, entry := range entries {
-		if err := c.job.Context().Err(); err != nil {
+		if err := c.context().Err(); err != nil {
 			return err
 		}
 		if err := c.entry(src, dst, entry); err != nil {
